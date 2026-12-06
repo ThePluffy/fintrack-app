@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Temporary receipt photos taken with the camera; deleted again right after the AI scan -->
+    <cache-path
+        name="receipt_photos"
+        path="receipts/" />
+</paths>

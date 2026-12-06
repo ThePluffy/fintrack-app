@@ -1,0 +1,273 @@
+package com.example.data.prefs
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "finanzkompass_prefs")
+
+data class UserSettings(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val budgetAlertsEnabled: Boolean = true,
+    val budgetAlertThresholdPercent: Int = 85,
+    val tariffCheckEnabled: Boolean = true,
+    val contractDeadlineAlertsEnabled: Boolean = true,
+    val contractDeadlineLeadDays: Int = 14,
+    val financialMonthStartDay: Int = 1,
+    val appLockEnabled: Boolean = false,
+    val hideWidgetAmountsWhenLocked: Boolean = false,
+    val savingsGoalsEnabled: Boolean = true,
+    val lastInsuranceCheckMillis: Long = 0L,
+    val geminiApiKey: String = "",
+    val tradeRepublicLiveSyncEnabled: Boolean = false,
+    val tradeRepublicAccountId: Long? = null,
+    val tradeRepublicReferenceAccountId: Long? = null,
+    val tradeRepublicLastSyncMillis: Long = 0L,
+    val tradeRepublicImportedCount: Int = 0,
+    /** Name of the sort mode of the Buchungen tab – kept across app restarts, unlike its filters. */
+    val transactionSortMode: String = "DATE_DESC",
+    /** Buchungen tab hides bookings marked "Jahr" (annual budget / annual income) – kept across app restarts. */
+    val hideAnnualTransactions: Boolean = false,
+    /** The first-start setup wizard was finished or skipped (set silently for installs that already have data). */
+    val onboardingDone: Boolean = false
+)
+
+class UserPreferencesRepository(private val context: Context) {
+
+    private object Keys {
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val BUDGET_ALERTS_ENABLED = booleanPreferencesKey("budget_alerts_enabled")
+        val BUDGET_ALERT_THRESHOLD = intPreferencesKey("budget_alert_threshold")
+        val TARIFF_CHECK_ENABLED = booleanPreferencesKey("tariff_check_enabled")
+        val CONTRACT_DEADLINE_ALERTS_ENABLED = booleanPreferencesKey("contract_deadline_alerts_enabled")
+        val CONTRACT_DEADLINE_LEAD_DAYS = intPreferencesKey("contract_deadline_lead_days")
+        val FINANCIAL_MONTH_START_DAY = intPreferencesKey("financial_month_start_day")
+        val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
+        val HIDE_WIDGET_AMOUNTS_WHEN_LOCKED = booleanPreferencesKey("hide_widget_amounts_when_locked")
+        val SAVINGS_GOALS_ENABLED = booleanPreferencesKey("savings_goals_enabled")
+        val LAST_INSURANCE_CHECK_MILLIS = longPreferencesKey("last_insurance_check_millis")
+        val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
+        val MERCHANT_NAMES_VERSION = intPreferencesKey("merchant_names_version")
+        val LIVE_CAPTURE_REPAIR_VERSION = intPreferencesKey("live_capture_repair_version")
+        val NOTIFIED_BUDGET_ALERTS = stringSetPreferencesKey("notified_budget_alerts")
+        val NOTIFIED_CONTRACT_DEADLINES = stringSetPreferencesKey("notified_contract_deadlines")
+        val TR_LIVE_SYNC_ENABLED = booleanPreferencesKey("tr_live_sync_enabled")
+        val TR_ACCOUNT_ID = longPreferencesKey("tr_account_id")
+        val TR_REFERENCE_ACCOUNT_ID = longPreferencesKey("tr_reference_account_id")
+        val TR_LAST_SYNC_MILLIS = longPreferencesKey("tr_last_sync_millis")
+        val TR_IMPORTED_COUNT = intPreferencesKey("tr_imported_count")
+        val TR_RECENT_NOTIFICATION_KEYS = stringPreferencesKey("tr_recent_notification_keys")
+        val TX_SORT_MODE = stringPreferencesKey("tx_sort_mode")
+        val TX_HIDE_ANNUAL = booleanPreferencesKey("tx_hide_annual")
+        val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
+    }
+
+    val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
+        val themeStr = prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name
+        val theme = runCatching { ThemeMode.valueOf(themeStr) }.getOrDefault(ThemeMode.SYSTEM)
+        UserSettings(
+            themeMode = theme,
+            budgetAlertsEnabled = prefs[Keys.BUDGET_ALERTS_ENABLED] ?: true,
+            budgetAlertThresholdPercent = (prefs[Keys.BUDGET_ALERT_THRESHOLD] ?: 85).coerceIn(50, 100),
+            tariffCheckEnabled = prefs[Keys.TARIFF_CHECK_ENABLED] ?: true,
+            contractDeadlineAlertsEnabled = prefs[Keys.CONTRACT_DEADLINE_ALERTS_ENABLED] ?: true,
+            contractDeadlineLeadDays = (prefs[Keys.CONTRACT_DEADLINE_LEAD_DAYS] ?: 14).coerceIn(3, 60),
+            financialMonthStartDay = (prefs[Keys.FINANCIAL_MONTH_START_DAY] ?: 1).coerceIn(1, 28),
+            appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
+            hideWidgetAmountsWhenLocked = prefs[Keys.HIDE_WIDGET_AMOUNTS_WHEN_LOCKED] ?: false,
+            savingsGoalsEnabled = prefs[Keys.SAVINGS_GOALS_ENABLED] ?: true,
+            lastInsuranceCheckMillis = prefs[Keys.LAST_INSURANCE_CHECK_MILLIS] ?: 0L,
+            geminiApiKey = prefs[Keys.GEMINI_API_KEY].orEmpty(),
+            tradeRepublicLiveSyncEnabled = prefs[Keys.TR_LIVE_SYNC_ENABLED] ?: false,
+            tradeRepublicAccountId = prefs[Keys.TR_ACCOUNT_ID]?.takeIf { it > 0L },
+            tradeRepublicReferenceAccountId = prefs[Keys.TR_REFERENCE_ACCOUNT_ID]?.takeIf { it > 0L },
+            tradeRepublicLastSyncMillis = prefs[Keys.TR_LAST_SYNC_MILLIS] ?: 0L,
+            tradeRepublicImportedCount = (prefs[Keys.TR_IMPORTED_COUNT] ?: 0).coerceAtLeast(0),
+            transactionSortMode = prefs[Keys.TX_SORT_MODE] ?: "DATE_DESC",
+            hideAnnualTransactions = prefs[Keys.TX_HIDE_ANNUAL] ?: false,
+            onboardingDone = prefs[Keys.ONBOARDING_DONE] ?: false
+        )
+    }
+
+    suspend fun getSettingsOnce(): UserSettings = settingsFlow.first()
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setTransactionSortMode(modeName: String) {
+        context.dataStore.edit { it[Keys.TX_SORT_MODE] = modeName }
+    }
+
+    suspend fun setHideAnnualTransactions(hide: Boolean) {
+        context.dataStore.edit { it[Keys.TX_HIDE_ANNUAL] = hide }
+    }
+
+    suspend fun setOnboardingDone(done: Boolean) {
+        context.dataStore.edit { it[Keys.ONBOARDING_DONE] = done }
+    }
+
+    suspend fun setBudgetAlertsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.BUDGET_ALERTS_ENABLED] = enabled }
+    }
+
+    suspend fun setBudgetAlertThreshold(percent: Int) {
+        context.dataStore.edit { it[Keys.BUDGET_ALERT_THRESHOLD] = percent.coerceIn(50, 100) }
+    }
+
+    suspend fun setTariffCheckEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.TARIFF_CHECK_ENABLED] = enabled }
+    }
+
+    suspend fun setContractDeadlineAlertsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.CONTRACT_DEADLINE_ALERTS_ENABLED] = enabled }
+    }
+
+    suspend fun setContractDeadlineLeadDays(days: Int) {
+        context.dataStore.edit { it[Keys.CONTRACT_DEADLINE_LEAD_DAYS] = days.coerceIn(3, 60) }
+    }
+
+    suspend fun setFinancialMonthStartDay(day: Int) {
+        context.dataStore.edit { it[Keys.FINANCIAL_MONTH_START_DAY] = day.coerceIn(1, 28) }
+    }
+
+    suspend fun setAppLockEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.APP_LOCK_ENABLED] = enabled }
+    }
+
+    suspend fun setHideWidgetAmountsWhenLocked(hide: Boolean) {
+        context.dataStore.edit { it[Keys.HIDE_WIDGET_AMOUNTS_WHEN_LOCKED] = hide }
+    }
+
+    suspend fun setSavingsGoalsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SAVINGS_GOALS_ENABLED] = enabled }
+    }
+
+    suspend fun setLastInsuranceCheckMillis(millis: Long) {
+        context.dataStore.edit { it[Keys.LAST_INSURANCE_CHECK_MILLIS] = millis }
+    }
+
+    suspend fun setGeminiApiKey(apiKey: String) {
+        val cleaned = apiKey.trim()
+        context.dataStore.edit { prefs ->
+            if (cleaned.isEmpty()) {
+                prefs.remove(Keys.GEMINI_API_KEY)
+            } else {
+                prefs[Keys.GEMINI_API_KEY] = cleaned
+            }
+        }
+    }
+
+    suspend fun setTradeRepublicLiveSyncEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.TR_LIVE_SYNC_ENABLED] = enabled }
+    }
+
+    suspend fun setTradeRepublicAccountId(accountId: Long?) {
+        context.dataStore.edit { prefs ->
+            if (accountId == null || accountId <= 0L) {
+                prefs.remove(Keys.TR_ACCOUNT_ID)
+            } else {
+                prefs[Keys.TR_ACCOUNT_ID] = accountId
+            }
+        }
+    }
+
+    suspend fun setTradeRepublicReferenceAccountId(accountId: Long?) {
+        context.dataStore.edit { prefs ->
+            if (accountId == null || accountId <= 0L) {
+                prefs.remove(Keys.TR_REFERENCE_ACCOUNT_ID)
+            } else {
+                prefs[Keys.TR_REFERENCE_ACCOUNT_ID] = accountId
+            }
+        }
+    }
+
+    suspend fun recordTradeRepublicImport(addedCount: Int, timestampMillis: Long = System.currentTimeMillis()) {
+        if (addedCount <= 0) return
+        context.dataStore.edit { prefs ->
+            val prev = prefs[Keys.TR_IMPORTED_COUNT] ?: 0
+            prefs[Keys.TR_IMPORTED_COUNT] = prev + addedCount
+            prefs[Keys.TR_LAST_SYNC_MILLIS] = timestampMillis
+        }
+    }
+
+    /**
+     * Atomically checks and records a notification fingerprint in a bounded FIFO ring buffer (max 150 entries)
+     * so Android notification updates / group re-posts are never booked twice.
+     */
+    suspend fun claimTradeRepublicNotificationKey(key: String): Boolean {
+        var claimed = false
+        context.dataStore.edit { prefs ->
+            val currentList = prefs[Keys.TR_RECENT_NOTIFICATION_KEYS]
+                .orEmpty()
+                .split('\n')
+                .filter { it.isNotBlank() }
+            if (key !in currentList) {
+                claimed = true
+                val updated = (currentList + key).takeLast(150)
+                prefs[Keys.TR_RECENT_NOTIFICATION_KEYS] = updated.joinToString("\n")
+            }
+        }
+        return claimed
+    }
+
+    /** Version of the merchant recognition that was already applied to the stored bookings. */
+    suspend fun getLiveCaptureRepairVersion(): Int = context.dataStore.data.first()[Keys.LIVE_CAPTURE_REPAIR_VERSION] ?: 0
+
+    suspend fun setLiveCaptureRepairVersion(version: Int) {
+        context.dataStore.edit { it[Keys.LIVE_CAPTURE_REPAIR_VERSION] = version }
+    }
+
+    suspend fun getMerchantNamesVersion(): Int = context.dataStore.data.first()[Keys.MERCHANT_NAMES_VERSION] ?: 0
+
+    suspend fun setMerchantNamesVersion(version: Int) {
+        context.dataStore.edit { it[Keys.MERCHANT_NAMES_VERSION] = version }
+    }
+
+    suspend fun hasNotifiedBudgetKey(key: String): Boolean =
+        key in context.dataStore.data.first()[Keys.NOTIFIED_BUDGET_ALERTS].orEmpty()
+
+    /** Marks [key] in one step and returns whether it was new, so that parallel checks can't both notify. */
+    suspend fun claimBudgetKey(key: String): Boolean {
+        var isNew = false
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.NOTIFIED_BUDGET_ALERTS].orEmpty()
+            isNew = key !in current
+            if (isNew) prefs[Keys.NOTIFIED_BUDGET_ALERTS] = current + key
+        }
+        return isNew
+    }
+
+    suspend fun clearNotifiedBudgetKeys() {
+        context.dataStore.edit { it.remove(Keys.NOTIFIED_BUDGET_ALERTS) }
+    }
+
+    suspend fun claimContractDeadlineKey(key: String): Boolean {
+        var isNew = false
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.NOTIFIED_CONTRACT_DEADLINES].orEmpty()
+            isNew = key !in current
+            if (isNew) prefs[Keys.NOTIFIED_CONTRACT_DEADLINES] = current + key
+        }
+        return isNew
+    }
+
+    suspend fun clearContractDeadlineKeysFor(fixedItemId: Long) {
+        val prefix = "${fixedItemId}_"
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.NOTIFIED_CONTRACT_DEADLINES].orEmpty()
+            prefs[Keys.NOTIFIED_CONTRACT_DEADLINES] = current.filterNot { it.startsWith(prefix) }.toSet()
+        }
+    }
+}

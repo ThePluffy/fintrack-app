@@ -1,0 +1,358 @@
+package com.example.bank
+
+import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationManagerCompat
+import com.example.ai.FinanceAiService
+import com.example.ai.MERCHANT_LOOKUP_TIMEOUT_MS
+import com.example.ai.configureAppCheck
+import com.example.data.db.AppDatabase
+import com.example.data.model.AccountType
+import com.example.data.model.CategoryEntity
+import com.example.data.model.TransactionEntity
+import com.example.data.model.TransactionType
+import com.example.data.prefs.UserPreferencesRepository
+import com.example.data.repository.FinanceRepository
+import com.example.data.repository.ImportCommitter
+import com.example.domain.DateUtils
+import com.example.system.AppErrorLogger
+import com.example.system.BudgetAlerts
+import com.example.system.FinanzKompassWidgetProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.math.abs
+
+/**
+ * Listens locally on the device for payment and yield notifications from Trade Republic (`de.traderepublic.app`)
+ * and books them in real time onto the user's chosen local account.
+ */
+class TradeRepublicNotificationService : NotificationListenerService() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        val active = runCatching { activeNotifications }.getOrNull() ?: return
+        active.filter { TradeRepublicNotificationParser.isTradeRepublicPackage(it.packageName) }
+            .forEach { handleStatusBarNotification(it) }
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        if (sbn == null || !TradeRepublicNotificationParser.isTradeRepublicPackage(sbn.packageName)) return
+        handleStatusBarNotification(sbn)
+    }
+
+    private fun handleStatusBarNotification(sbn: StatusBarNotification) {
+        val notif = sbn.notification ?: return
+        val flags = notif.flags
+        if ((flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        if ((flags and Notification.FLAG_ONGOING_EVENT) != 0) return
+
+        val extras = notif.extras ?: return
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()
+            ?.takeIf { it.isNotBlank() }
+            ?: extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+            ?.takeIf { it.isNotBlank() }
+            ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
+        val postTime = sbn.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+
+        val appCtx = applicationContext
+        scope.launch {
+            try {
+                configureAppCheck(appCtx)
+                AppErrorLogger.init(appCtx)
+                val prefs = UserPreferencesRepository(appCtx)
+                val repo = FinanceRepository(AppDatabase.getInstance(appCtx).dao())
+                val ai = FinanceAiService { prefs.getSettingsOnce().geminiApiKey }
+                val imported = processIncomingNotification(
+                    context = appCtx,
+                    repository = repo,
+                    preferences = prefs,
+                    aiService = ai,
+                    title = title,
+                    text = text,
+                    subText = subText,
+                    postTimeMillis = postTime
+                )
+                if (imported > 0) {
+                    FinanzKompassWidgetProvider.updateAllWidgets(appCtx)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppErrorLogger.logError("Trade Republic Live-Sync", "Benachrichtigung konnte nicht verarbeitet werden", e)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        private val processLock = Mutex()
+
+        fun isNotificationAccessGranted(context: Context): Boolean {
+            return runCatching {
+                NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+            }.getOrDefault(false)
+        }
+
+        fun buildPermissionSettingsIntent(context: Context): Intent {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val detailIntent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).apply {
+                    putExtra(
+                        Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                        ComponentName(context, TradeRepublicNotificationService::class.java).flattenToString()
+                    )
+                }
+                if (detailIntent.resolveActivity(context.packageManager) != null) {
+                    return detailIntent
+                }
+            }
+            return Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        }
+
+        /**
+         * Core testable pipeline processing a Trade Republic notification into Room, handling:
+         * - FIFO deduplication of Android notification updates
+         * - Immediate `TRANSFER` booking for own-account top-ups & payouts (with reference Girokonto)
+         * - Silent background AI categorization when Gemini API key is configured and merchant is unknown
+         * - Transfer matching & budget alerts
+         */
+        suspend fun processIncomingNotification(
+            context: Context?,
+            repository: FinanceRepository,
+            preferences: UserPreferencesRepository,
+            aiService: FinanceAiService? = null,
+            title: String?,
+            text: String?,
+            subText: String? = null,
+            postTimeMillis: Long = System.currentTimeMillis()
+        ): Int = processLock.withLock {
+            val settings = preferences.getSettingsOnce()
+            if (!settings.tradeRepublicLiveSyncEnabled) return@withLock 0
+
+            val allAccounts = repository.getAccountsOnce()
+            if (allAccounts.isEmpty()) return@withLock 0
+            val targetAccount = settings.tradeRepublicAccountId?.let { id -> allAccounts.firstOrNull { it.id == id } }
+                ?: allAccounts.firstOrNull { it.name.contains("trade republic", ignoreCase = true) }
+                ?: return@withLock 0
+
+            val referenceAccount = settings.tradeRepublicReferenceAccountId
+                ?.takeIf { it != targetAccount.id }
+                ?.let { refId -> allAccounts.firstOrNull { it.id == refId } }
+                ?: allAccounts.firstOrNull { it.id != targetAccount.id && it.accountType == AccountType.CHECKING }
+
+            val parsed = TradeRepublicNotificationParser.parse(
+                title = title,
+                text = text,
+                subText = subText,
+                postTimeMillis = postTimeMillis,
+                targetAccountId = targetAccount.id,
+                referenceAccountName = referenceAccount?.name
+            ) ?: return@withLock 0
+
+            val existingHashes = repository.getAllExternalHashes()
+            if (parsed.externalHash in existingHashes) return@withLock 0
+            if (!preferences.claimTradeRepublicNotificationKey(parsed.dedupWindowKey)) return@withLock 0
+
+            val existingTxs = repository.getAllTransactionsOnce()
+
+            // Handle own-account top-ups & payouts immediately as TRANSFER when a reference account is available
+            if (referenceAccount != null &&
+                (parsed.kind == TradeRepublicNotificationParser.EventKind.OWN_TOPUP_TRANSFER ||
+                    parsed.kind == TradeRepublicNotificationParser.EventKind.OWN_PAYOUT_TRANSFER)
+            ) {
+                val bookedTransfer = bookImmediateOwnTransfer(
+                    parsed = parsed,
+                    trAccount = targetAccount,
+                    refAccount = referenceAccount,
+                    existingTransactions = existingTxs,
+                    repository = repository
+                )
+                if (bookedTransfer) {
+                    preferences.recordTradeRepublicImport(1, postTimeMillis)
+                    return@withLock 1
+                }
+            }
+
+            val categories = repository.getCategoriesOnce()
+            val rules = repository.getMerchantRulesOnce()
+            val fixedItems = repository.getFixedItemsOnce()
+
+            var previewItem = TradeRepublicNotificationParser.toImportPreviewItem(
+                parsed = parsed,
+                targetAccount = targetAccount,
+                allAccounts = allAccounts,
+                categories = categories,
+                rules = rules,
+                existingTransactions = existingTxs,
+                existingHashes = existingHashes,
+                fixedItems = fixedItems
+            )
+            if (previewItem.isDuplicate) return@withLock 0
+
+            // Silent background AI categorization if merchant is unknown and Gemini API key is configured
+            if (previewItem.categoryId == null &&
+                previewItem.type != TransactionType.TRANSFER &&
+                aiService != null &&
+                aiService.isAiConfigured()
+            ) {
+                val compatibleCats = categories.filter {
+                    if (previewItem.type == TransactionType.INCOME) it.isIncome else !it.isIncome
+                }.ifEmpty { categories }
+                val aiCatId = runCatching {
+                    aiService.categorizeMerchant(
+                        merchantName = previewItem.merchantName,
+                        rawPurpose = previewItem.rawPurpose,
+                        availableCategories = compatibleCats.map { it.name },
+                        allowGoogleSearch = true,
+                        timeoutMs = MERCHANT_LOOKUP_TIMEOUT_MS
+                    ).getOrNull()?.let { sug ->
+                        matchCategoryByName(sug.suggestedCategoryName, compatibleCats)?.id
+                    }
+                }.getOrNull()
+                if (aiCatId != null) {
+                    previewItem = previewItem.copy(categoryId = aiCatId, needsCategoryReview = false)
+                }
+            }
+
+            val committer = ImportCommitter(repository)
+            val result = committer.commit(listOf(previewItem), rememberCategoriesAsRules = false)
+            if (result.importedCount > 0) {
+                committer.markCertainTransfers()
+                preferences.recordTradeRepublicImport(result.importedCount, postTimeMillis)
+                if (context != null) {
+                    BudgetAlerts.checkAndNotify(context, repository, preferences, parsed.yearMonth)
+                }
+            }
+            result.importedCount
+        }
+
+        private suspend fun bookImmediateOwnTransfer(
+            parsed: TradeRepublicNotificationParser.ParsedNotification,
+            trAccount: com.example.data.model.AccountEntity,
+            refAccount: com.example.data.model.AccountEntity,
+            existingTransactions: List<TransactionEntity>,
+            repository: FinanceRepository
+        ): Boolean {
+            if (parsed.kind == TradeRepublicNotificationParser.EventKind.OWN_TOPUP_TRANSFER) {
+                // Check if reference account already has the matching outgoing expense within ±4 days
+                val existingOutgoing = existingTransactions.firstOrNull { tx ->
+                    !tx.isHidden &&
+                        !tx.isAutoGeneratedFixed &&
+                        tx.accountId == refAccount.id &&
+                        tx.type == TransactionType.EXPENSE &&
+                        tx.amountCents == parsed.amountCents &&
+                        abs(DateUtils.daysBetweenDateKeys(tx.dateKey, parsed.dateKey)) <= 4
+                }
+                if (existingOutgoing != null) {
+                    repository.upsertTransaction(
+                        existingOutgoing.copy(
+                            type = TransactionType.TRANSFER,
+                            transferAccountId = trAccount.id,
+                            categoryId = null,
+                            isTransferReviewed = true
+                        )
+                    )
+                } else {
+                    // Pre-book unhashed outgoing side on reference account (reconciled automatically when Ref CSV/PSD2 imports)
+                    repository.upsertTransaction(
+                        TransactionEntity(
+                            merchantName = trAccount.name,
+                            rawPurpose = "Live-Umbuchung → ${trAccount.name} · ${parsed.rawPurpose}",
+                            amountCents = parsed.amountCents,
+                            type = TransactionType.TRANSFER,
+                            yearMonth = parsed.yearMonth,
+                            dayOfMonth = parsed.dayOfMonth,
+                            dateKey = parsed.dateKey,
+                            accountId = refAccount.id,
+                            transferAccountId = trAccount.id,
+                            externalHash = null,
+                            isTransferReviewed = true
+                        )
+                    )
+                }
+                // Receiving counterpart row on Trade Republic (carries the tr_notif_ hash for TR CSV deduplication!)
+                repository.upsertTransaction(
+                    TransactionEntity(
+                        merchantName = refAccount.name,
+                        rawPurpose = "Live-Umbuchung von ${refAccount.name} · ${parsed.rawPurpose}",
+                        amountCents = parsed.amountCents,
+                        type = TransactionType.TRANSFER,
+                        yearMonth = parsed.yearMonth,
+                        dayOfMonth = parsed.dayOfMonth,
+                        dateKey = parsed.dateKey,
+                        accountId = trAccount.id,
+                        transferAccountId = null,
+                        externalHash = parsed.externalHash,
+                        isTransferReviewed = true
+                    )
+                )
+                return true
+            } else {
+                // Payout from Trade Republic -> Reference Girokonto
+                val existingIncoming = existingTransactions.firstOrNull { tx ->
+                    !tx.isHidden &&
+                        !tx.isAutoGeneratedFixed &&
+                        tx.accountId == refAccount.id &&
+                        tx.type == TransactionType.INCOME &&
+                        tx.amountCents == parsed.amountCents &&
+                        abs(DateUtils.daysBetweenDateKeys(tx.dateKey, parsed.dateKey)) <= 4
+                }
+                repository.upsertTransaction(
+                    TransactionEntity(
+                        merchantName = refAccount.name,
+                        rawPurpose = "Live-Umbuchung → ${refAccount.name} · ${parsed.rawPurpose}",
+                        amountCents = parsed.amountCents,
+                        type = TransactionType.TRANSFER,
+                        yearMonth = parsed.yearMonth,
+                        dayOfMonth = parsed.dayOfMonth,
+                        dateKey = parsed.dateKey,
+                        accountId = trAccount.id,
+                        transferAccountId = refAccount.id,
+                        externalHash = parsed.externalHash,
+                        isTransferReviewed = true
+                    )
+                )
+                if (existingIncoming != null) {
+                    repository.upsertTransaction(
+                        existingIncoming.copy(
+                            type = TransactionType.TRANSFER,
+                            transferAccountId = null,
+                            categoryId = null,
+                            isTransferReviewed = true
+                        )
+                    )
+                }
+                return true
+            }
+        }
+
+        private fun matchCategoryByName(rawName: String, categories: List<CategoryEntity>): CategoryEntity? {
+            val needle = rawName.trim().lowercase()
+            if (needle.isEmpty()) return null
+            return categories.firstOrNull { it.name.trim().lowercase() == needle }
+                ?: categories.firstOrNull {
+                    val c = it.name.lowercase()
+                    c.contains(needle) || needle.contains(c)
+                }
+        }
+    }
+}

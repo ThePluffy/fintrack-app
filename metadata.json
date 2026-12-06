@@ -1,0 +1,8 @@
+{
+  "name": "FinTrack",
+  "description": "Persönlicher Finanzassistent mit Budgets, Fixkosten, CSV-Import, KI-Beleg-Scan, Versicherungs- & Tarif-Check und Was-wäre-wenn-Planer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+   Auto-backup rules for Android 11 and older (API <= 30).
+   Financial data (Room DB, DataStore settings, error log) is excluded from the Google backup.
+   Users back up manually via Settings -> JSON-Backup.
+   See https://developer.android.com/guide/topics/data/autobackup
+-->
+<full-backup-content>
+    <exclude domain="database" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="sharedpref" path="." />
+</full-backup-content>

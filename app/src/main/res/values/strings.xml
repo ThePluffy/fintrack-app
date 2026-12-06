@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">FinTrack</string>
+    <string name="widget_description">Zeigt dein verfügbares Monatsbudget, Tagesbudget und Schnellaktionen.</string>
+    <string name="shortcut_add_tx_short">Neue Buchung</string>
+    <string name="shortcut_add_tx_long">Neue Buchung erfassen</string>
+    <string name="shortcut_scan_short">Beleg scannen</string>
+    <string name="shortcut_scan_long">Kassenbon per KI scannen</string>
+    <string name="shortcut_csv_short">CSV importieren</string>
+    <string name="shortcut_csv_long">CSV-Datei importieren</string>
+</resources>

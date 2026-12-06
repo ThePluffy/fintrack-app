@@ -1,0 +1,32 @@
+*.iml
+.gradle
+.kotlin
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+.env
+debug.keystore
+*.jks
+*.keystore
+*.pem
+# Private AI Studio workspace artifacts & real booking test files
+/.aistudio/
+/public/assets/aistudio/
+
+# Personal Firebase config (optional; only for AI Studio preview sessions)
+google-services.json
+# Personal IDE / device state
+/.idea/deploymentTargetSelector.xml
+/.idea/deviceManager.xml
+/.idea/appInsightsSettings.xml
+/.idea/doNotAskNotifications.xml

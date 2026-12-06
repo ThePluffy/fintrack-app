@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+   Backup rules for Android 12+ (API 31+).
+   Financial data (Room DB, DataStore settings, error log) is NOT uploaded to the Google cloud backup.
+   Users back up manually via Settings -> JSON-Backup.
+   A direct device-to-device transfer (new phone, cable/local) is still allowed.
+   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="database" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="sharedpref" path="." />
+    </cloud-backup>
+</data-extraction-rules>

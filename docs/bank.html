@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>FinTrack – Bankfreigabe abschließen</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 34rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; color: #1f2937; }
+    h1 { font-size: 1.4rem; }
+    #address { width: 100%; box-sizing: border-box; font: inherit; font-size: .85rem; padding: .6rem; border: 1px solid #cbd5e1; border-radius: .5rem; }
+    button { margin-top: .6rem; font: inherit; padding: .6rem 1rem; border: 0; border-radius: .5rem; background: #0f766e; color: #fff; }
+    .hint { color: #64748b; font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <h1>Fast geschafft</h1>
+  <p>Die Bank hat dich zurückgeschickt. Hat sich FinTrack nicht von selbst geöffnet, kopiere die folgende Adresse
+     und füge sie in FinTrack unter <strong>Einstellungen → Bankverbindung → „Adresse aus dem Browser“</strong> ein.</p>
+  <textarea id="address" rows="4" readonly></textarea>
+  <button type="button" id="copy">Adresse kopieren</button>
+  <p class="hint">Diese Seite ist rein statisch: Sie sendet und speichert nichts. Der Code in der Adresse gilt nur
+     wenige Minuten und funktioniert nur zusammen mit dem privaten Schlüssel in deiner App.</p>
+  <script>
+    var field = document.getElementById("address");
+    field.value = window.location.href;
+    document.getElementById("copy").addEventListener("click", function () {
+      field.select();
+      if (navigator.clipboard) { navigator.clipboard.writeText(field.value); } else { document.execCommand("copy"); }
+    });
+  </script>
+</body>
+</html>
