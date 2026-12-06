@@ -95,6 +95,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.ai.AiBudgetSuggestion
+import com.example.bank.LiveCaptureBanks
 import com.example.bank.TradeRepublicNotificationService
 import com.example.data.model.BudgetPeriod
 import com.example.data.model.CategoryEntity
@@ -156,7 +157,8 @@ fun SettingsScreen(
     onSetSavingsGoalsEnabled: (Boolean) -> Unit,
     onSetGeminiApiKey: (String) -> Unit = {},
     onRestartOnboarding: () -> Unit = {},
-    onSetTradeRepublicLiveSyncEnabled: (Boolean) -> Unit = {},
+    onSetLiveCaptureEnabled: (Boolean) -> Unit = {},
+    onSetLiveCaptureBankAccount: (String, Long?) -> Unit = { _, _ -> },
     onSetTradeRepublicAccountId: (Long?) -> Unit = {},
     onSetTradeRepublicReferenceAccountId: (Long?) -> Unit = {},
     onLoadBudgetSuggestions: () -> Unit,
@@ -266,7 +268,8 @@ fun SettingsScreen(
                 bankState = bankState,
                 accounts = state.accounts.map { it.account },
                 settings = state.settings,
-                onSetTrLiveEnabled = onSetTradeRepublicLiveSyncEnabled,
+                onSetLiveEnabled = onSetLiveCaptureEnabled,
+                onSetLiveBankAccount = onSetLiveCaptureBankAccount,
                 onSetTrAccountId = onSetTradeRepublicAccountId,
                 onSetTrReferenceAccountId = onSetTradeRepublicReferenceAccountId,
                 actions = bankActions
@@ -510,10 +513,17 @@ private fun SettingsMainContent(
         // 2. Hidden behind 1 click: Categories, Merchant Rules (with Search) & Life Profile
         item {
             val navContext = LocalContext.current
-            val trLiveActive = settings.tradeRepublicLiveSyncEnabled &&
+            val liveActive = settings.liveCaptureEnabled &&
                 TradeRepublicNotificationService.isNotificationAccessGranted(navContext)
+            val liveBankNames = if (!liveActive) emptyList() else LiveCaptureBanks.ALL.filter { bank ->
+                if (bank.id == LiveCaptureBanks.TRADE_REPUBLIC_ID) {
+                    TradeRepublicNotificationService.resolveTargetAccount(bank, settings, state.accounts.map { it.account }) != null
+                } else {
+                    bank.id in settings.liveCaptureBankAccounts
+                }
+            }.map { it.displayName }
             val bankNames = buildList {
-                if (trLiveActive) add("Trade Republic Live")
+                if (liveBankNames.isNotEmpty()) add("Live: " + liveBankNames.joinToString())
                 if (bankState.isConfigured) addAll(bankState.connections.map { it.bankName })
             }
             FinanceCard(contentPadding = PaddingValues(vertical = 4.dp)) {
@@ -522,7 +532,7 @@ private fun SettingsMainContent(
                     title = "Bankverbindung & Live-Übertragung",
                     subtitle = when {
                         bankNames.isNotEmpty() -> bankNames.joinToString()
-                        !bankState.isConfigured -> "Trade Republic Live & automatischer Bankabruf"
+                        !bankState.isConfigured -> "Live-Erfassung per Benachrichtigung & automatischer Bankabruf"
                         else -> "Noch keine Bank verbunden"
                     },
                     testTag = "settings_open_bank_connection",

@@ -55,6 +55,7 @@ import com.example.BuildConfig
 import com.example.bank.BankConnection
 import com.example.bank.BankInfo
 import com.example.bank.LinkedAccount
+import com.example.bank.LiveCaptureBanks
 import com.example.bank.TradeRepublicNotificationService
 import com.example.data.model.AccountEntity
 import com.example.data.prefs.UserSettings
@@ -83,7 +84,8 @@ internal fun BankConnectionSubscreen(
     bankState: BankUiState,
     accounts: List<AccountEntity>,
     settings: UserSettings = UserSettings(),
-    onSetTrLiveEnabled: (Boolean) -> Unit = {},
+    onSetLiveEnabled: (Boolean) -> Unit = {},
+    onSetLiveBankAccount: (String, Long?) -> Unit = { _, _ -> },
     onSetTrAccountId: (Long?) -> Unit = {},
     onSetTrReferenceAccountId: (Long?) -> Unit = {},
     actions: BankActions
@@ -101,12 +103,13 @@ internal fun BankConnectionSubscreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            TradeRepublicLiveSyncCard(
+            LiveCaptureCard(
                 accounts = accounts,
                 settings = settings,
-                onSetEnabled = onSetTrLiveEnabled,
-                onSetAccountId = onSetTrAccountId,
-                onSetReferenceAccountId = onSetTrReferenceAccountId
+                onSetEnabled = onSetLiveEnabled,
+                onSetTrAccountId = onSetTrAccountId,
+                onSetTrReferenceAccountId = onSetTrReferenceAccountId,
+                onSetBankAccount = onSetLiveBankAccount
             )
         }
 
@@ -167,7 +170,7 @@ internal fun BankConnectionSubscreen(
             Text(
                 "Enable Banking ist für die private Nutzung mit eigenen Konten kostenlos. Die App kann Buchungen nur lesen, niemals Geld bewegen. " +
                     "Neue Buchungen erscheinen, sobald die Bank sie fest gebucht hat – abgerufen wird beim Öffnen der App und etwa alle 6 Stunden im Hintergrund. " +
-                    "Für Trade Republic steht oben die lokale Live-Übertragung per Benachrichtigung sowie weiterhin der CSV-Import bereit.",
+                    "Zusätzlich oder stattdessen bucht die Live-Erfassung oben Zahlungen sofort aus den Push-Mitteilungen deiner Bank-Apps; der Abgleich mit späteren Abrufen und CSV-Importen läuft duplikatfrei.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -176,12 +179,13 @@ internal fun BankConnectionSubscreen(
 }
 
 @Composable
-private fun TradeRepublicLiveSyncCard(
+private fun LiveCaptureCard(
     accounts: List<AccountEntity>,
     settings: UserSettings,
     onSetEnabled: (Boolean) -> Unit,
-    onSetAccountId: (Long?) -> Unit,
-    onSetReferenceAccountId: (Long?) -> Unit
+    onSetTrAccountId: (Long?) -> Unit,
+    onSetTrReferenceAccountId: (Long?) -> Unit,
+    onSetBankAccount: (String, Long?) -> Unit
 ) {
     val context = LocalContext.current
     val ext = LocalFinanceColors.current
@@ -189,23 +193,32 @@ private fun TradeRepublicLiveSyncCard(
     var hasNotificationAccess by remember {
         mutableStateOf(TradeRepublicNotificationService.isNotificationAccessGranted(context))
     }
+    var installedBankIds by remember { mutableStateOf(installedBankIds(context)) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotificationAccess = TradeRepublicNotificationService.isNotificationAccessGranted(context)
+                installedBankIds = installedBankIds(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val resolvedTrAccount: AccountEntity? = remember(accounts, settings.tradeRepublicAccountId) {
-        settings.tradeRepublicAccountId?.let { id -> accounts.firstOrNull { it.id == id } }
-            ?: accounts.firstOrNull { it.name.contains("trade republic", ignoreCase = true) }
+    val targetByBank: Map<String, AccountEntity?> = remember(accounts, settings) {
+        LiveCaptureBanks.ALL.associate { bank ->
+            bank.id to TradeRepublicNotificationService.resolveTargetAccount(bank, settings, accounts)
+        }
     }
-    val otherAccounts = remember(accounts, resolvedTrAccount?.id) {
-        accounts.filter { it.id != resolvedTrAccount?.id }
+    var showAllBanks by rememberSaveable { mutableStateOf(false) }
+    var expandedBankId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Installed or already set-up banks first; the long tail stays behind "Alle Banken anzeigen"
+    val relevantBanks = LiveCaptureBanks.ALL.filter { bank ->
+        bank.id in installedBankIds || targetByBank[bank.id] != null
     }
+    val visibleBanks = if (showAllBanks || relevantBanks.isEmpty()) LiveCaptureBanks.ALL else relevantBanks
+    val active = hasNotificationAccess && settings.liveCaptureEnabled
+    val activeBankCount = targetByBank.values.count { it != null }
 
     FinanceCard(modifier = Modifier.testTag("tr_live_sync_card")) {
         Row(
@@ -214,21 +227,20 @@ private fun TradeRepublicLiveSyncCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Trade Republic Live-Übertragung", style = MaterialTheme.typography.titleMedium)
+                Text("Live-Erfassung per Benachrichtigung", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = if (hasNotificationAccess && settings.tradeRepublicLiveSyncEnabled) {
-                        "Aktiv · Zahlungen, Überweisungen, Zinsen & Dividenden werden sofort lokal erfasst"
-                    } else if (!hasNotificationAccess) {
-                        "Benachrichtigungszugriff noch nicht erteilt"
-                    } else {
-                        "Pausiert · Schalter aktivieren für Live-Buchungen"
+                    text = when {
+                        !hasNotificationAccess -> "Benachrichtigungszugriff noch nicht erteilt"
+                        !settings.liveCaptureEnabled -> "Pausiert · Schalter aktivieren für Live-Buchungen"
+                        activeBankCount == 0 -> "Aktiv · wähle unten für mindestens eine Bank ein Konto"
+                        else -> "Aktiv · Zahlungen & Überweisungen von $activeBankCount Bank(en) werden sofort lokal erfasst"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (hasNotificationAccess && settings.tradeRepublicLiveSyncEnabled) ext.positive else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (active && activeBankCount > 0) ext.positive else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Switch(
-                checked = settings.tradeRepublicLiveSyncEnabled,
+                checked = settings.liveCaptureEnabled,
                 onCheckedChange = onSetEnabled,
                 modifier = Modifier.testTag("tr_live_sync_switch")
             )
@@ -255,57 +267,79 @@ private fun TradeRepublicLiveSyncCard(
 
         if (accounts.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
-            Text("Zielkonto für Trade Republic", style = MaterialTheme.typography.labelLarge)
-            FlowButtons {
-                accounts.forEach { acc ->
-                    FilterChip(
-                        selected = resolvedTrAccount?.id == acc.id,
-                        onClick = { onSetAccountId(acc.id) },
-                        label = { Text(acc.name) },
-                        modifier = Modifier.testTag("tr_target_account_${acc.id}")
+            Text("Banken", style = MaterialTheme.typography.labelLarge)
+            Text(
+                "Tippe eine Bank an und wähle das Konto, auf das ihre Push-Mitteilungen gebucht werden. " +
+                    "Gelesen werden nur Mitteilungen der Bank-Apps aus dieser Liste – alle anderen Apps werden sofort verworfen.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            visibleBanks.forEach { bank ->
+                val target = targetByBank[bank.id]
+                val isTr = bank.id == LiveCaptureBanks.TRADE_REPUBLIC_ID
+                val expanded = expandedBankId == bank.id
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { expandedBankId = if (expanded) null else bank.id }
+                        .padding(vertical = 8.dp)
+                        .testTag("live_bank_${bank.id}"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(bank.displayName, style = MaterialTheme.typography.bodyMedium)
+                        if (bank.id in installedBankIds) {
+                            Text("App installiert", style = MaterialTheme.typography.labelSmall, color = ext.accentText)
+                        }
+                    }
+                    Text(
+                        target?.let { "→ ${it.name}" } ?: "Aus",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (target != null) ext.positive else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            }
-
-            if (otherAccounts.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Referenz-Girokonto für eigene Ein-/Auszahlungen (optional)",
-                    style = MaterialTheme.typography.labelLarge
-                )
-                Text(
-                    "Eigene Überweisungen werden sofort als Umbuchung statt als Einnahme gebucht und beim späteren Girokonto-Import duplikatfrei abgeglichen.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowButtons {
-                    FilterChip(
-                        selected = settings.tradeRepublicReferenceAccountId == null,
-                        onClick = { onSetReferenceAccountId(null) },
-                        label = { Text("Automatisch") },
-                        modifier = Modifier.testTag("tr_ref_account_auto")
-                    )
-                    otherAccounts.forEach { acc ->
-                        FilterChip(
-                            selected = settings.tradeRepublicReferenceAccountId == acc.id,
-                            onClick = {
-                                onSetReferenceAccountId(
-                                    if (settings.tradeRepublicReferenceAccountId == acc.id) null else acc.id
-                                )
-                            },
-                            label = { Text(acc.name) },
-                            modifier = Modifier.testTag("tr_ref_account_${acc.id}")
+                if (expanded) {
+                    FlowButtons {
+                        // Trade Republic has no "Aus": it always falls back to an account named "Trade Republic"
+                        if (!isTr) {
+                            FilterChip(
+                                selected = target == null,
+                                onClick = { onSetBankAccount(bank.id, null) },
+                                label = { Text("Aus") },
+                                modifier = Modifier.testTag("live_bank_${bank.id}_off")
+                            )
+                        }
+                        accounts.forEach { acc ->
+                            FilterChip(
+                                selected = target?.id == acc.id,
+                                onClick = { if (isTr) onSetTrAccountId(acc.id) else onSetBankAccount(bank.id, acc.id) },
+                                label = { Text(acc.name) },
+                                modifier = Modifier.testTag(if (isTr) "tr_target_account_${acc.id}" else "live_bank_${bank.id}_${acc.id}")
+                            )
+                        }
+                    }
+                    if (isTr && target != null) {
+                        TradeRepublicReferencePicker(
+                            accounts = accounts.filter { it.id != target.id },
+                            referenceAccountId = settings.tradeRepublicReferenceAccountId,
+                            onSetReferenceAccountId = onSetTrReferenceAccountId
                         )
                     }
+                }
+            }
+            if (relevantBanks.isNotEmpty() && relevantBanks.size < LiveCaptureBanks.ALL.size) {
+                TextButton(onClick = { showAllBanks = !showAllBanks }) {
+                    Text(if (showAllBanks) "Nur installierte Banken zeigen" else "Alle ${LiveCaptureBanks.ALL.size} Banken anzeigen")
                 }
             }
         }
 
         Spacer(Modifier.height(6.dp))
-        val statsText = if (settings.tradeRepublicImportedCount > 0 && settings.tradeRepublicLastSyncMillis > 0L) {
-            "${settings.tradeRepublicImportedCount} Live-Buchung(en) erfasst · zuletzt ${DateUtils.formatDateTimeGerman(settings.tradeRepublicLastSyncMillis)}"
+        val statsText = if (settings.liveCaptureImportedCount > 0 && settings.liveCaptureLastSyncMillis > 0L) {
+            "${settings.liveCaptureImportedCount} Live-Buchung(en) erfasst · zuletzt ${DateUtils.formatDateTimeGerman(settings.liveCaptureLastSyncMillis)}"
         } else {
-            "Noch keine Live-Buchung empfangen · Aktien-/ETF-Käufe, Sparpläne, Saveback & Round-up werden automatisch ignoriert."
+            "Noch keine Live-Buchung empfangen · Aktien-/ETF-Käufe, Sparpläne, Kontostand-Hinweise, TAN-Codes und abgelehnte Zahlungen werden automatisch ignoriert."
         }
         Text(
             text = statsText,
@@ -313,6 +347,46 @@ private fun TradeRepublicLiveSyncCard(
             color = ext.accentText
         )
     }
+}
+
+@Composable
+private fun TradeRepublicReferencePicker(
+    accounts: List<AccountEntity>,
+    referenceAccountId: Long?,
+    onSetReferenceAccountId: (Long?) -> Unit
+) {
+    if (accounts.isEmpty()) return
+    Spacer(Modifier.height(6.dp))
+    Text("Referenz-Girokonto für eigene Ein-/Auszahlungen (optional)", style = MaterialTheme.typography.labelLarge)
+    Text(
+        "Eigene Überweisungen werden sofort als Umbuchung statt als Einnahme gebucht und beim späteren Girokonto-Import duplikatfrei abgeglichen.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    FlowButtons {
+        FilterChip(
+            selected = referenceAccountId == null,
+            onClick = { onSetReferenceAccountId(null) },
+            label = { Text("Automatisch") },
+            modifier = Modifier.testTag("tr_ref_account_auto")
+        )
+        accounts.forEach { acc ->
+            FilterChip(
+                selected = referenceAccountId == acc.id,
+                onClick = { onSetReferenceAccountId(if (referenceAccountId == acc.id) null else acc.id) },
+                label = { Text(acc.name) },
+                modifier = Modifier.testTag("tr_ref_account_${acc.id}")
+            )
+        }
+    }
+}
+
+/** Banks of [LiveCaptureBanks] whose app is on this device (visible through the manifest's <queries>). */
+private fun installedBankIds(context: Context): Set<String> {
+    val pm = context.packageManager
+    return LiveCaptureBanks.ALL.filter { bank ->
+        bank.packageNames.any { pkg -> runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess }
+    }.map { it.id }.toSet()
 }
 
 @Composable

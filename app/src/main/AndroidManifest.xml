@@ -13,6 +13,43 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
+    <!-- Banking apps of LiveCaptureBanks: lets the live capture settings show which of them are installed -->
+    <queries>
+        <package android:name="de.traderepublic.app" />
+        <package android:name="com.starfinanz.smob.android.sfinanzstatus" />
+        <package android:name="de.fiduciagad.banking.vr" />
+        <package android:name="de.number26.android" />
+        <package android:name="com.revolut.revolut" />
+        <package android:name="de.ingdiba.bankingapp" />
+        <package android:name="com.dkbcodefactory.banking" />
+        <package android:name="de.comdirect.app" />
+        <package android:name="de.commerzbanking.mobil" />
+        <package android:name="com.db.pwcc.dbmobile" />
+        <package android:name="de.postbank.banking" />
+        <package android:name="com.db.mm.norisbank" />
+        <package android:name="de.consorsbank" />
+        <package android:name="de.c24.bankapp" />
+        <package android:name="de.direkt1822.banking" />
+        <package android:name="de.sparda.banking.app" />
+        <package android:name="de.psd.banking.app" />
+        <package android:name="de.santander.presentation" />
+        <package android:name="com.targo_prod.bad" />
+        <package android:name="com.hanseaticbank.banking" />
+        <package android:name="de.gls.banking" />
+        <package android:name="de.apobank.nsa.apoBankingPlus" />
+        <package android:name="com.bunq.android" />
+        <package android:name="com.transferwise.android" />
+        <package android:name="vivid.money" />
+        <package android:name="one.tomorrow.app" />
+        <package android:name="com.kontist" />
+        <package android:name="eu.qonto.qonto" />
+        <package android:name="com.holvi.app" />
+        <package android:name="capital.scalable.droid" />
+        <package android:name="com.barclaycard.germany" />
+        <package android:name="com.americanexpress.android.acctsvcs.de" />
+        <package android:name="com.advanzia.mobile" />
+    </queries>
+
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"

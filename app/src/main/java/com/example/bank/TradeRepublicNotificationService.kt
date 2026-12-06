@@ -17,7 +17,9 @@ import com.example.data.model.AccountType
 import com.example.data.model.CategoryEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
+import com.example.data.model.AccountEntity
 import com.example.data.prefs.UserPreferencesRepository
+import com.example.data.prefs.UserSettings
 import com.example.data.repository.FinanceRepository
 import com.example.data.repository.ImportCommitter
 import com.example.domain.DateUtils
@@ -35,8 +37,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlin.math.abs
 
 /**
- * Listens locally on the device for payment and yield notifications from Trade Republic (`de.traderepublic.app`)
- * and books them in real time onto the user's chosen local account.
+ * Listens locally on the device for payment and yield notifications of the banking apps in [LiveCaptureBanks]
+ * and books them in real time onto the local account chosen for that bank.
+ *
+ * The class keeps its historic name on purpose: Android ties the granted notification access to this component
+ * name, so renaming it would silently revoke the access on every installed device.
  */
 class TradeRepublicNotificationService : NotificationListenerService() {
 
@@ -45,16 +50,19 @@ class TradeRepublicNotificationService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         val active = runCatching { activeNotifications }.getOrNull() ?: return
-        active.filter { TradeRepublicNotificationParser.isTradeRepublicPackage(it.packageName) }
-            .forEach { handleStatusBarNotification(it) }
+        active.forEach { sbn ->
+            LiveCaptureBanks.forPackage(sbn.packageName)?.let { bank -> handleStatusBarNotification(sbn, bank) }
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (sbn == null || !TradeRepublicNotificationParser.isTradeRepublicPackage(sbn.packageName)) return
-        handleStatusBarNotification(sbn)
+        if (sbn == null) return
+        // Notifications of every other app are dropped here, unread.
+        val bank = LiveCaptureBanks.forPackage(sbn.packageName) ?: return
+        handleStatusBarNotification(sbn, bank)
     }
 
-    private fun handleStatusBarNotification(sbn: StatusBarNotification) {
+    private fun handleStatusBarNotification(sbn: StatusBarNotification, bank: LiveCaptureBank) {
         val notif = sbn.notification ?: return
         val flags = notif.flags
         if ((flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
@@ -83,6 +91,7 @@ class TradeRepublicNotificationService : NotificationListenerService() {
                     repository = repo,
                     preferences = prefs,
                     aiService = ai,
+                    bank = bank,
                     title = title,
                     text = text,
                     subText = subText,
@@ -94,7 +103,7 @@ class TradeRepublicNotificationService : NotificationListenerService() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                AppErrorLogger.logError("Trade Republic Live-Sync", "Benachrichtigung konnte nicht verarbeitet werden", e)
+                AppErrorLogger.logError("${bank.displayName} Live-Sync", "Benachrichtigung konnte nicht verarbeitet werden", e)
             }
         }
     }
@@ -129,9 +138,25 @@ class TradeRepublicNotificationService : NotificationListenerService() {
         }
 
         /**
-         * Core testable pipeline processing a Trade Republic notification into Room, handling:
+         * The local account that live captures of [bank] are booked onto, or null when the bank is not set up.
+         * Trade Republic keeps its original setting and also falls back to an account named "Trade Republic";
+         * every other bank needs an account picked explicitly, so a new bank never starts booking by surprise.
+         */
+        fun resolveTargetAccount(
+            bank: LiveCaptureBank,
+            settings: UserSettings,
+            accounts: List<AccountEntity>
+        ): AccountEntity? = if (bank.id == LiveCaptureBanks.TRADE_REPUBLIC_ID) {
+            settings.tradeRepublicAccountId?.let { id -> accounts.firstOrNull { it.id == id } }
+                ?: accounts.firstOrNull { it.name.contains("trade republic", ignoreCase = true) }
+        } else {
+            settings.liveCaptureBankAccounts[bank.id]?.let { id -> accounts.firstOrNull { it.id == id } }
+        }
+
+        /**
+         * Core testable pipeline processing a bank notification into Room, handling:
          * - FIFO deduplication of Android notification updates
-         * - Immediate `TRANSFER` booking for own-account top-ups & payouts (with reference Girokonto)
+         * - Trade Republic only: immediate `TRANSFER` booking for own-account top-ups & payouts (with reference Girokonto)
          * - Silent background AI categorization when Gemini API key is configured and merchant is unknown
          * - Transfer matching & budget alerts
          */
@@ -140,44 +165,47 @@ class TradeRepublicNotificationService : NotificationListenerService() {
             repository: FinanceRepository,
             preferences: UserPreferencesRepository,
             aiService: FinanceAiService? = null,
+            bank: LiveCaptureBank = LiveCaptureBanks.TRADE_REPUBLIC,
             title: String?,
             text: String?,
             subText: String? = null,
             postTimeMillis: Long = System.currentTimeMillis()
         ): Int = processLock.withLock {
             val settings = preferences.getSettingsOnce()
-            if (!settings.tradeRepublicLiveSyncEnabled) return@withLock 0
+            if (!settings.liveCaptureEnabled) return@withLock 0
 
             val allAccounts = repository.getAccountsOnce()
             if (allAccounts.isEmpty()) return@withLock 0
-            val targetAccount = settings.tradeRepublicAccountId?.let { id -> allAccounts.firstOrNull { it.id == id } }
-                ?: allAccounts.firstOrNull { it.name.contains("trade republic", ignoreCase = true) }
-                ?: return@withLock 0
+            val targetAccount = resolveTargetAccount(bank, settings, allAccounts) ?: return@withLock 0
 
-            val referenceAccount = settings.tradeRepublicReferenceAccountId
+            // Own top-ups/payouts against a reference Girokonto exist only for the broker-like Trade Republic account
+            val isTradeRepublic = bank.id == LiveCaptureBanks.TRADE_REPUBLIC_ID
+            val referenceAccount = if (!isTradeRepublic) null else settings.tradeRepublicReferenceAccountId
                 ?.takeIf { it != targetAccount.id }
                 ?.let { refId -> allAccounts.firstOrNull { it.id == refId } }
                 ?: allAccounts.firstOrNull { it.id != targetAccount.id && it.accountType == AccountType.CHECKING }
 
-            val parsed = TradeRepublicNotificationParser.parse(
+            val parsed = BankNotificationParser.parse(
                 title = title,
                 text = text,
                 subText = subText,
                 postTimeMillis = postTimeMillis,
                 targetAccountId = targetAccount.id,
-                referenceAccountName = referenceAccount?.name
+                referenceAccountName = referenceAccount?.name,
+                bankName = bank.displayName,
+                detectOwnTransfers = isTradeRepublic
             ) ?: return@withLock 0
 
             val existingHashes = repository.getAllExternalHashes()
             if (parsed.externalHash in existingHashes) return@withLock 0
-            if (!preferences.claimTradeRepublicNotificationKey(parsed.dedupWindowKey)) return@withLock 0
+            if (!preferences.claimLiveCaptureNotificationKey(parsed.dedupWindowKey)) return@withLock 0
 
             val existingTxs = repository.getAllTransactionsOnce()
 
             // Handle own-account top-ups & payouts immediately as TRANSFER when a reference account is available
             if (referenceAccount != null &&
-                (parsed.kind == TradeRepublicNotificationParser.EventKind.OWN_TOPUP_TRANSFER ||
-                    parsed.kind == TradeRepublicNotificationParser.EventKind.OWN_PAYOUT_TRANSFER)
+                (parsed.kind == BankNotificationParser.EventKind.OWN_TOPUP_TRANSFER ||
+                    parsed.kind == BankNotificationParser.EventKind.OWN_PAYOUT_TRANSFER)
             ) {
                 val bookedTransfer = bookImmediateOwnTransfer(
                     parsed = parsed,
@@ -187,7 +215,7 @@ class TradeRepublicNotificationService : NotificationListenerService() {
                     repository = repository
                 )
                 if (bookedTransfer) {
-                    preferences.recordTradeRepublicImport(1, postTimeMillis)
+                    preferences.recordLiveCaptureImport(1, postTimeMillis)
                     return@withLock 1
                 }
             }
@@ -196,7 +224,7 @@ class TradeRepublicNotificationService : NotificationListenerService() {
             val rules = repository.getMerchantRulesOnce()
             val fixedItems = repository.getFixedItemsOnce()
 
-            var previewItem = TradeRepublicNotificationParser.toImportPreviewItem(
+            var previewItem = BankNotificationParser.toImportPreviewItem(
                 parsed = parsed,
                 targetAccount = targetAccount,
                 allAccounts = allAccounts,
@@ -237,7 +265,7 @@ class TradeRepublicNotificationService : NotificationListenerService() {
             val result = committer.commit(listOf(previewItem), rememberCategoriesAsRules = false)
             if (result.importedCount > 0) {
                 committer.markCertainTransfers()
-                preferences.recordTradeRepublicImport(result.importedCount, postTimeMillis)
+                preferences.recordLiveCaptureImport(result.importedCount, postTimeMillis)
                 if (context != null) {
                     BudgetAlerts.checkAndNotify(context, repository, preferences, parsed.yearMonth)
                 }
@@ -246,13 +274,13 @@ class TradeRepublicNotificationService : NotificationListenerService() {
         }
 
         private suspend fun bookImmediateOwnTransfer(
-            parsed: TradeRepublicNotificationParser.ParsedNotification,
+            parsed: BankNotificationParser.ParsedNotification,
             trAccount: com.example.data.model.AccountEntity,
             refAccount: com.example.data.model.AccountEntity,
             existingTransactions: List<TransactionEntity>,
             repository: FinanceRepository
         ): Boolean {
-            if (parsed.kind == TradeRepublicNotificationParser.EventKind.OWN_TOPUP_TRANSFER) {
+            if (parsed.kind == BankNotificationParser.EventKind.OWN_TOPUP_TRANSFER) {
                 // Check if reference account already has the matching outgoing expense within ±4 days
                 val existingOutgoing = existingTransactions.firstOrNull { tx ->
                     !tx.isHidden &&

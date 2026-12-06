@@ -2737,12 +2737,21 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             val currentSettings = preferences.getSettingsOnce()
             val prevTrAccId = currentSettings.tradeRepublicAccountId
             val prevTrRefId = currentSettings.tradeRepublicReferenceAccountId
+            val prevLiveBankAccounts = currentSettings.liveCaptureBankAccounts
             if (prevTrAccId == account.id) {
                 preferences.setTradeRepublicAccountId(targetAccount?.id)
             }
             if (prevTrRefId == account.id) {
                 preferences.setTradeRepublicReferenceAccountId(
                     targetAccount?.id?.takeIf { it != (if (prevTrAccId == account.id) targetAccount.id else prevTrAccId) }
+                )
+            }
+            if (prevLiveBankAccounts.containsValue(account.id)) {
+                // Banks that booked onto the deleted account follow its bookings to the target account (or stop)
+                preferences.setLiveCaptureBankAccounts(
+                    prevLiveBankAccounts.mapNotNull { (bankId, accId) ->
+                        if (accId != account.id) bankId to accId else targetAccount?.id?.let { bankId to it }
+                    }.toMap()
                 )
             }
             repository.deleteAccount(account)
@@ -2759,6 +2768,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 linkedFixed.forEach { repository.upsertFixedItem(it) }
                 if (prevTrAccId == account.id) preferences.setTradeRepublicAccountId(prevTrAccId)
                 if (prevTrRefId == account.id) preferences.setTradeRepublicReferenceAccountId(prevTrRefId)
+                if (prevLiveBankAccounts.containsValue(account.id)) preferences.setLiveCaptureBankAccounts(prevLiveBankAccounts)
                 if (bankSnapshot != null) {
                     bankSync.restoreStateSnapshot(bankSnapshot)
                     refreshBankState()
@@ -4254,9 +4264,15 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         }
     }
 
-    fun setTradeRepublicLiveSyncEnabled(enabled: Boolean) {
+    fun setLiveCaptureEnabled(enabled: Boolean) {
         viewModelScope.launch {
-            preferences.setTradeRepublicLiveSyncEnabled(enabled)
+            preferences.setLiveCaptureEnabled(enabled)
+        }
+    }
+
+    fun setLiveCaptureBankAccount(bankId: String, accountId: Long?) {
+        viewModelScope.launch {
+            preferences.setLiveCaptureBankAccount(bankId, accountId)
         }
     }
 

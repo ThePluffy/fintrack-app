@@ -665,7 +665,8 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                             overlayScreen = ActiveOverlayScreen.NONE
                             onboardingActive = true
                         },
-                        onSetTradeRepublicLiveSyncEnabled = viewModel::setTradeRepublicLiveSyncEnabled,
+                        onSetLiveCaptureEnabled = viewModel::setLiveCaptureEnabled,
+                        onSetLiveCaptureBankAccount = viewModel::setLiveCaptureBankAccount,
                         onSetTradeRepublicAccountId = viewModel::setTradeRepublicAccountId,
                         onSetTradeRepublicReferenceAccountId = viewModel::setTradeRepublicReferenceAccountId,
                         onLoadBudgetSuggestions = viewModel::loadBudgetSuggestions,

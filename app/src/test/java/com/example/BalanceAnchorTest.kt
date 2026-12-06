@@ -189,8 +189,8 @@ class BalanceAnchorTest {
     @Test
     fun `a second push with the same amount is not swallowed by the first one`() {
         val first = livePush(1, 20261203, 195, "BackWerk")
-        val item = com.example.bank.TradeRepublicNotificationParser.toImportPreviewItem(
-            parsed = com.example.bank.TradeRepublicNotificationParser.parse(
+        val item = com.example.bank.BankNotificationParser.toImportPreviewItem(
+            parsed = com.example.bank.BankNotificationParser.parse(
                 title = "BackWerk",
                 text = "Du hast 1,95 € bei BackWerk ausgegeben",
                 postTimeMillis = java.util.Calendar.getInstance().apply { set(2026, 11, 5, 9, 0, 0) }.timeInMillis

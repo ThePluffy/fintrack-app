@@ -30,11 +30,14 @@ data class UserSettings(
     val savingsGoalsEnabled: Boolean = true,
     val lastInsuranceCheckMillis: Long = 0L,
     val geminiApiKey: String = "",
-    val tradeRepublicLiveSyncEnabled: Boolean = false,
+    /** Live capture of bank push notifications (all banks; the key predates the multi-bank support). */
+    val liveCaptureEnabled: Boolean = false,
     val tradeRepublicAccountId: Long? = null,
     val tradeRepublicReferenceAccountId: Long? = null,
-    val tradeRepublicLastSyncMillis: Long = 0L,
-    val tradeRepublicImportedCount: Int = 0,
+    /** Target account per bank id of [com.example.bank.LiveCaptureBanks], except Trade Republic (see above). */
+    val liveCaptureBankAccounts: Map<String, Long> = emptyMap(),
+    val liveCaptureLastSyncMillis: Long = 0L,
+    val liveCaptureImportedCount: Int = 0,
     /** Name of the sort mode of the Buchungen tab – kept across app restarts, unlike its filters. */
     val transactionSortMode: String = "DATE_DESC",
     /** Buchungen tab hides bookings marked "Jahr" (annual budget / annual income) – kept across app restarts. */
@@ -68,6 +71,7 @@ class UserPreferencesRepository(private val context: Context) {
         val TR_LAST_SYNC_MILLIS = longPreferencesKey("tr_last_sync_millis")
         val TR_IMPORTED_COUNT = intPreferencesKey("tr_imported_count")
         val TR_RECENT_NOTIFICATION_KEYS = stringPreferencesKey("tr_recent_notification_keys")
+        val LIVE_CAPTURE_BANK_ACCOUNTS = stringPreferencesKey("live_capture_bank_accounts")
         val TX_SORT_MODE = stringPreferencesKey("tx_sort_mode")
         val TX_HIDE_ANNUAL = booleanPreferencesKey("tx_hide_annual")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
@@ -89,11 +93,12 @@ class UserPreferencesRepository(private val context: Context) {
             savingsGoalsEnabled = prefs[Keys.SAVINGS_GOALS_ENABLED] ?: true,
             lastInsuranceCheckMillis = prefs[Keys.LAST_INSURANCE_CHECK_MILLIS] ?: 0L,
             geminiApiKey = prefs[Keys.GEMINI_API_KEY].orEmpty(),
-            tradeRepublicLiveSyncEnabled = prefs[Keys.TR_LIVE_SYNC_ENABLED] ?: false,
+            liveCaptureEnabled = prefs[Keys.TR_LIVE_SYNC_ENABLED] ?: false,
             tradeRepublicAccountId = prefs[Keys.TR_ACCOUNT_ID]?.takeIf { it > 0L },
             tradeRepublicReferenceAccountId = prefs[Keys.TR_REFERENCE_ACCOUNT_ID]?.takeIf { it > 0L },
-            tradeRepublicLastSyncMillis = prefs[Keys.TR_LAST_SYNC_MILLIS] ?: 0L,
-            tradeRepublicImportedCount = (prefs[Keys.TR_IMPORTED_COUNT] ?: 0).coerceAtLeast(0),
+            liveCaptureBankAccounts = decodeBankAccounts(prefs[Keys.LIVE_CAPTURE_BANK_ACCOUNTS]),
+            liveCaptureLastSyncMillis = prefs[Keys.TR_LAST_SYNC_MILLIS] ?: 0L,
+            liveCaptureImportedCount = (prefs[Keys.TR_IMPORTED_COUNT] ?: 0).coerceAtLeast(0),
             transactionSortMode = prefs[Keys.TX_SORT_MODE] ?: "DATE_DESC",
             hideAnnualTransactions = prefs[Keys.TX_HIDE_ANNUAL] ?: false,
             onboardingDone = prefs[Keys.ONBOARDING_DONE] ?: false
@@ -169,8 +174,21 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun setTradeRepublicLiveSyncEnabled(enabled: Boolean) {
+    suspend fun setLiveCaptureEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.TR_LIVE_SYNC_ENABLED] = enabled }
+    }
+
+    /** Books live captures of the bank [bankId] onto [accountId]; null switches that bank off. */
+    suspend fun setLiveCaptureBankAccount(bankId: String, accountId: Long?) {
+        context.dataStore.edit { prefs ->
+            val current = decodeBankAccounts(prefs[Keys.LIVE_CAPTURE_BANK_ACCOUNTS])
+            val updated = if (accountId == null || accountId <= 0L) current - bankId else current + (bankId to accountId)
+            prefs[Keys.LIVE_CAPTURE_BANK_ACCOUNTS] = encodeBankAccounts(updated)
+        }
+    }
+
+    suspend fun setLiveCaptureBankAccounts(accounts: Map<String, Long>) {
+        context.dataStore.edit { it[Keys.LIVE_CAPTURE_BANK_ACCOUNTS] = encodeBankAccounts(accounts) }
     }
 
     suspend fun setTradeRepublicAccountId(accountId: Long?) {
@@ -193,7 +211,7 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun recordTradeRepublicImport(addedCount: Int, timestampMillis: Long = System.currentTimeMillis()) {
+    suspend fun recordLiveCaptureImport(addedCount: Int, timestampMillis: Long = System.currentTimeMillis()) {
         if (addedCount <= 0) return
         context.dataStore.edit { prefs ->
             val prev = prefs[Keys.TR_IMPORTED_COUNT] ?: 0
@@ -206,7 +224,7 @@ class UserPreferencesRepository(private val context: Context) {
      * Atomically checks and records a notification fingerprint in a bounded FIFO ring buffer (max 150 entries)
      * so Android notification updates / group re-posts are never booked twice.
      */
-    suspend fun claimTradeRepublicNotificationKey(key: String): Boolean {
+    suspend fun claimLiveCaptureNotificationKey(key: String): Boolean {
         var claimed = false
         context.dataStore.edit { prefs ->
             val currentList = prefs[Keys.TR_RECENT_NOTIFICATION_KEYS]
@@ -269,5 +287,18 @@ class UserPreferencesRepository(private val context: Context) {
             val current = prefs[Keys.NOTIFIED_CONTRACT_DEADLINES].orEmpty()
             prefs[Keys.NOTIFIED_CONTRACT_DEADLINES] = current.filterNot { it.startsWith(prefix) }.toSet()
         }
+    }
+
+    companion object {
+        /** "n26=5;revolut=7" ↔ map; bank ids never contain '=' or ';'. */
+        internal fun decodeBankAccounts(raw: String?): Map<String, Long> =
+            raw.orEmpty().split(';').mapNotNull { entry ->
+                val id = entry.substringBefore('=', "").trim()
+                val accountId = entry.substringAfter('=', "").trim().toLongOrNull()
+                if (id.isEmpty() || accountId == null || accountId <= 0L) null else id to accountId
+            }.toMap()
+
+        internal fun encodeBankAccounts(accounts: Map<String, Long>): String =
+            accounts.entries.filter { it.value > 0L }.sortedBy { it.key }.joinToString(";") { "${it.key}=${it.value}" }
     }
 }

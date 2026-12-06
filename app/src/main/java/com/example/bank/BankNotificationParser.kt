@@ -19,14 +19,14 @@ import java.util.TimeZone
 import kotlin.math.abs
 
 /**
- * Pure parser turning local Trade Republic (`de.traderepublic.app`) push notifications into structured
+ * Pure parser turning local push notifications of banking apps (see [LiveCaptureBanks]) into structured
  * [ParsedNotification] bookings while strictly ignoring securities orders, savings plans, Saveback/Round-up,
- * price alerts, login/3DS codes, and declined payments.
+ * price alerts, balance alerts, login/TAN/3DS codes, and declined payments.
  */
-object TradeRepublicNotificationParser {
+object BankNotificationParser {
 
-    const val PACKAGE_NAME = "de.traderepublic.app"
-    const val HASH_PREFIX = "tr_notif_"
+    /** Shared by every bank; imports recognise live captures by it ([CsvBankImporter.LIVE_CAPTURE_HASH_PREFIX]). */
+    const val HASH_PREFIX = CsvBankImporter.LIVE_CAPTURE_HASH_PREFIX
 
     enum class EventKind {
         CARD_EXPENSE,
@@ -53,9 +53,21 @@ object TradeRepublicNotificationParser {
         val externalHash: String
     )
 
+    /** "-12,50 €", "€24.99", "12,50 EUR", "EUR -12,50", "−8,00 €" (typographic minus). */
     private val euroAmountRegex = Regex(
-        """([+-]?\s*(?:€\s*\d[\d.,]*|\d[\d.,]*\s*(?:€|EUR\b)))""",
+        """([+\-−]?\s*(?:(?:€|\bEUR)\s*[+\-−]?\s*\d(?:[\d.,]*\d)?|\d[\d.,]*\s*(?:€|EUR\b)))""",
         RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Balance figures ("Kontostand: 1.234,56 €", "verfügbar 300 €") are not bookings. They are cut out before the
+     * amount is read, so "Neuer Umsatz -12,50 € · Kontostand 987,65 €" still books -12,50 € and a pure balance
+     * alert books nothing.
+     */
+    private val balanceClauseRegex = Regex(
+        """(?i)\b(?:neuer\s+|aktueller\s+|dein\s+|ihr\s+)?(?:kontostand|saldo|verfügbarer?\s+betrag|verfügbar|(?:available|new|current)\s+balance)\b""" +
+            """[\s:=]*(?:(?:beträgt|ist|jetzt|nun|now|is|von|of)\s*)*""" +
+            """[+\-−]?\s*(?:(?:€|\bEUR)\s*[+\-−]?\s*\d[\d.,]*|\d[\d.,]*\s*(?:€|EUR\b))"""
     )
 
     private val ignoredSecurityOrAlertKeywords = listOf(
@@ -137,23 +149,43 @@ object TradeRepublicNotificationParser {
         "geld eingegangen",
         "geldeingang",
         "bargeldabhebung",
-        "abhebung"
+        "abhebung",
+        "umsatz",
+        "neuer umsatz",
+        "kontoumsatz",
+        "neue buchung",
+        "buchung",
+        "kontobewegung",
+        "zahlungseingang",
+        "zahlungsausgang",
+        "kontowecker",
+        "girokonto",
+        "kreditkarte",
+        "mitteilung",
+        "neue mitteilung"
     )
 
-    fun isTradeRepublicPackage(packageName: String?): Boolean =
-        packageName?.trim()?.equals(PACKAGE_NAME, ignoreCase = true) == true
-
+    /**
+     * @param bankName shown when a notification names no counterparty ("Geldeingang (N26)").
+     * @param detectOwnTransfers whether "Einzahlung eingegangen"-style texts are own top-ups/payouts of a
+     *   broker-like account that is funded from a reference Girokonto. Only meaningful for Trade Republic; at a
+     *   normal bank "auf dein Konto" is how every salary or incoming transfer is worded.
+     */
     fun parse(
         title: String?,
         text: String?,
         subText: String? = null,
         postTimeMillis: Long = System.currentTimeMillis(),
         targetAccountId: Long = 0L,
-        referenceAccountName: String? = null
+        referenceAccountName: String? = null,
+        bankName: String = LiveCaptureBanks.TRADE_REPUBLIC.displayName,
+        detectOwnTransfers: Boolean = true
     ): ParsedNotification? {
         val cleanTitle = title.orEmpty().replace(Regex("\\s+"), " ").trim()
         val cleanText = text.orEmpty().replace(Regex("\\s+"), " ").trim()
+            .replace(balanceClauseRegex, " ").replace(Regex("\\s+"), " ").trim()
         val cleanSub = subText.orEmpty().replace(Regex("\\s+"), " ").trim()
+            .replace(balanceClauseRegex, " ").trim()
         if (cleanTitle.isEmpty() && cleanText.isEmpty()) return null
 
         val combined = listOf(cleanTitle, cleanText, cleanSub)
@@ -180,10 +212,13 @@ object TradeRepublicNotificationParser {
             return null
         }
 
-        // 3. Extract Euro amount
-        val amountMatch = euroAmountRegex.find(cleanText) ?: euroAmountRegex.find(cleanTitle) ?: return null
+        // 3. Extract Euro amount (a title like "Kontostand 1.234,56 €" is a balance, not a booking)
+        val titleForAmount = cleanTitle.replace(balanceClauseRegex, " ")
+        val amountMatch = euroAmountRegex.find(cleanText) ?: euroAmountRegex.find(titleForAmount) ?: return null
         val rawAmountToken = amountMatch.value
-        val parsedAbsCents = CurrencyUtils.parseEuroInputToCents(rawAmountToken)?.let { abs(it) } ?: return null
+        val amountSign = signOf(rawAmountToken)
+        val parsedAbsCents = CurrencyUtils.parseEuroInputToCents(rawAmountToken.replace('−', '-').replace("-", ""))
+            ?.let { abs(it) } ?: return null
         if (parsedAbsCents <= 0L) return null
 
         // 4. Classify direction & event kind
@@ -204,12 +239,14 @@ object TradeRepublicNotificationParser {
             )
 
         val isExplicitIncoming = isDividend || isInterest || isExplicitRefund ||
-            rawAmountToken.trimStart().startsWith("+") ||
+            amountSign > 0 ||
             lower.contains("erhalten") ||
             lower.contains("eingegangen") ||
             lower.contains("gutgeschrieben") ||
             lower.contains("gutschrift") ||
             lower.contains("einzahlung") ||
+            lower.contains("zahlungseingang") ||
+            lower.contains("geldeingang") ||
             lower.contains("received") ||
             lower.contains("deposited") ||
             lower.contains("incoming transfer") ||
@@ -217,7 +254,7 @@ object TradeRepublicNotificationParser {
             lower.contains("ueberweisung von ")
 
         val isExplicitOutgoing = isCashWithdrawal ||
-            rawAmountToken.trimStart().startsWith("-") ||
+            amountSign < 0 ||
             lower.contains("bezahlt") ||
             lower.contains("gezahlt") ||
             lower.contains("ausgegeben") ||
@@ -228,17 +265,22 @@ object TradeRepublicNotificationParser {
             lower.contains("ueberweisung an") ||
             lower.contains("lastschrift") ||
             lower.contains("abgebucht") ||
+            lower.contains("abbuchung") ||
+            lower.contains("belastet") ||
+            lower.contains("belastung") ||
+            lower.contains("zahlungsausgang") ||
             lower.contains("auszahlung") ||
             lower.contains("kartenzahlung") ||
             lower.contains("you paid") ||
             lower.contains("you spent") ||
+            (lower.contains("paid ") && !lower.contains("got paid") && !lower.contains("paid you")) ||
             lower.contains("sent ") ||
             lower.contains("direct debit")
 
         // Require at least one clear payment/transfer/yield signal so random marketing numbers with "€" aren't booked
         if (!isExplicitIncoming && !isExplicitOutgoing) return null
 
-        val isIncoming = isExplicitIncoming && !isCashWithdrawal && !rawAmountToken.trimStart().startsWith("-")
+        val isIncoming = isExplicitIncoming && !isCashWithdrawal && amountSign >= 0
         val signedCents = if (isIncoming) parsedAbsCents else -parsedAbsCents
 
         val extractedMerchant = extractCounterparty(cleanTitle, cleanText, isInterest, isDividend, isCashWithdrawal)
@@ -247,7 +289,7 @@ object TradeRepublicNotificationParser {
         // or mentioning the user's configured reference Girokonto)
         val refLower = referenceAccountName?.trim()?.lowercase(Locale.GERMANY).orEmpty()
         val mentionsReferenceBank = refLower.length >= 3 && lower.contains(refLower)
-        val isGenericOwnTopUp = isIncoming && !isInterest && !isDividend && !isExplicitRefund && (
+        val isGenericOwnTopUp = detectOwnTransfers && isIncoming && !isInterest && !isDividend && !isExplicitRefund && (
             mentionsReferenceBank ||
                 lower.contains("deine einzahlung") ||
                 lower.contains("your deposit") ||
@@ -259,18 +301,18 @@ object TradeRepublicNotificationParser {
                 ((lower.contains("einzahlung") || lower.contains("aufgeladen")) &&
                     (extractedMerchant.isBlank() ||
                         extractedMerchant.equals("Einzahlung", ignoreCase = true) ||
-                        extractedMerchant.equals("Trade Republic", ignoreCase = true) ||
+                        extractedMerchant.equals(bankName, ignoreCase = true) ||
                         isGenericTitle(extractedMerchant) ||
                         MerchantNameExtractor.isGenericTechnicalLabel(extractedMerchant)))
             )
-        val isGenericOwnPayout = !isIncoming && !isCashWithdrawal && (
+        val isGenericOwnPayout = detectOwnTransfers && !isIncoming && !isCashWithdrawal && (
             mentionsReferenceBank ||
                 lower.contains("auszahlung auf dein") ||
                 lower.contains("referenzkonto") ||
                 (lower.contains("auszahlung") &&
                     (extractedMerchant.isBlank() ||
                         extractedMerchant.equals("Auszahlung", ignoreCase = true) ||
-                        extractedMerchant.equals("Trade Republic", ignoreCase = true)))
+                        extractedMerchant.equals(bankName, ignoreCase = true)))
             )
 
         val autoRefundByMerchant = isIncoming && !isInterest && !isDividend && !isGenericOwnTopUp &&
@@ -301,7 +343,7 @@ object TradeRepublicNotificationParser {
                 "Dividende"
             }
             else -> extractedMerchant.ifBlank {
-                if (isIncoming) "Geldeingang (Trade Republic)" else "Kartenzahlung"
+                if (isIncoming) "Geldeingang ($bankName)" else "Kartenzahlung"
             }
         }
 
@@ -487,9 +529,13 @@ object TradeRepublicNotificationParser {
         // 3. Fallback: strip amount and boilerplate verbs from text
         var stripped = text.replace(euroAmountRegex, " ")
         stripped = stripped
-            .replace(Regex("(?i)\\b(du hast|sie haben|zahlung|kartenzahlung|bezahlt|gezahlt|erhalten|eingegangen|gesendet|überweisung|ueberweisung|lastschrift|rückerstattung|erstattung|dividende|bei|von|an|über|fuer|für|you paid|you received)\\b"), " ")
+            .replace(Regex("(?i)\\b(du hast|sie haben|zahlung|kartenzahlung|bezahlt|gezahlt|erhalten|eingegangen|gesendet|überweisung|ueberweisung|lastschrift|rückerstattung|erstattung|dividende|bei|von|an|über|fuer|für|you paid|you received" +
+                "|neuer|neue|umsatz|kontoumsatz|kartenumsatz|buchung|belastung|belastet|abbuchung|abgebucht" +
+                "|zahlungseingang|zahlungsausgang|geldeingang|auf (?:dein(?:em)?|ihr(?:em)?) (?:giro)?konto|girokonto|kreditkarte|karte|konto|geld" +
+                "|sind|ist|wurde|wurden|hat|dir)\\b"), " ")
+            .replace(Regex("\\s*:\\s*"), " ")
             .replace(Regex("\\s+"), " ")
-            .trim(' ', '.', '!', '-', '–', ':', '·')
+            .trim(' ', '.', '!', '-', '–', ':', '·', ',')
         val fallback = cleanMerchantCandidate(stripped)
         if (fallback.isNotBlank() && !isGenericTitle(fallback)) {
             return fallback
@@ -506,7 +552,19 @@ object TradeRepublicNotificationParser {
 
     private fun isGenericTitle(text: String): Boolean {
         val norm = text.trim().lowercase(Locale.GERMANY)
-        return norm in genericNotificationTitles || MerchantNameExtractor.isGenericTechnicalLabel(norm)
+        return norm in genericNotificationTitles ||
+            norm in LiveCaptureBanks.lowerCaseNames ||
+            MerchantNameExtractor.isGenericTechnicalLabel(norm)
+    }
+
+    /** -1 for "-12,50 €" / "EUR −12,50", +1 for "+500 €", 0 when the amount carries no sign. */
+    private fun signOf(amountToken: String): Int {
+        val beforeDigits = amountToken.takeWhile { !it.isDigit() }
+        return when {
+            beforeDigits.any { it == '-' || it == '−' } -> -1
+            beforeDigits.contains('+') -> 1
+            else -> 0
+        }
     }
 
     private fun sha256Short(input: String): String {
