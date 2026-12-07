@@ -209,4 +209,143 @@ class AuditSuggestionsTest {
         repo.upsertAccount(AccountEntity(name = "Neu"))
         assertTrue(repo.getAccountsOnce().any { it.name == "Neu" })
     }
+
+    // --- Phase 3: calculation and planning ----------------------------------------------------------------------
+
+    @Test
+    fun `uncancelled contract keeps running after its term and reminds for the next term`() {
+        val dsl = FixedItemEntity(
+            id = 7, title = "DSL", amountCents = 3_000, isContract = true,
+            contractEndDate = "30.06.2026", cancellationNoticeDays = 0, cancellationNoticeMonths = 3
+        )
+        assertTrue(FinanceCalculator.isFixedItemActiveInMonth(dsl, "2026-09"))
+        assertFalse(FinanceCalculator.isFixedItemActiveInMonth(dsl.copy(isCancelled = true), "2026-09"))
+        // Not a contract (e.g. an instalment loan): ends with its date
+        assertFalse(FinanceCalculator.isFixedItemActiveInMonth(dsl.copy(isContract = false), "2026-09"))
+        assertEquals(null, FinanceCalculator.effectiveEndYearMonth(dsl))
+
+        // "3 Monate zum 30.06." -> 31.03., not 01.04. (90 days)
+        assertEquals(20260331, com.example.domain.ContractDeadlines.deadlineDateKey(dsl, 20260630))
+        assertEquals(20260401, com.example.domain.ContractDeadlines.deadlineDateKey(dsl.copy(cancellationNoticeMonths = 0, cancellationNoticeDays = 90), 20260630))
+        assertEquals(20260315, com.example.domain.ContractDeadlines.deadlineDateKey(dsl, 20260615))
+
+        // In Feb 2027 the term ending 30.06.2026 is over: the reminder is about 30.06.2027 (deadline 31.03.2027)
+        val warnings = com.example.domain.ContractDeadlines.computeActiveWarnings(listOf(dsl), todayDateKey = 20270320, leadDays = 14)
+        assertEquals(20270331, warnings.single().deadlineDateKey)
+        assertEquals(20270630, warnings.single().endDateKey)
+    }
+
+    @Test
+    fun `annual pool counts months in the red and over saving`() {
+        val cats = listOf(com.example.data.model.CategoryEntity(id = 1, name = "Sonstiges"))
+        fun tx(id: Long, ym: String, type: String, cents: Long) = TransactionEntity(
+            id = id, merchantName = "x", amountCents = cents, type = type, yearMonth = ym, dayOfMonth = 5,
+            dateKey = DateUtils.makeDateKey(ym, 5), accountId = 1, categoryId = 1
+        )
+        val txs = listOf(
+            tx(1, "2026-01", TransactionType.INCOME, 50_000),
+            tx(2, "2026-02", TransactionType.EXPENSE, 30_000)
+        )
+        val pool = FinanceCalculator.computeAnnualPoolBreakdown(
+            year = 2026, fixedItems = emptyList(), transactions = txs, monthlySavings = emptyList(),
+            allocations = emptyList(), categories = cats, budgets = emptyList(), currentYearMonth = "2026-03"
+        )
+        // +500 in January, -300 in February: 200 are left, not 500
+        assertEquals(20_000L, pool.freeYearMoneyCents)
+    }
+
+    @Test
+    fun `per day value follows the financial month`() {
+        val salary = FixedItemEntity(id = 1, title = "Gehalt", type = FixedItemType.INCOME, amountCents = 300_000, dayOfMonth = 15)
+        val rent = FixedItemEntity(id = 2, title = "Miete", amountCents = 100_000, dayOfMonth = 1)
+        // 05.01., payday 15th: the salary of the 15th belongs to the next period
+        assertEquals(-300_000L, FinanceCalculator.financialPeriodFixedAdjustment(listOf(salary, rent), 20270105, 15))
+        // 20.01.: the period runs to 14.02. – the rent of 01.02. is paid from today's money
+        assertEquals(-100_000L, FinanceCalculator.financialPeriodFixedAdjustment(listOf(salary, rent), 20270120, 15))
+        assertEquals(0L, FinanceCalculator.financialPeriodFixedAdjustment(listOf(salary, rent), 20270120, 1))
+    }
+
+    @Test
+    fun `undecided paypal debit is no spending but still moves the bank balance`() {
+        val accounts = listOf(
+            AccountEntity(id = 1, name = "Giro", initialBalanceCents = 100_000),
+            AccountEntity(id = 2, name = "PayPal", accountType = "WALLET")
+        )
+        val debit = TransactionEntity(
+            id = 10, merchantName = "PayPal Europe S.a.r.l.", rawPurpose = "PayPal Europe Lastschrift",
+            amountCents = 8_000, type = TransactionType.EXPENSE, yearMonth = "2026-11", dayOfMonth = 10,
+            dateKey = 20261110, accountId = 1
+        )
+        // A PayPal booking in that period so that the debit is "covered" but has no matching purchase
+        val other = TransactionEntity(
+            id = 11, merchantName = "Shop", amountCents = 2_000, type = TransactionType.EXPENSE, yearMonth = "2026-11",
+            dayOfMonth = 9, dateKey = 20261109, accountId = 2, externalHash = "PAYPAL_x"
+        )
+        val all = listOf(debit, other)
+        val uncertain = com.example.domain.PayPalTransferMatcher.analyze(accounts, all).uncertain
+        assertEquals(listOf(10L), uncertain.map { it.id })
+        val neutral = com.example.domain.PayPalTransferMatcher.withUndecidedDebitsNeutral(accounts, all)
+        assertTrue(neutral.first { it.id == 10L }.isHidden)
+        assertFalse(neutral.first { it.id == 11L }.isHidden)
+    }
+
+    @Test
+    fun `planner result only counts items active in the month`() {
+        val items = listOf(
+            com.example.domain.PlannerItem(id = "a", title = "Gehalt", amountCents = 300_000, isIncome = true),
+            com.example.domain.PlannerItem(id = "b", title = "Neue Miete", amountCents = 120_000, startYearMonth = "2027-04")
+        )
+        val now = FinanceCalculator.computePlannerResult(items, "2027-01")
+        val later = FinanceCalculator.computePlannerResult(items, "2027-05")
+        assertTrue(now.toString(), later.toString() != now.toString())
+    }
+
+    @Test
+    fun `migration 13 to 14 keeps fixed items and bookings`() {
+        val name = "migration-13-14.db"
+        app.deleteDatabase(name)
+        val schema = org.json.JSONObject(java.io.File("schemas/com.example.data.db.AppDatabase/13.json").readText()).getJSONObject("database")
+        androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
+            androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(app)
+                .name(name)
+                .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(13) {
+                    override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                        val entities = schema.getJSONArray("entities")
+                        for (i in 0 until entities.length()) {
+                            val entity = entities.getJSONObject(i)
+                            val table = entity.getString("tableName")
+                            db.execSQL(entity.getString("createSql").replace("\${TABLE_NAME}", table))
+                            val indices = entity.optJSONArray("indices") ?: continue
+                            for (j in 0 until indices.length()) {
+                                db.execSQL(indices.getJSONObject(j).getString("createSql").replace("\${TABLE_NAME}", table))
+                            }
+                        }
+                        val setup = schema.getJSONArray("setupQueries")
+                        for (i in 0 until setup.length()) db.execSQL(setup.getString(i))
+                        db.execSQL("INSERT INTO accounts (id, name, accountType, initialBalanceCents, iconKey, colorHex, sortOrder) VALUES (1, 'Giro', 'CHECKING', 0, 'a', '#000000', 0)")
+                        db.execSQL("INSERT INTO fixed_items (id, title, type, amountCents, interval, dayOfMonth, isContract, providerName, cancellationNoticeDays, contractEndDate, isActive, startYearMonth) VALUES (1, 'DSL', 'EXPENSE', 3000, 'MONTHLY', 1, 1, 'X', 30, '', 1, '')")
+                        db.execSQL("INSERT INTO transactions (id, merchantName, rawPurpose, amountCents, type, yearMonth, dayOfMonth, dateKey, accountId, allocationMode, spreadStartYearMonth, spreadMonthsCount, incomeAllocationScope, isAutoGeneratedFixed, isHidden, isCategoryManual, createdAt) VALUES (1, 'REWE', '', 310, 'EXPENSE', '2026-12', 5, 20261205, 1, 'SINGLE_MONTH', '2026-12', 1, 'MONTHLY', 0, 0, 0, 0)")
+                    }
+
+                    override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        ).use { it.writableDatabase }
+
+        val db = Room.databaseBuilder(app, AppDatabase::class.java, name)
+            .addMigrations(*AppDatabase.ALL_MIGRATIONS)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val fixed = runBlocking { db.dao().getFixedItemsOnce() }.single()
+            assertEquals(0, fixed.cancellationNoticeMonths)
+            assertEquals(30, fixed.cancellationNoticeDays)
+            val tx = runBlocking { db.dao().getAllTransactionsOnce() }.single()
+            assertEquals(null, tx.splitParentTxId)
+            assertEquals(310L, tx.amountCents)
+        } finally {
+            db.close()
+            app.deleteDatabase(name)
+        }
+    }
 }

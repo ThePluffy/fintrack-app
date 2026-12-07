@@ -138,7 +138,7 @@ class BugfixRegressionTest {
     fun `fixed item only applies between start month and contract end`() {
         val item = FixedItemEntity(
             id = 1L, title = "DSL", amountCents = 3_000L,
-            startYearMonth = "2026-03", contractEndDate = "06.2026", isContract = true
+            startYearMonth = "2026-03", contractEndDate = "06.2026", isContract = true, isCancelled = true
         )
         assertFalse(FinanceCalculator.isFixedItemActiveInMonth(item, "2026-02"))
         assertTrue(FinanceCalculator.isFixedItemActiveInMonth(item, "2026-03"))

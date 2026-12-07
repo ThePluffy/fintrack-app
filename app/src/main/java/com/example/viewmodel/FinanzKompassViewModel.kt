@@ -415,10 +415,18 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         )
         val totalWealth = accountBalances.sumOf { it.balanceCents }
 
+        // PayPal debits without a matching purchase are almost always transfers to PayPal: until the user decides,
+        // they count neither as spending nor in budgets. The bank balance above still includes them.
+        val payPalDebitsToReview = PayPalTransferMatcher.analyze(core.accounts, visibleTransactions).uncertain
+        val pendingPayPalIds = payPalDebitsToReview.mapTo(HashSet()) { it.id }
+        val calcTransactions = if (pendingPayPalIds.isEmpty()) sec.transactions
+        else sec.transactions.map { if (it.id in pendingPayPalIds) it.copy(isHidden = true) else it }
+        val calcVisible = if (pendingPayPalIds.isEmpty()) visibleTransactions else calcTransactions.filter { !it.isHidden }
+
         val allBudgetProgress = FinanceCalculator.computeBudgetProgressList(
             budgets = core.budgets,
             categories = core.categories,
-            transactions = visibleTransactions,
+            transactions = calcVisible,
             allocations = core.allocations,
             selectedYearMonth = activeYm,
             iouShares = sec.iouShares
@@ -432,7 +440,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         val annualPool = FinanceCalculator.computeAnnualPoolBreakdown(
             year = activeYear,
             fixedItems = core.fixedItems,
-            transactions = sec.transactions,
+            transactions = calcTransactions,
             monthlySavings = sec.savings,
             allocations = core.allocations,
             categories = core.categories,
@@ -441,7 +449,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             iouShares = sec.iouShares
         )
         val freeYearMoney = annualPool.freeYearMoneyCents
-        val totalSavedYear = FinanceCalculator.computeTotalSavedInYearCents(activeYear, sec.savings, visibleTransactions)
+        val totalSavedYear = FinanceCalculator.computeTotalSavedInYearCents(activeYear, sec.savings, calcVisible)
         val currentMonthSaving = sec.savings.firstOrNull { it.yearMonth == activeYm }
 
         // Including hidden bookings (the calculator skips them): a removed auto-booking means "not due this month"
@@ -451,7 +459,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             fixedItems = core.fixedItems,
             budgets = core.budgets,
             categories = core.categories,
-            transactions = sec.transactions,
+            transactions = calcTransactions,
             allocations = core.allocations,
             todayDateKey = meta.todayDateKey,
             iouShares = sec.iouShares
@@ -484,15 +492,15 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         val trends = FinanceCalculator.computeTrends(
             selectedYearMonth = activeYm,
             fixedItems = core.fixedItems,
-            transactions = sec.transactions,
+            transactions = calcTransactions,
             categories = core.categories,
             budgets = core.budgets,
             iouShares = sec.iouShares
         )
         val nextForecast = FinanceCalculator.computeNextMonthForecast(
-            activeYm, core.fixedItems, core.budgets, sec.transactions, core.categories, core.allocations, sec.iouShares
+            activeYm, core.fixedItems, core.budgets, calcTransactions, core.categories, core.allocations, sec.iouShares
         )
-        val ytd = FinanceCalculator.computeYearToDateSummary(activeYear, visibleTransactions, sec.iouShares)
+        val ytd = FinanceCalculator.computeYearToDateSummary(activeYear, calcVisible, sec.iouShares)
         val openIouItems = IouMatcher.buildOpenIouItems(sec.iouShares, visibleTransactions)
         val deadlineWarnings = if (meta.settings.contractDeadlineAlertsEnabled) {
             ContractDeadlines.computeActiveWarnings(
@@ -530,7 +538,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             hiddenTransactions = hiddenTransactions,
             payPalReleasesToReview = PayPalTransferMatcher.findReleasedReservations(core.accounts, visibleTransactions),
             hiddenTransfersToReview = OwnTransferMatcher.analyze(core.accounts, sec.transactions).hidden,
-            payPalDebitsToReview = PayPalTransferMatcher.analyze(core.accounts, visibleTransactions).uncertain,
+            payPalDebitsToReview = payPalDebitsToReview,
             merchantRules = sec.rules,
             savingsGoals = sec.goals,
             insuranceChecks = sec.insurances,
@@ -2249,6 +2257,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         isContract: Boolean,
         providerName: String,
         cancellationNoticeDays: Int,
+        cancellationNoticeMonths: Int = 0,
         contractEndDate: String,
         startYearMonthInput: String = "",
         tariffDetails: String = existing?.tariffDetails.orEmpty(),
@@ -2276,6 +2285,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 isContract = isContract,
                 providerName = providerName.trim(),
                 cancellationNoticeDays = cancellationNoticeDays.coerceAtLeast(0),
+                cancellationNoticeMonths = cancellationNoticeMonths.coerceIn(0, 36),
                 contractEndDate = contractEndDate.trim(),
                 isCancelled = if (existing != null && isContract && existing.contractEndDate.trim() == contractEndDate.trim()) {
                     existing.isCancelled
@@ -3834,6 +3844,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         isContract: Boolean,
         providerName: String,
         cancellationNoticeDays: Int,
+        cancellationNoticeMonths: Int = 0,
         contractEndDate: String,
         startYearMonthInput: String = "",
         tariffDetails: String = analysis.individualDetails,
@@ -3855,6 +3866,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 isContract = isContract,
                 providerName = providerName.trim(),
                 cancellationNoticeDays = cancellationNoticeDays.coerceAtLeast(0),
+                cancellationNoticeMonths = cancellationNoticeMonths.coerceIn(0, 36),
                 contractEndDate = contractEndDate.trim(),
                 isCancelled = false,
                 isActive = true,
@@ -4203,9 +4215,13 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     fun initializePlannerFromCurrentData() {
         val state = uiState.value
         val items = mutableListOf<PlannerItem>()
-        // Expired contracts and ones that only start later are not part of the current situation
-        val activeYm = state.selectedYearMonth
-        state.fixedIncomeItems.filter { FinanceCalculator.isFixedItemActiveInMonth(it, activeYm) }.forEach { f ->
+        // The plan starts today: Fixposten active now or starting later (they count from their start month on);
+        // ended ones are left out
+        val activeYm = DateUtils.currentYearMonth()
+        fun relevant(f: FixedItemEntity): Boolean =
+            FinanceCalculator.isFixedItemActiveInMonth(f, activeYm) ||
+                (f.isActive && f.startYearMonth.isNotBlank() && f.startYearMonth > activeYm)
+        state.fixedIncomeItems.filter { relevant(it) }.forEach { f ->
             items.add(
                 PlannerItem(
                     id = "inc_${f.id}",
@@ -4214,11 +4230,11 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                     divisor = 1,
                     isIncome = true,
                     startYearMonth = f.startYearMonth,
-                    endYearMonth = FinanceCalculator.contractEndYearMonth(f).orEmpty()
+                    endYearMonth = FinanceCalculator.effectiveEndYearMonth(f).orEmpty()
                 )
             )
         }
-        state.fixedExpenseItems.filter { FinanceCalculator.isFixedItemActiveInMonth(it, activeYm) }.forEach { f ->
+        state.fixedExpenseItems.filter { relevant(it) }.forEach { f ->
             items.add(
                 PlannerItem(
                     id = "fix_${f.id}",
@@ -4227,7 +4243,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                     divisor = 1,
                     isIncome = false,
                     startYearMonth = f.startYearMonth,
-                    endYearMonth = FinanceCalculator.contractEndYearMonth(f).orEmpty()
+                    endYearMonth = FinanceCalculator.effectiveEndYearMonth(f).orEmpty()
                 )
             )
         }
@@ -4278,10 +4294,11 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         baseline: List<PlannerItem>,
         horizonMonths: Int
     ) {
-        _plannerResult.value = FinanceCalculator.computePlannerResult(simulated)
+        _plannerResult.value = FinanceCalculator.computePlannerResult(simulated, DateUtils.currentYearMonth())
         val currentState = uiState.value
+        // Today's wealth is the start: the projection begins in the current month, not in the month shown
         _plannerProjection.value = FinanceCalculator.computePlannerProjection(
-            startYearMonth = currentState.selectedYearMonth,
+            startYearMonth = DateUtils.currentYearMonth(),
             startingWealthCents = currentState.totalWealthCents,
             simulatedItems = simulated,
             baselineItems = baseline,

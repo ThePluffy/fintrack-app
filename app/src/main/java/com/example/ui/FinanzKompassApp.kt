@@ -1268,7 +1268,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                         viewModel.deleteFixedItem(item)
                         editingFixedItem = null
                     },
-                    onSave = { title, type, cents, interval, day, catId, accId, isContract, provider, noticeDays, endDate, startInput,
+                    onSave = { title, type, cents, interval, day, catId, accId, isContract, provider, noticeDays, noticeMonths, endDate, startInput,
                         tariffDetails, switchDisadvantages, isBestTariff ->
                         if (editingFixedItem == null && uploadedContract != null) {
                             viewModel.saveUploadedContractAsFixedItem(
@@ -1283,6 +1283,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                                 isContract = isContract,
                                 providerName = provider,
                                 cancellationNoticeDays = noticeDays,
+                                cancellationNoticeMonths = noticeMonths,
                                 contractEndDate = endDate,
                                 startYearMonthInput = startInput,
                                 tariffDetails = tariffDetails,
@@ -1302,6 +1303,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                                 isContract = isContract,
                                 providerName = provider,
                                 cancellationNoticeDays = noticeDays,
+                                cancellationNoticeMonths = noticeMonths,
                                 contractEndDate = endDate,
                                 startYearMonthInput = startInput,
                                 tariffDetails = tariffDetails,

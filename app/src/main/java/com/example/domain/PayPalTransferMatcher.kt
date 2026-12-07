@@ -106,6 +106,16 @@ object PayPalTransferMatcher {
         return Result(certain, uncertain)
     }
 
+    /**
+     * [transactions] for spending and budget calculations: PayPal debits still waiting for the user's decision
+     * ([Result.uncertain]) are left out like hidden ones – they are almost always transfers. Balances use all rows.
+     */
+    fun withUndecidedDebitsNeutral(accounts: List<AccountEntity>, transactions: List<TransactionEntity>): List<TransactionEntity> {
+        val pending = analyze(accounts, transactions.filter { !it.isHidden }).uncertain.mapTo(HashSet()) { it.id }
+        if (pending.isEmpty()) return transactions
+        return transactions.map { if (it.id in pending) it.copy(isHidden = true) else it }
+    }
+
     /** A PayPal top-up from or payout to the bank: the PayPal row and the bank row are the same money. */
     data class BankMovement(val paypalRow: TransactionEntity, val bankRow: TransactionEntity) {
         val isTopUp: Boolean get() = paypalRow.type != TransactionType.EXPENSE
