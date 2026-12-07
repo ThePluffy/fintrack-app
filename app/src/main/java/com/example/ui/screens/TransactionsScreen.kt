@@ -1692,7 +1692,8 @@ private fun TransactionRowCard(
                         },
                         modifier = Modifier.testTag("tx_menu_iou_${tx.id}")
                     )
-                    if (!isTransfer) DropdownMenuItem(
+                    // Only money that came in can be a refund: an expense would flip its sign and be counted twice
+                    if (canMarkAsRefund(tx)) DropdownMenuItem(
                         text = {
                             Text(if (isRefund) "Rückzahlung anpassen" else "Als Rückzahlung markieren")
                         },
@@ -1761,3 +1762,7 @@ private fun TransactionRowCard(
         }
     }
 }
+
+/** "Als Rückzahlung markieren" only for money that came in (income or an existing refund). */
+internal fun canMarkAsRefund(tx: TransactionEntity): Boolean =
+    tx.type == TransactionType.INCOME || tx.type == TransactionType.REFUND

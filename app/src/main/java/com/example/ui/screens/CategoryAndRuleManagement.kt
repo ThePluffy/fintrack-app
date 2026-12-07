@@ -64,6 +64,7 @@ import com.example.data.model.CategoryEntity
 import com.example.data.model.FixedItemEntity
 import com.example.data.model.FixedItemType
 import com.example.data.model.MerchantRuleEntity
+import com.example.domain.CsvBankImporter
 import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.FinanceCard
 import com.example.ui.components.SafeAppDialog
@@ -745,6 +746,9 @@ internal fun MerchantRuleEditDialog(
                         onValueChange = { pattern = it },
                         label = { Text("Enthält Text / Händlername") },
                         placeholder = { Text("z. B. REWE oder Deichmann") },
+                        supportingText = if (pattern.isNotBlank() && !CsvBankImporter.isValidRulePattern(pattern)) {
+                            { Text("Mindestens 2 Zeichen") }
+                        } else null,
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -865,18 +869,18 @@ internal fun MerchantRuleEditDialog(
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = {
-                            if (pattern.isNotBlank()) {
+                            if (CsvBankImporter.isValidRulePattern(pattern)) {
                                 val trimmed = pattern.trim()
                                 onSave(
                                     trimmed,
-                                    trimmed,
+                                    CsvBankImporter.ruleDisplayNameOnSave(existing, trimmed),
                                     selectedCatId,
                                     applyToExisting,
                                     selectedFixedItemId
                                 )
                             }
                         },
-                        enabled = pattern.isNotBlank() && (selectedCatId > 0L || selectedFixedItemId != null),
+                        enabled = CsvBankImporter.isValidRulePattern(pattern) && (selectedCatId > 0L || selectedFixedItemId != null),
                         modifier = Modifier.testTag("merchant_rule_save_btn")
                     ) {
                         Text("Speichern")

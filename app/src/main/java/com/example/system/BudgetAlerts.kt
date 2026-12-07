@@ -22,6 +22,8 @@ object BudgetAlerts {
     ) {
         val settings = preferences.getSettingsOnce()
         if (!settings.budgetAlertsEnabled) return
+        // Before any key is claimed: a warning that can't be shown must still come once notifications are allowed
+        if (!NotificationHelper.canPost(context)) return
         val currentYearMonth = DateUtils.currentYearMonth()
         val isCurrentMonth = yearMonth == currentYearMonth
         val isCurrentYear = DateUtils.yearOf(yearMonth) == DateUtils.yearOf(currentYearMonth)
@@ -77,6 +79,8 @@ object BudgetAlerts {
     ) {
         val settings = preferences.getSettingsOnce()
         if (!settings.contractDeadlineAlertsEnabled) return
+        // Same as for budgets: don't use up the reminder while it can't be shown
+        if (!NotificationHelper.canPost(context)) return
         val warnings = ContractDeadlines.computeActiveWarnings(
             fixedItems = repository.getFixedItemsOnce(),
             todayDateKey = todayDateKey,

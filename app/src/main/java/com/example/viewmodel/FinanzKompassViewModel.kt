@@ -91,7 +91,11 @@ import com.example.system.TariffCheckJobService
 import com.example.ui.sheets.IouShareInput
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -671,6 +675,13 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         return transactions.firstOrNull { it.id == released.id }
     }
 
+    /** Gives the other side of the transfer [tx] the new amount and returns its previous state for undo. */
+    private suspend fun resizeTransferPartner(tx: TransactionEntity, newAmountCents: Long): TransactionEntity? {
+        val partner = OwnTransferMatcher.partnerOf(tx, repository.getAllTransactionsOnce()) ?: return null
+        repository.upsertTransaction(partner.copy(amountCents = newAmountCents))
+        return partner
+    }
+
     // --- PayPal debits (transfers to the PayPal account) ---
 
     /** Stores the user's decision for debits that could not be matched automatically. */
@@ -770,9 +781,9 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 
     // --- Undo Engine ---
 
-    private fun pushUndo(label: String, revert: suspend () -> Unit) {
-        val current = _undoStack.value
-        _undoStack.value = (current + UndoEntry(label, revert)).takeLast(20)
+    // Atomic updates: undo steps are pushed and taken from several IO coroutines at once (user actions, bank sync)
+    internal fun pushUndo(label: String, revert: suspend () -> Unit) {
+        _undoStack.update { (it + UndoEntry(label, revert)).takeLast(20) }
         _snackbarEvents.tryEmit(SnackbarEvent(label, canUndo = true))
     }
 
@@ -787,9 +798,12 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     internal suspend fun undoLastActionNow() {
-        val stack = _undoStack.value
-        val last = stack.lastOrNull() ?: return
-        _undoStack.value = stack.dropLast(1)
+        var taken: UndoEntry? = null
+        _undoStack.update { stack ->
+            taken = stack.lastOrNull()
+            stack.dropLast(1)
+        }
+        val last = taken ?: return
         val result = runCatching { last.revert() }
         result.exceptionOrNull()?.let { err ->
             AppErrorLogger.logError("Rückgängig", "Rückgängig fehlgeschlagen: ${last.label}", err)
@@ -1305,12 +1319,26 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             }
 
             val goalSnapshotsForUndo = syncSavingsGoalForTransactionChange(existing, txToSave.copy(id = savedId))
-            val releasedPartnerForUndo = existing
-                ?.takeIf {
-                    it.type != resolvedType || it.transferAccountId != resolvedTransferAccountId ||
-                        it.accountId != resolvedAccountId || it.amountCents != effectiveMainAmountCents
+            // Still the same side of the same transfer (only amount, date or the paying account changed): the other side
+            // keeps its role and follows the amount. Releasing it would create money on one account or lose it on the other.
+            val keepsTransferRole = existing != null && existing.type == TransactionType.TRANSFER &&
+                resolvedType == TransactionType.TRANSFER &&
+                if (existing.isTransferCounterpart) {
+                    existing.accountId == resolvedAccountId && resolvedTransferAccountId == null
+                } else {
+                    existing.transferAccountId == resolvedTransferAccountId
                 }
-                ?.let { releaseTransferPartner(it) }
+            val releasedPartnerForUndo = if (keepsTransferRole) {
+                existing?.takeIf { it.amountCents != effectiveMainAmountCents }
+                    ?.let { resizeTransferPartner(it, effectiveMainAmountCents) }
+            } else {
+                existing
+                    ?.takeIf {
+                        it.type != resolvedType || it.transferAccountId != resolvedTransferAccountId ||
+                            it.accountId != resolvedAccountId || it.amountCents != effectiveMainAmountCents
+                    }
+                    ?.let { releaseTransferPartner(it) }
+            }
 
             val deletedAutoPlaceholders = mutableListOf<TransactionEntity>()
             val retroFixedUpdatedSnapshots = mutableListOf<TransactionEntity>()
@@ -1554,6 +1582,11 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         linkedRefundTxId: Long?,
         refundTargetYearMonth: String?
     ) {
+        // A refund counts as money in: an expense or transfer turned into one would flip its sign on the account
+        if (tx.type != TransactionType.INCOME && tx.type != TransactionType.REFUND) {
+            emitMessage("Nur Eingänge können als Rückzahlung markiert werden")
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val normalizedTarget = refundTargetYearMonth?.takeIf { it.isNotBlank() && it != tx.yearMonth }
             val updated = tx.copy(
@@ -3005,7 +3038,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 csvCategoryBulkFeedback = null
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        csvParseJob?.cancel()
+        csvParseJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val csvContent = readCsvUriText(uri)
                 if (csvContent == null) {
@@ -3051,6 +3085,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 }
 
                 parseCsvContentInternal(csvContent, targetAccount, accounts)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 val msg = "CSV-Import fehlgeschlagen: ${e.localizedMessage ?: "Unbekannter Fehler"}"
                 AppErrorLogger.logError("CSV-Import", "Unerwarteter Fehler beim CSV-Import: ${e.localizedMessage}", e)
@@ -3085,10 +3121,13 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 csvCategoryBulkFeedback = null
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        csvParseJob?.cancel()
+        csvParseJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val accounts = repository.getAccountsOnce()
                 parseCsvContentInternal(csvContent, targetAccount, accounts)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 val msg = "CSV-Import fehlgeschlagen: ${e.localizedMessage ?: "Unbekannter Fehler"}"
                 AppErrorLogger.logError("CSV-Import", "Unerwarteter Fehler beim CSV-Parsing: ${e.localizedMessage}", e)
@@ -3107,6 +3146,10 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             }
         }
     }
+
+    /** Reading and parsing of the chosen CSV file; cancelled when the preview closes or another import starts. */
+    internal var csvParseJob: Job? = null
+        private set
 
     private suspend fun parseCsvContentInternal(
         csvContent: String,
@@ -3137,10 +3180,13 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 details = "Dateilänge: ${csvContent.length} Zeichen"
             )
         }
+        // Closed or replaced meanwhile (another file, bank preview): this result must not come back
+        currentCoroutineContext().ensureActive()
         _aiState.update {
             it.copy(
                 isParsingCsv = false,
                 csvPreview = parsed,
+                isBankPreview = false,
                 isLookingUpCsvMerchants = false,
                 csvLookupCompleted = 0,
                 csvLookupTotal = 0,
@@ -3309,6 +3355,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 
     fun clearCsvPreview() {
         cancelCsvWebLookup()
+        csvParseJob?.cancel()
         pendingFirstImport = null
         _aiState.update {
             it.copy(
@@ -3420,15 +3467,38 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 val firstImport = pendingFirstImport
                 val statement = _aiState.value.csvPreview?.statementBalance?.takeIf { !_aiState.value.isBankPreview }
                 val result = importCommitter.commit(items, rememberCategoriesAsRules)
+                // For the undo: before the first bank import the bank state (otherwise the removed bookings count as
+                // "seen" and never come back), before taking over a statement balance the account's anchor
+                val bankSnapshot = if (firstImport != null) bankStore.load() else null
                 if (firstImport != null) confirmFirstBankImport(firstImport)
                 val statementAccountId = items.firstOrNull()?.accountId
+                val accountBeforeStatement = if (statement != null && statementAccountId != null) {
+                    repository.getAccountsOnce().firstOrNull { it.id == statementAccountId }
+                } else {
+                    null
+                }
                 if (statement != null && statementAccountId != null) adoptStatementBalance(statementAccountId, statement)
                 clearCsvPreview()
                 if (result.importedCount == 0) {
                     emitMessage(result.label)
                     return@launch
                 }
-                pushUndo(result.label, result.revert)
+                pushUndo(result.label) {
+                    result.revert()
+                    bankSnapshot?.let { restoreBankState(it) }
+                    accountBeforeStatement?.let { before ->
+                        repository.getAccountsOnce().firstOrNull { it.id == before.id }?.let { now ->
+                            repository.upsertAccount(
+                                now.copy(
+                                    balanceAnchorCents = before.balanceAnchorCents,
+                                    balanceAnchorDateKey = before.balanceAnchorDateKey,
+                                    balanceAnchorMillis = before.balanceAnchorMillis,
+                                    balanceAnchorSource = before.balanceAnchorSource
+                                )
+                            )
+                        }
+                    }
+                }
                 markCertainTransfers()
                 result.latestYearMonth?.let { latestYm ->
                     // Never silently pull the user back into a finished past month when importing older history.
@@ -3582,7 +3652,9 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 
     fun categorizeMerchantWithAi(merchantInput: String, rawPurpose: String) {
         if (merchantInput.isBlank() && rawPurpose.isBlank()) return
-        viewModelScope.launch {
+        // Only one lookup at a time: a late answer for an earlier booking must not land in the dialog of the next one
+        merchantAiJob?.cancel()
+        merchantAiJob = viewModelScope.launch {
             _aiState.value = _aiState.value.copy(
                 isCategorizingMerchant = true,
                 merchantAiError = null,
@@ -3663,8 +3735,16 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         }
     }
 
+    /** Merchant lookup started from the booking dialog; cancelled when the dialog closes or a new lookup starts. */
+    internal var merchantAiJob: Job? = null
+        private set
+
     fun clearMerchantAiSuggestion() {
-        _aiState.value = _aiState.value.copy(merchantAiSuggestion = null, merchantAiError = null)
+        merchantAiJob?.cancel()
+        merchantAiJob = null
+        _aiState.value = _aiState.value.copy(
+            merchantAiSuggestion = null, merchantAiError = null, isCategorizingMerchant = false
+        )
     }
 
     fun scanReceiptBitmap(bitmap: Bitmap) {
@@ -4352,26 +4432,46 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun restoreFromJsonBackup(jsonText: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val payload = BackupSerializer.parseFullJson(jsonText)
-                // Any foreign/empty JSON file would otherwise wipe all data and leave only the defaults
-                if (payload.accounts.isEmpty() && payload.categories.isEmpty() && payload.transactions.isEmpty()) {
-                    emitMessage("Backup-Import abgebrochen: Die Datei enthält keine FinTrack-Daten.")
-                    return@launch
-                }
-                // Restoring replaces ALL current data – keep a snapshot so the user can undo a wrong file pick
-                val previousData = captureFullSnapshot()
-                restoreFullSnapshot(payload)
-                resetBankImports(keepAssignments = true)
-                preferences.clearNotifiedBudgetKeys()
-                pushUndo("Backup wiederhergestellt (${payload.transactions.size} Buchungen)") {
-                    restoreFullSnapshot(previousData)
-                }
-            } catch (e: Exception) {
-                AppErrorLogger.logError("Backup-Wiederherstellung", e.localizedMessage ?: "Ungültiges Backup-Format", e)
-                emitMessage("Backup-Import fehlgeschlagen: ${e.localizedMessage ?: "Ungültiges Format"}")
+        viewModelScope.launch(Dispatchers.IO) { restoreFromJsonBackupNow(jsonText) }
+    }
+
+    internal suspend fun restoreFromJsonBackupNow(jsonText: String) {
+        val payload = try {
+            BackupSerializer.parseFullJson(jsonText)
+        } catch (e: Exception) {
+            // org.json puts the input into its messages ("… at character N of <whole file>"), i.e. every booking of
+            // the backup: only the exception class may go into the log, the snackbar and the stack trace.
+            AppErrorLogger.logError(
+                "Backup-Wiederherstellung",
+                "Datei ist kein gültiges FinTrack-Backup (${e.javaClass.simpleName})"
+            )
+            emitMessage("Backup-Import fehlgeschlagen: Die Datei ist kein gültiges FinTrack-Backup.")
+            return
+        }
+        try {
+            // Any foreign/empty JSON file would otherwise wipe all data and leave only the defaults
+            if (payload.accounts.isEmpty() && payload.categories.isEmpty() && payload.transactions.isEmpty()) {
+                emitMessage("Backup-Import abgebrochen: Die Datei enthält keine FinTrack-Daten.")
+                return
             }
+            // Restoring replaces ALL current data – keep a snapshot so the user can undo a wrong file pick
+            val previousData = captureFullSnapshot()
+            val bankSnapshot = bankStore.load()
+            val previousBudgetKeys = preferences.getNotifiedBudgetKeys()
+            restoreFullSnapshot(payload)
+            resetBankImports(keepAssignments = true)
+            preferences.clearNotifiedBudgetKeys()
+            pushUndo("Backup wiederhergestellt (${payload.transactions.size} Buchungen)") {
+                restoreFullSnapshot(previousData)
+                restoreBankState(bankSnapshot)
+                // The old data is back, so are its warnings already sent – otherwise they would all come again
+                preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppErrorLogger.logError("Backup-Wiederherstellung", e.localizedMessage ?: "Ungültiges Backup-Format", e)
+            emitMessage("Backup-Import fehlgeschlagen: ${e.localizedMessage ?: "Ungültiges Format"}")
         }
     }
 
@@ -4404,29 +4504,51 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun deleteAllTransactionsOnly() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val backup = repository.getAllTransactionsOnce()
-            val iouBackup = repository.getIouSharesOnce()
-            repository.clearTransactionsOnly()
-            resetBankImports(keepAssignments = true)
-            preferences.clearNotifiedBudgetKeys()
-            pushUndo("Alle Buchungen (${backup.size}) gelöscht") {
-                if (backup.isNotEmpty()) repository.insertTransactions(backup)
-                if (iouBackup.isNotEmpty()) repository.upsertIouShares(iouBackup)
-            }
+        viewModelScope.launch(Dispatchers.IO) { deleteAllTransactionsOnlyNow() }
+    }
+
+    internal suspend fun deleteAllTransactionsOnlyNow() {
+        val backup = repository.getAllTransactionsOnce()
+        val iouBackup = repository.getIouSharesOnce()
+        val bankSnapshot = bankStore.load()
+        val previousBudgetKeys = preferences.getNotifiedBudgetKeys()
+        repository.clearTransactionsOnly()
+        resetBankImports(keepAssignments = true)
+        preferences.clearNotifiedBudgetKeys()
+        pushUndo("Alle Buchungen (${backup.size}) gelöscht") {
+            if (backup.isNotEmpty()) repository.insertTransactions(backup)
+            if (iouBackup.isNotEmpty()) repository.upsertIouShares(iouBackup)
+            restoreBankState(bankSnapshot)
+            preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
         }
     }
 
     fun deleteEverythingAndReset() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val snapshot = captureFullSnapshot()
-            repository.clearAllAndReseed()
-            resetBankImports(keepAssignments = false)
-            preferences.clearNotifiedBudgetKeys()
-            _selectedYearMonth.value = DateUtils.currentYearMonth()
-            pushUndo("Alle Daten zurückgesetzt") {
-                restoreFullSnapshot(snapshot)
-            }
+        viewModelScope.launch(Dispatchers.IO) { deleteEverythingAndResetNow() }
+    }
+
+    internal suspend fun deleteEverythingAndResetNow() {
+        val snapshot = captureFullSnapshot()
+        val bankSnapshot = bankStore.load()
+        val previousBudgetKeys = preferences.getNotifiedBudgetKeys()
+        val previousSettings = preferences.getSettingsOnce()
+        repository.clearAllAndReseed()
+        resetBankImports(keepAssignments = false)
+        preferences.clearNotifiedBudgetKeys()
+        // The accounts are gone and new ones get new ids: live capture would book nowhere and the settings would
+        // still show the banks as "Live". Like the Enable Banking assignments, they have to be chosen again.
+        preferences.setTradeRepublicAccountId(null)
+        preferences.setTradeRepublicReferenceAccountId(null)
+        preferences.setLiveCaptureBankAccounts(emptyMap())
+        _selectedYearMonth.value = DateUtils.currentYearMonth()
+        pushUndo("Alle Daten zurückgesetzt") {
+            restoreFullSnapshot(snapshot)
+            restoreBankState(bankSnapshot)
+            preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
+            // The accounts are back with their old ids, so the old assignments fit again
+            preferences.setTradeRepublicAccountId(previousSettings.tradeRepublicAccountId)
+            preferences.setTradeRepublicReferenceAccountId(previousSettings.tradeRepublicReferenceAccountId)
+            preferences.setLiveCaptureBankAccounts(previousSettings.liveCaptureBankAccounts)
         }
     }
 
@@ -4435,24 +4557,69 @@ class FinanzKompassViewModel @JvmOverloads constructor(
      * There is no undo – the access data can't be kept around for it.
      */
     fun resetAppCompletely() {
-        viewModelScope.launch(Dispatchers.IO) {
-            csvWebLookupJob?.cancel()
-            clearCsvPreview()
-            _undoStack.value = emptyList()
-            // End the bank sessions where possible; offline the access data is deleted anyway
-            runCatching { bankStore.load().connections.forEach { bankSync.disconnect(it.sessionId) } }
-            bankStore.clear()
-            repository.clearAllAndReseed()
-            resetBankImports(keepAssignments = false)
-            preferences.clearAll()
-            AppErrorLogger.clearAll()
-            getApplication<Application>().cacheDir.listFiles()?.forEach { it.deleteRecursively() }
-            TariffCheckJobService.scheduleMonthlyCheck(getApplication(), UserSettings().let {
-                it.tariffCheckEnabled || it.contractDeadlineAlertsEnabled
-            })
-            _selectedYearMonth.value = DateUtils.currentYearMonth()
-            emitMessage("FinTrack wurde vollständig zurückgesetzt")
+        viewModelScope.launch(Dispatchers.IO) { resetAppCompletelyNow() }
+    }
+
+    internal suspend fun resetAppCompletelyNow() {
+        if (isCommittingCsvImport.get()) {
+            emitMessage("Ein Import läuft noch. Bitte danach erneut zurücksetzen.")
+            return
         }
+        try {
+            // No bank action or sync (also the background job) may write old bookings back in between
+            bankActionLock.withLock {
+                bankSync.exclusive {
+                    csvWebLookupJob?.cancel()
+                    merchantAiJob?.cancel()
+                    contractCheckJob?.cancel()
+                    clearCsvPreview()
+                    // End the bank sessions where possible; offline the access data is deleted anyway
+                    runCatching { bankStore.load().connections.forEach { bankSync.disconnect(it.sessionId) } }
+                    // Data first, access data last: an abort never leaves bank access without the app's data reset
+                    repository.clearAllAndReseed()
+                    preferences.clearAll()
+                    bankStore.clear()
+                    resetBankImports(keepAssignments = false)
+                    AppErrorLogger.clearAll()
+                    getApplication<Application>().cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+                    TariffCheckJobService.scheduleMonthlyCheck(getApplication(), UserSettings().let {
+                        it.tariffCheckEnabled || it.contractDeadlineAlertsEnabled
+                    })
+                    // Nothing of the old data may stay visible in memory (planner, AI results, bank dialogs)
+                    _aiState.value = AiAuxiliaryState()
+                    _bankState.value = BankUiState()
+                    refreshBankState()
+                    _balanceTakeover.value = null
+                    _plannerItems.value = emptyList()
+                    _baselinePlannerItems.value = emptyList()
+                    _plannerResult.value = FinanceCalculator.computePlannerResult(emptyList())
+                    _plannerProjection.value =
+                        FinanceCalculator.computePlannerProjection(DateUtils.currentYearMonth(), 0L, emptyList())
+                    _selectedYearMonth.value = DateUtils.currentYearMonth()
+                    // Last, so that no undo step pushed meanwhile could write old data back
+                    _undoStack.value = emptyList()
+                }
+            }
+            NotificationManagerCompat.from(getApplication()).cancelAll()
+            emitMessage("FinTrack wurde vollständig zurückgesetzt")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppErrorLogger.logError("Zurücksetzen", "App konnte nicht vollständig zurückgesetzt werden", e)
+            emitMessage("Zurücksetzen fehlgeschlagen. Bitte erneut versuchen.")
+        }
+    }
+
+    /** Puts the Enable Banking state (first import done, seen bookings, account assignment) back for an undo. */
+    private fun restoreBankState(snapshot: BankState) {
+        runCatching {
+            val current = bankStore.load()
+            // Only the import state of the same connections; access data changed meanwhile stays as it is
+            if (current.connections.map { it.sessionId }.toSet() == snapshot.connections.map { it.sessionId }.toSet()) {
+                bankSync.restoreStateSnapshot(current.copy(connections = snapshot.connections))
+            }
+        }.onFailure { AppErrorLogger.logError("Bankverbindung", "Wiederherstellen fehlgeschlagen", it) }
+        refreshBankState()
     }
 
     // --- Bank connection (Enable Banking) ---

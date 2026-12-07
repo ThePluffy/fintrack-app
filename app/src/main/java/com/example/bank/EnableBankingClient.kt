@@ -178,7 +178,13 @@ class EnableBankingClient(
     }
 
     /** All booked transactions since [dateFrom] (ISO date). Never returns a partial list: either complete or an exception. */
-    fun bookedTransactions(accountUid: String, dateFrom: String, psuHeaders: Map<String, String>): List<ApiTransaction> {
+    fun bookedTransactions(
+        accountUid: String,
+        dateFrom: String,
+        psuHeaders: Map<String, String>,
+        /** Called for each booking that can't be read (e.g. without amount); it is skipped instead of failing all. */
+        onUnreadable: () -> Unit = {}
+    ): List<ApiTransaction> {
         val result = mutableListOf<ApiTransaction>()
         val usedKeys = mutableSetOf<String>()
         var continuationKey: String? = null
@@ -186,7 +192,9 @@ class EnableBankingClient(
             val path = "/accounts/${enc(accountUid)}/transactions?date_from=${enc(dateFrom)}" +
                 continuationKey?.let { "&continuation_key=${enc(it)}" }.orEmpty()
             val json = JSONObject(call("GET", path, headers = psuHeaders))
-            json.optJSONArray("transactions").objects().mapNotNullTo(result) { parseTransaction(it) }
+            json.optJSONArray("transactions").objects().mapNotNullTo(result) { tx ->
+                runCatching { parseTransaction(tx) }.getOrElse { onUnreadable(); null }
+            }
             continuationKey = json.text("continuation_key").takeIf { it.isNotBlank() }
             if (continuationKey != null && (!usedKeys.add(continuationKey) || usedKeys.size > MAX_PAGES)) {
                 throw EnableBankingException(200, "", "Die Bank liefert die Buchungen unvollständig")
@@ -226,7 +234,9 @@ class EnableBankingClient(
         val date = listOf("booking_date", "transaction_date", "value_date").map { json.text(it) }.firstOrNull { it.isNotBlank() }
             ?: return null
         val amount = json.getJSONObject("transaction_amount")
-        val cents = BigDecimal(amount.getString("amount")).movePointRight(2).abs().setScale(0, java.math.RoundingMode.HALF_UP).toLong()
+        // A decimal comma ("12,50") from some banks is read like a point
+        val amountText = amount.getString("amount").trim().let { if (',' in it && '.' !in it) it.replace(',', '.') else it }
+        val cents = BigDecimal(amountText).movePointRight(2).abs().setScale(0, java.math.RoundingMode.HALF_UP).toLong()
         val isDebit = when (json.text("credit_debit_indicator")) {
             "DBIT" -> true
             "CRDT" -> false

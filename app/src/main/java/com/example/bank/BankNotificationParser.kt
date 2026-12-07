@@ -71,6 +71,14 @@ object BankNotificationParser {
     )
 
     private val ignoredSecurityOrAlertKeywords = listOf(
+        // Money requests between people are no booking ("Max hat dir eine Zahlungsanforderung gesendet")
+        "zahlungsanforderung",
+        "geldanforderung",
+        "fordert ",
+        "angefordert",
+        "payment request",
+        "money request",
+        "requested",
         "abgelehnt",
         "fehlgeschlagen",
         "nicht erfolgreich",
@@ -251,7 +259,11 @@ object BankNotificationParser {
             lower.contains("deposited") ||
             lower.contains("incoming transfer") ||
             lower.contains("überweisung von ") ||
-            lower.contains("ueberweisung von ")
+            lower.contains("ueberweisung von ") ||
+            // Money from another person: "Max hat dir 20 € gesendet", "Max sent you €20", "Max paid you €20"
+            lower.contains("hat dir ") ||
+            lower.contains("sent you") ||
+            lower.contains("paid you")
 
         val isExplicitOutgoing = isCashWithdrawal ||
             amountSign < 0 ||
@@ -506,6 +518,8 @@ object BankNotificationParser {
             Regex("""(?i)\bvon\s+(.+?)\s+(?:erhalten|eingegangen|gutgeschrieben)\b"""),
             Regex("""(?i)\büberweisung\s+von\s+(.+?)(?:\s+über|[.!]?$)"""),
             Regex("""(?i)\ban\s+(.+?)\s+(?:gesendet|überwiesen|ueberwiesen|gezahlt)\b"""),
+            Regex("""(?i)^(.+?)\s+hat\s+dir\b"""),
+            Regex("""(?i)^(.+?)\s+(?:sent|paid)\s+you\b"""),
             Regex("""(?i)\b(?:paid|spent)\s+[^\s]+\s+(?:€|EUR)?\s*at\s+(.+?)[.!]?$"""),
             Regex("""(?i)\bat\s+(.+?)\s+for\s+"""),
             Regex("""(?i)\bdividende\s+(?:von\s+|für\s+)?(.+?)(?:\s+erhalten|[.!]?$)""")

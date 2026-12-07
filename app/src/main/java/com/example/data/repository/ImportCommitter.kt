@@ -94,7 +94,10 @@ class ImportCommitter(private val repository: FinanceRepository) {
 
         // Rows that are already stored keep their booking: a second identical purchase of the same day (two coffees)
         // must not be mistaken for the first one.
-        items.filter { it.isDuplicate }.forEach { dup -> existingTxByHash[dup.externalHash]?.let { consumedExistingIds.add(it.id) } }
+        // The preview may have matched a row by content or to a live booking (other hash), so its own id counts first.
+        items.filter { it.isDuplicate }.forEach { dup ->
+            (dup.duplicateOfTxId ?: existingTxByHash[dup.externalHash]?.id)?.let(consumedExistingIds::add)
+        }
 
         // Final safety deduplication right before DB insert (protects against double-taps,
         // overlapping re-imports, or hash changes since preview generation).
@@ -430,7 +433,9 @@ class ImportCommitter(private val repository: FinanceRepository) {
             val allAfterImport = repository.getAllTransactionsOnce()
             val paypalIncoming = allAfterImport.filter { tx ->
                 val accName = accounts[tx.accountId]?.name.orEmpty()
-                accName.contains("paypal", ignoreCase = true) && tx.type == TransactionType.INCOME && tx.fixedItemId == null
+                accName.contains("paypal", ignoreCase = true) && tx.type == TransactionType.INCOME && tx.fixedItemId == null &&
+                    // "Buchung (ohne Händler)" is no sender
+                    !MerchantNameExtractor.isGenericTechnicalLabel(tx.merchantName)
             }
             val repeatedSenders = paypalIncoming
                 .groupingBy { it.merchantName.trim().lowercase() }
@@ -643,7 +648,8 @@ class ImportCommitter(private val repository: FinanceRepository) {
         val debits = PayPalTransferMatcher.analyze(accounts, repository.getAllTransactionsOnce()).certain
         if (debits.isEmpty()) return null
         debits.forEach {
-            repository.upsertTransaction(it.copy(type = TransactionType.TRANSFER, transferAccountId = paypal.id))
+            // A transfer has no category (like every imported transfer)
+            repository.upsertTransaction(it.copy(type = TransactionType.TRANSFER, transferAccountId = paypal.id, categoryId = null))
         }
         val label = if (debits.size == 1) {
             "1 PayPal-Abbuchung als Umbuchung erkannt"

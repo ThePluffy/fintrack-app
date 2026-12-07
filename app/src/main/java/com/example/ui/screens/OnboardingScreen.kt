@@ -29,6 +29,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,6 +67,24 @@ private const val STEP_DONE = 3
 private const val STEP_COUNT = 4
 
 /**
+ * Inputs of the income/rent step. Held by [OnboardingScreen] and not inside the step: the step leaves the composition
+ * on "Zurück", which would drop its saved state, and saving again would create a second Fixposten.
+ */
+internal data class OnboardingFixedDraft(
+    val incomeText: String = "",
+    val incomeSaved: Boolean = false,
+    val rentText: String = "",
+    val rentSaved: Boolean = false
+) {
+    companion object {
+        val Saver: Saver<OnboardingFixedDraft, Any> = listSaver(
+            save = { listOf(it.incomeText, it.incomeSaved, it.rentText, it.rentSaved) },
+            restore = { OnboardingFixedDraft(it[0] as String, it[1] as Boolean, it[2] as String, it[3] as Boolean) }
+        )
+    }
+}
+
+/**
  * First-start setup wizard: welcome, own accounts with current balance, optional monthly income and rent,
  * pointers to the optional features. Everything can be skipped and changed later in the app.
  */
@@ -77,6 +97,7 @@ fun OnboardingScreen(
     onFinish: (openSettings: SettingsSubRoute?) -> Unit
 ) {
     var step by rememberSaveable { mutableIntStateOf(STEP_WELCOME) }
+    var fixedDraft by rememberSaveable(stateSaver = OnboardingFixedDraft.Saver) { mutableStateOf(OnboardingFixedDraft()) }
     BackHandler(enabled = step > STEP_WELCOME) { step -= 1 }
 
     Surface(modifier = Modifier.fillMaxSize().testTag("onboarding_screen"), color = MaterialTheme.colorScheme.background) {
@@ -109,7 +130,12 @@ fun OnboardingScreen(
                 when (step) {
                     STEP_WELCOME -> WelcomeStep()
                     STEP_ACCOUNTS -> AccountsStep(accounts = accounts, onAddAccount = onAddAccount)
-                    STEP_FIXED -> FixedCostsStep(categories = categories, onAddMonthlyFixedItem = onAddMonthlyFixedItem)
+                    STEP_FIXED -> FixedCostsStep(
+                        categories = categories,
+                        draft = fixedDraft,
+                        onDraftChange = { fixedDraft = it },
+                        onAddMonthlyFixedItem = onAddMonthlyFixedItem
+                    )
                     else -> DoneStep(onFinish = onFinish)
                 }
             }
@@ -254,13 +280,10 @@ private fun AccountsStep(
 @Composable
 private fun FixedCostsStep(
     categories: List<CategoryEntity>,
+    draft: OnboardingFixedDraft,
+    onDraftChange: (OnboardingFixedDraft) -> Unit,
     onAddMonthlyFixedItem: (title: String, type: String, amountCents: Long, dayOfMonth: Int, categoryId: Long?) -> Unit
 ) {
-    var incomeText by rememberSaveable { mutableStateOf("") }
-    var incomeSaved by rememberSaveable { mutableStateOf(false) }
-    var rentText by rememberSaveable { mutableStateOf("") }
-    var rentSaved by rememberSaveable { mutableStateOf(false) }
-
     Text("Einkommen & Miete (optional)", style = MaterialTheme.typography.headlineSmall)
     Text(
         "Regelmäßige Beträge bilden die Basis für dein freies Monatsbudget. Weitere Fixkosten wie Strom, " +
@@ -270,28 +293,28 @@ private fun FixedCostsStep(
     MonthlyAmountCard(
         title = "Monatliches Nettoeinkommen",
         hint = "Gehalt, Lohn oder andere feste Einnahmen",
-        amountText = incomeText,
-        onAmountChange = { incomeText = it },
-        saved = incomeSaved,
+        amountText = draft.incomeText,
+        onAmountChange = { onDraftChange(draft.copy(incomeText = it)) },
+        saved = draft.incomeSaved,
         testTag = "onboarding_income",
         onSave = { cents ->
             val categoryId = categories.firstOrNull { it.isIncome && it.name.equals("Einkommen", ignoreCase = true) }?.id
                 ?: categories.firstOrNull { it.isIncome }?.id
             onAddMonthlyFixedItem("Einkommen", FixedItemType.INCOME, cents, 1, categoryId)
-            incomeSaved = true
+            onDraftChange(draft.copy(incomeSaved = true))
         }
     )
     MonthlyAmountCard(
         title = "Monatliche Miete / Wohnkosten",
         hint = "Warmmiete oder Rate inkl. Nebenkosten",
-        amountText = rentText,
-        onAmountChange = { rentText = it },
-        saved = rentSaved,
+        amountText = draft.rentText,
+        onAmountChange = { onDraftChange(draft.copy(rentText = it)) },
+        saved = draft.rentSaved,
         testTag = "onboarding_rent",
         onSave = { cents ->
             val categoryId = categories.firstOrNull { !it.isIncome && it.name.equals("Wohnen", ignoreCase = true) }?.id
             onAddMonthlyFixedItem("Miete", FixedItemType.EXPENSE, cents, 1, categoryId)
-            rentSaved = true
+            onDraftChange(draft.copy(rentSaved = true))
         }
     )
 }

@@ -605,7 +605,7 @@ class FinanceAiService(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "scanReceipt failed", e)
-            val friendly = mapFriendlyAiError(e)
+            val friendly = mapFriendlyAiError(e, afterFilePick = true)
             AppErrorLogger.logError("Beleg-Scan", friendly.message ?: "Beleg-Scan fehlgeschlagen.", e)
             Result.failure(friendly)
         }
@@ -637,7 +637,8 @@ class FinanceAiService(
 
             val prompt = buildString {
                 appendLine("Du bist ein deutscher Vertrags- und Versicherungsberater.")
-                appendLine("Lies dieses hochgeladene Vertragsdokument (Dateiname: $fileName) vollständig aus, sodass der Nutzer nichts manuell eintippen muss.")
+                // The file name stays local (MIME type, fallback title): it often holds names or contract numbers
+                appendLine("Lies dieses hochgeladene Vertragsdokument vollständig aus, sodass der Nutzer nichts manuell eintippen muss.")
                 appendLine("Extrahiere Vertragsbezeichnung, Anbieter, Betrag pro Abrechnungsintervall, Intervall (MONTHLY/QUARTERLY/SEMI_ANNUAL/ANNUAL), Fälligkeitstag (1-28), Kündigungsfrist in Tagen, Laufzeitende, ob es eine Versicherung ist und welche Art.")
                 appendLine("Wähle für suggestedCategoryName exakt eine Kategorie aus: ${availableCategories.joinToString(", ")}")
                 appendLine("Lies alle individuellen Tarifmerkmale aus (individualDetails). $INDIVIDUAL_DETAILS_HINT")
@@ -703,7 +704,7 @@ class FinanceAiService(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "analyzeUploadedContract failed", e)
-            val friendly = mapFriendlyAiError(e)
+            val friendly = mapFriendlyAiError(e, afterFilePick = true)
             AppErrorLogger.logError("Vertrag-Upload", "Fehler bei „$fileName“: ${friendly.message}", e)
             Result.failure(friendly)
         }
@@ -900,11 +901,12 @@ class FinanceAiService(
                 if (arr != null) {
                     for (i in 0 until arr.length()) {
                         val o = arr.getJSONObject(i)
-                        val cents = (o.optDouble("suggestedLimitEuro", 0.0) * 100.0).roundToLong().coerceAtLeast(1_000L)
+                        // No minimum: a suggestion to go down to 5 € must not be shown as 10 €; 0 or less is dropped later
+                        val cents = (o.optDouble("suggestedLimitEuro", 0.0) * 100.0).roundToLong()
                         val reduceCat = o.optString("reduceCategoryName", "").trim()
                         val reduceEuro = o.optDouble("reduceToLimitEuro", 0.0)
                         val reduceCents = if (reduceCat.isNotBlank() && reduceEuro > 0.0) {
-                            (reduceEuro * 100.0).roundToLong().coerceAtLeast(100L)
+                            (reduceEuro * 100.0).roundToLong()
                         } else 0L
                         add(
                             AiBudgetSuggestion(
@@ -1143,11 +1145,11 @@ class FinanceAiService(
         isAppCheckProblem(e) || isOfflineProblem(e) ||
             (e is GeminiHttpException && (e.httpCode == 401 || e.httpCode == 403))
 
-    private fun mapFriendlyAiError(e: Exception): Exception {
+    /** [afterFilePick]: the request ran right after a photo or file was picked (receipt scan, contract upload). */
+    private fun mapFriendlyAiError(e: Exception, afterFilePick: Boolean = false): Exception {
         val raw = e.localizedMessage.orEmpty()
         val friendly = when {
-            isOfflineProblem(e) ->
-                "Keine Netzwerkverbindung oder der Android-Datensparmodus hat die Verbindung kurz nach der Dateiauswahl blockiert. Bitte kurz warten und erneut versuchen (oder FinTrack im Datensparmodus freigeben)."
+            isOfflineProblem(e) -> offlineAiMessage(afterFilePick)
             raw.contains("must enforce Firebase App Check", ignoreCase = true) ->
                 "Firebase AI Logic ist für dieses Projekt gesperrt, bis App Check in der Firebase Console erzwungen wird (Security → App Check → APIs → Firebase AI Logic → Enforce)."
             isAppCheckProblem(e) && BuildConfig.DEBUG ->
@@ -1283,4 +1285,11 @@ class FinanceAiService(
             )
         )
     )
+}
+
+/** Message when the AI can't be reached; the data saver hint only fits right after a photo or file was picked. */
+internal fun offlineAiMessage(afterFilePick: Boolean): String = if (afterFilePick) {
+    "Keine Netzwerkverbindung oder der Android-Datensparmodus hat die Verbindung kurz nach der Dateiauswahl blockiert. Bitte kurz warten und erneut versuchen (oder FinTrack im Datensparmodus freigeben)."
+} else {
+    "Keine Internetverbindung. Bitte prüfe die Verbindung und versuche es erneut."
 }

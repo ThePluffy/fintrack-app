@@ -120,7 +120,14 @@ object IndividualTariff {
     fun hasNonTransferableBenefits(item: FixedItemEntity): Boolean =
         "${item.tariffDetails}\n${item.switchDisadvantages}".lines()
             .filterNot { deniedLineRegex.containsMatchIn(it) }
-            .any { benefitRegex.containsMatchIn(it.replace(negatedRegex, "")) }
+            .any { benefitRegex.containsMatchIn(answerPart(it).replace(negatedRegex, "")) }
+
+    /**
+     * The answer of a stored "Label: answer" line ([withAnswer]). Some question labels contain benefit words themselves
+     * ("Sondereinstufung …", "… verlieren"), so only the answer may count; other lines stay whole ("Treue: ja").
+     */
+    private fun answerPart(line: String): String =
+        questionLabels.firstOrNull { line.startsWith("$it:", ignoreCase = true) }?.let { line.substring(it.length + 1) } ?: line
 
     /** What is known about the tariff, as one line for the AI prompt. */
     fun describe(item: FixedItemEntity, now: Long = System.currentTimeMillis()): String = buildString {
@@ -147,6 +154,9 @@ object IndividualTariff {
         Triple("wechsel", "Was würdest du bei einem Wechsel verlieren?", "z. B. Altersrückstellungen – oder nichts")
     )
 
+    /** Question labels as [withAnswer] stores them (without question mark). */
+    private val questionLabels = (carQuestions + energyQuestions + personalQuestions).map { it.second.trimEnd('?') }
+
     /** Data that must be known before a comparison makes sense. Answered ones are part of the stored details. */
     fun openQuestions(item: FixedItemEntity, now: Long = System.currentTimeMillis()): List<ContractQuestion> {
         if (isConfirmedBest(item, now)) return emptyList()
@@ -160,7 +170,8 @@ object IndividualTariff {
         val known = item.tariffDetails
         return templates
             .filter { (key, label, _) ->
-                !known.contains(label, ignoreCase = true) && !(key == "sf" && Regex("\\bSF\\b").containsMatchIn(known)) &&
+                // Answers are stored without the question mark ([withAnswer])
+                !known.contains(label.trimEnd('?'), ignoreCase = true) &&!(key == "sf" && Regex("\\bSF\\b").containsMatchIn(known)) &&
                     !(key == "sonder" && (item.switchDisadvantages.isNotBlank() || benefitRegex.containsMatchIn(known)))
             }
             .map { (key, label, placeholder) -> ContractQuestion(contractKey(item.id, key), "${item.title}: $label", placeholder) }

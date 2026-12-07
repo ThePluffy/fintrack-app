@@ -184,7 +184,11 @@ fun TransactionEditDialog(
     var showAllCategoriesPicker by remember { mutableStateOf(false) }
     var showExpenseLinkPicker by remember { mutableStateOf(false) }
 
-    var accountId by remember(existing, accounts, refundPrefillFor) {
+    // Choices are keyed on the booking only: a background sync that updates an account (e.g. its balance) or adds
+    // one must not reset what the user already picked
+    val categoryIdsKey = categories.map { it.id }
+    val savingsGoalIdsKey = savingsGoals.map { it.id }
+    var accountId by remember(existing, refundPrefillFor) {
         mutableLongStateOf(existing?.accountId ?: refundPrefillFor?.accountId ?: accounts.first().id)
     }
     val existingCashAccount = remember(accounts) { CashDepositMatcher.findCashAccount(accounts) }
@@ -207,7 +211,7 @@ fun TransactionEditDialog(
         }
     }
 
-    var transferAccountId by remember(existing, accounts) {
+    var transferAccountId by remember(existing) {
         val initial = when {
             existing?.isTransferCounterpart == true -> null
             existing?.transferAccountId != null -> existing.transferAccountId
@@ -231,13 +235,13 @@ fun TransactionEditDialog(
     var showSplitSection by remember(existing) { mutableStateOf(false) }
     var splitAmountText by remember(existing) { mutableStateOf("") }
     var splitType by remember(existing) { mutableStateOf(TransactionType.TRANSFER) }
-    var splitTransferTargetId by remember(existing, accounts) {
+    var splitTransferTargetId by remember(existing) {
         mutableStateOf(defaultTransferTargetFor(existing?.accountId ?: accounts.first().id))
     }
     var splitCategoryId by remember(existing) { mutableStateOf<Long?>(null) }
     var splitMerchant by remember(existing) { mutableStateOf("") }
     var showSplitCategoryPicker by remember { mutableStateOf(false) }
-    var categoryId by remember(existing, prefillFromReceipt, categories, refundPrefillFor) {
+    var categoryId by remember(existing, prefillFromReceipt, categoryIdsKey, refundPrefillFor) {
         val prefillCat = prefillFromReceipt?.suggestedCategoryName?.takeIf { it.isNotBlank() }?.let { name ->
             categories.firstOrNull {
                 it.name.equals(name, ignoreCase = true) ||
@@ -255,6 +259,8 @@ fun TransactionEditDialog(
         mutableStateOf(existing?.linkedRefundTxId ?: refundPrefillFor?.id)
     }
     var refundTargetYearMonth by remember(existing) { mutableStateOf(existing?.refundTargetYearMonth) }
+    // True while the month was only taken over from the linked expense (it then follows a changed link)
+    var refundTargetAutoSet by remember(existing) { mutableStateOf(false) }
 
     // Expense allocation mode: SINGLE_MONTH, ANNUAL_SPREAD, CUSTOM_RANGE
     var allocationMode by remember(existing) {
@@ -293,10 +299,10 @@ fun TransactionEditDialog(
     }
 
     // Variable income allocation scope: MONTHLY vs ANNUAL vs SAVINGS_GOAL
-    var selectedSavingsGoalId by remember(existing, savingsGoals) {
+    var selectedSavingsGoalId by remember(existing, savingsGoalIdsKey) {
         mutableStateOf(existing?.savingsGoalId?.takeIf { id -> savingsGoals.any { it.id == id } })
     }
-    var incomeScope by remember(existing, savingsGoals) {
+    var incomeScope by remember(existing, savingsGoalIdsKey) {
         val initialScope = when {
             existing?.savingsGoalId != null && savingsGoals.any { it.id == existing.savingsGoalId } ->
                 IncomeAllocationScope.SAVINGS_GOAL
@@ -883,13 +889,20 @@ fun TransactionEditDialog(
                             ExpenseLinkSelectorRow(
                                 linkedCandidate = linkedRefundCandidate,
                                 onOpenPicker = { showExpenseLinkPicker = true },
-                                onClear = { linkedRefundTxId = null }
+                                onClear = {
+                                    linkedRefundTxId = null
+                                    refundTargetAfterLinkChange(refundTargetYearMonth, refundTargetAutoSet, null, selectedYearMonth)
+                                        .let { (month, auto) -> refundTargetYearMonth = month; refundTargetAutoSet = auto }
+                                }
                             )
                             RefundAttributionSection(
                                 bookingYearMonth = selectedYearMonth,
                                 linkedCandidate = linkedRefundCandidate,
                                 selectedTargetYearMonth = refundTargetYearMonth,
-                                onSelectTargetYearMonth = { refundTargetYearMonth = it }
+                                onSelectTargetYearMonth = {
+                                    refundTargetYearMonth = it
+                                    refundTargetAutoSet = false
+                                }
                             )
                         }
 
@@ -1477,7 +1490,11 @@ fun TransactionEditDialog(
                             }
                         }
                         if (incomeBackPay) {
-                            val backPayCount = customSpreadMonths.toIntOrNull()?.coerceIn(1, 60) ?: 0
+                            val backPayCount = if (isValidBackPayMonths(customSpreadMonths)) {
+                                customSpreadMonths.toInt().coerceAtMost(60)
+                            } else {
+                                0
+                            }
                             val backPayStart = spreadStartOverride ?: selectedYearMonth
                             OutlinedTextField(
                                 value = customSpreadMonths,
@@ -1707,7 +1724,11 @@ fun TransactionEditDialog(
                             val cents = CurrencyUtils.parseEuroInputToCents(amountText) ?: 0L
                             val missingMerchant = txType != TransactionType.TRANSFER && merchant.isBlank()
                             val invalidSplit = hasSplitInput && (parsedSplitCents <= 0L || parsedSplitCents >= cents)
-                            if (cents <= 0L || missingMerchant || invalidSplit) {
+                            // The field is shown red then, so it must not be saved with a made-up number of months
+                            val invalidBackPay = txType == TransactionType.INCOME && incomeBackPay &&
+                                !(activeSelectedFixed == null && incomeScope == IncomeAllocationScope.SAVINGS_GOAL) &&
+                                !isValidBackPayMonths(customSpreadMonths)
+                            if (cents <= 0L || missingMerchant || invalidSplit || invalidBackPay) {
                                 showValidationErrors = true
                                 return@Button
                             }
@@ -1784,10 +1805,9 @@ fun TransactionEditDialog(
                     if (cand.categoryId != null) {
                         categoryId = cand.categoryId
                     }
-                    if (cand.spread == null && cand.yearMonth != selectedYearMonth && refundTargetYearMonth == null) {
-                        refundTargetYearMonth = cand.yearMonth
-                    }
                 }
+                refundTargetAfterLinkChange(refundTargetYearMonth, refundTargetAutoSet, cand, selectedYearMonth)
+                    .let { (month, auto) -> refundTargetYearMonth = month; refundTargetAutoSet = auto }
                 showExpenseLinkPicker = false
             },
             onDismiss = { showExpenseLinkPicker = false }
@@ -1967,3 +1987,6 @@ private fun NoAccountYetDialog(onDismiss: () -> Unit) {
         confirmButton = { TextButton(onClick = onDismiss) { Text("Verstanden") } }
     )
 }
+
+/** Number of months for an income back payment ("Nachzahlung"): at least one, so an empty or 0 field is invalid. */
+internal fun isValidBackPayMonths(text: String): Boolean = (text.toIntOrNull() ?: 0) >= 1

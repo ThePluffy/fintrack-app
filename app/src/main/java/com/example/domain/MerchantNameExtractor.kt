@@ -305,12 +305,25 @@ object MerchantNameExtractor {
         }
     }
 
+    // Brands need whole words like in extractBaseName ("Huber" is no Uber, "Ergotherapie" no ERGO). Generic words keep
+    // the substring match so that "Stadtbäckerei", "Marienapotheke" or "Lohnzahlung" are still recognised.
+    private val categoryMatchers: List<Pair<(String) -> Boolean, String>> = knownMerchants.map { (key, categoryName) ->
+        val trimmedKey = key.trim()
+        val matcher: (String) -> Boolean = if (trimmedKey in nonBrandCategoryKeywords) {
+            { combined -> combined.contains(trimmedKey) }
+        } else {
+            val regex = Regex("(?<![\\p{L}\\p{N}])${Regex.escape(trimmedKey)}(?![\\p{L}\\p{N}])")
+            ({ combined -> regex.containsMatchIn(combined) })
+        }
+        matcher to categoryName
+    }
+
     fun guessCategoryName(merchantName: String, rawPurpose: String): String? {
         val combined = "${merchantName.uppercase()} ${rawPurpose.uppercase()}"
         if (isInterestText(combined)) return "Zinsen"
         MerchantNameRefiner.brandCategory(merchantName)?.let { return it }
-        for ((brandKey, categoryName) in knownMerchants) {
-            if (combined.contains(brandKey)) return categoryName
+        for ((matches, categoryName) in categoryMatchers) {
+            if (matches(combined)) return categoryName
         }
         return when {
             combined.contains("MIETE") || combined.contains("STROM") || combined.contains("RUNDFUNK") -> "Wohnen"
@@ -375,21 +388,24 @@ object MerchantNameExtractor {
      */
     fun isAutoRefundMerchant(merchantOrCounterparty: String, rawPurpose: String = ""): Boolean {
         val combined = "$merchantOrCounterparty $rawPurpose".lowercase()
+        // A salary from Amazon as employer is income, not a refund of a purchase
+        if (isRegularIncomeText(combined)) return false
         return combined.contains("amazon") ||
             Regex("\\bamzn\\b").containsMatchIn(combined) ||
             combined.contains("aliexpress") ||
             combined.contains("ali express")
     }
 
+    /** Salary, regular income or interest: never a shopping refund. */
+    private fun isRegularIncomeText(lower: String): Boolean =
+        lower.contains("gehalt") || lower.contains("lohn") || lower.contains("bafög") ||
+            lower.contains("bafoeg") || lower.contains("kindergeld") || lower.contains("rente") ||
+            isInterestText(lower)
+
     fun isRefundKeyword(merchantOrPurpose: String): Boolean {
         val lower = merchantOrPurpose.lowercase()
         // Never treat salary/regular income/interest credits as shopping refunds
-        if (lower.contains("gehalt") || lower.contains("lohn") || lower.contains("bafög") ||
-            lower.contains("bafoeg") || lower.contains("kindergeld") || lower.contains("rente") ||
-            isInterestText(lower)
-        ) {
-            return false
-        }
+        if (isRegularIncomeText(lower)) return false
         return lower.contains("rückerstattung") ||
             lower.contains("rueckerstattung") ||
             lower.contains("rückzahlung") ||

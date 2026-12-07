@@ -32,6 +32,12 @@ object DateUtils {
 
     fun currentYear(): Int = berlinCalendar().get(Calendar.YEAR)
 
+    /** Year-month ("yyyy-MM") of an epoch timestamp in Berlin time. */
+    fun yearMonthOfMillis(epochMillis: Long): String {
+        val cal = berlinCalendar().apply { timeInMillis = epochMillis }
+        return formatYearMonthKey(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
+    }
+
     fun currentDayOfMonth(): Int = berlinCalendar().get(Calendar.DAY_OF_MONTH)
 
     fun currentDateKey(): Int {
@@ -219,13 +225,33 @@ object DateUtils {
         return ym to day
     }
 
-    fun parseDateStringToYearMonthAndDay(raw: String): Pair<String, Int>? {
-        val trimmed = raw.trim()
-            .replace("\"", "")
-            .replace("'", "")
-            .substringBefore(" ")
-            .substringBefore("T")
-            .trim()
+    private fun cleanDateToken(raw: String): String = raw.trim()
+        .replace("\"", "")
+        .replace("'", "")
+        .substringBefore(" ")
+        .substringBefore("T")
+        .trim()
+
+    /**
+     * True when the `xx/yy/yyyy` dates of one column are US style (month first): some date has a second part above 12
+     * and none has a first part above 12. Guessing per row put "11/03/2026" on 11 March in a file with "11/24/2026".
+     */
+    fun slashDatesAreMonthFirst(values: List<String>): Boolean {
+        var secondAbove12 = false
+        for (value in values) {
+            val parts = cleanDateToken(value).split("/")
+            if (parts.size != 3) continue
+            val p0 = parts[0].toIntOrNull() ?: continue
+            val p1 = parts[1].toIntOrNull() ?: continue
+            if (p0 > 12) return false
+            if (p1 > 12) secondAbove12 = true
+        }
+        return secondAbove12
+    }
+
+    /** [monthFirst] reads `xx/yy/yyyy` as month/day for every row (see [slashDatesAreMonthFirst]). */
+    fun parseDateStringToYearMonthAndDay(raw: String, monthFirst: Boolean = false): Pair<String, Int>? {
+        val trimmed = cleanDateToken(raw)
         if (trimmed.isEmpty()) return null
         // DD.MM.YYYY or DD.MM.YY
         val dotParts = trimmed.split(".")
@@ -238,9 +264,16 @@ object DateUtils {
                 validYearMonthAndDay(y, m, d)?.let { return it }
             }
         }
-        // YYYY-MM-DD
+        // YYYY-MM-DD, or DD-MM-YYYY (read as year 3 before, so the row was dropped)
         val dashParts = trimmed.split("-")
-        if (dashParts.size == 3) {
+        if (dashParts.size == 3 && dashParts[0].length <= 2 && dashParts[2].length == 4) {
+            val d = dashParts[0].toIntOrNull()
+            val m = dashParts[1].toIntOrNull()
+            val y = dashParts[2].toIntOrNull()
+            if (d != null && m != null && y != null) {
+                validYearMonthAndDay(y, m, d)?.let { return it }
+            }
+        } else if (dashParts.size == 3) {
             val y = dashParts[0].toIntOrNull()
             val m = dashParts[1].toIntOrNull()
             val d = dashParts[2].take(2).toIntOrNull()
@@ -256,7 +289,7 @@ object DateUtils {
             var y = slashParts[2].take(4).toIntOrNull()
             if (p0 != null && p1 != null && y != null) {
                 if (y < 100) y += 2000
-                if (p0 in 1..12 && p1 > 12) {
+                if (monthFirst || (p0 in 1..12 && p1 > 12)) {
                     validYearMonthAndDay(y, p0, p1)?.let { return it }
                 } else {
                     validYearMonthAndDay(y, p1, p0)?.let { return it }
@@ -297,10 +330,17 @@ object CurrencyUtils {
             .replace("\u202F", "")
             .replace(" ", "")
             .replace("+", "")
+            // Typographic minus (U+2212) from spreadsheet exports
+            .replace('−', '-')
             .trim()
         if (cleaned.isEmpty()) return null
         // German bank exports may append debit/credit indicators ("49,90-", "49,90S", "49,90DR", "100,00H", "100,00CR")
         var trailingNegative = false
+        // Accounting style "(12,34)" means a negative amount
+        if (cleaned.length > 2 && cleaned.startsWith("(") && cleaned.endsWith(")")) {
+            trailingNegative = true
+            cleaned = cleaned.substring(1, cleaned.length - 1).trim()
+        }
         when {
             cleaned.endsWith("-") -> {
                 trailingNegative = true
