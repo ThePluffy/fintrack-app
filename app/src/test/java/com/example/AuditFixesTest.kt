@@ -3,6 +3,8 @@ package com.example
 import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.ai.offlineAiMessage
+import com.example.bank.BankNotificationParser
 import com.example.data.db.AppDatabase
 import com.example.data.model.AccountEntity
 import com.example.data.model.ExpenseAllocationMode
@@ -190,5 +192,29 @@ class AuditFixesTest {
         vm.clearCsvPreview()
         vm.csvParseJob?.join()
         assertNull(vm.aiState.value.csvPreview)
+    }
+
+    // --- A-M1: money sent by another person is income, a money request is no booking ------------------------
+
+    @Test
+    fun `money another person sends is booked as income`() {
+        fun parse(text: String, bank: String) =
+            BankNotificationParser.parse(title = bank, text = text, bankName = bank, detectOwnTransfers = false)
+
+        val german = parse("Max hat dir 20,00 € gesendet", "N26")
+        assertEquals(2_000L, german!!.signedCents)
+        assertEquals("Max", german.merchantName)
+        assertEquals(2_000L, parse("Max sent you €20.00", "Revolut")!!.signedCents)
+        assertEquals(2_000L, parse("Max paid you €20.00", "Revolut")!!.signedCents)
+        assertEquals(-2_000L, parse("Du hast 20,00 € an Max gesendet", "N26")!!.signedCents)
+        assertNull(parse("Max hat dir eine Zahlungsanforderung über 20,00 € gesendet", "N26"))
+    }
+
+    // --- A-N13: the data saver hint only after picking a file ------------------------------------------------
+
+    @Test
+    fun `offline message mentions the file pick only after one`() {
+        assertFalse(offlineAiMessage(afterFilePick = false).contains("Dateiauswahl"))
+        assertTrue(offlineAiMessage(afterFilePick = true).contains("Datensparmodus"))
     }
 }

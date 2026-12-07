@@ -63,7 +63,7 @@ FinTrack startet komplett leer – ohne vorgegebene Konten oder Beispieldaten. B
 ### 4. Live-Erfassung per Benachrichtigung (optional)
 Unter **Einstellungen → Bankverbindung & Live-Übertragung** kann FinTrack die Push-Benachrichtigungen von 33 Bank-Apps lokal auswerten und Zahlungen sofort buchen:
 1. **Live-Erfassung** einschalten und **Benachrichtigungszugriff in Android freigeben** (ist FinTrack ab Android 13 ausgegraut, vorher unter *Apps → FinTrack → ⋮* **Eingeschränkte Einstellungen zulassen**).
-2. Für jede Bank, deren Benachrichtigungen gebucht werden sollen, ein Konto wählen. Banken ohne gewähltes Konto bleiben aus.
+2. Für jede Bank, deren Benachrichtigungen gebucht werden sollen, ein Konto wählen. Banken ohne gewähltes Konto bleiben aus. Ausnahme Trade Republic: Ohne gewähltes Konto wird ein Konto genommen, dessen Name „Trade Republic“ enthält.
 3. Gebucht werden Kartenzahlungen, Überweisungen, Zahlungseingänge, Erstattungen, Bargeldabhebungen, Zinsen und Dividenden; abgelehnte oder vorgemerkte Zahlungen, TAN- und Sicherheitsmeldungen, Kontostandsmeldungen, Wertpapierkäufe und Sparpläne werden ignoriert.
 4. Bei **Trade Republic** werden eigene Ein- und Auszahlungen sofort als Umbuchung zum (optional wählbaren) **Referenz-Girokonto** gebucht.
 

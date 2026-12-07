@@ -225,13 +225,19 @@ class BankSyncManager(
 
         var notice = ""
         var requestedFrom = from
-        val all = try {
+        val (all, unreadable) = try {
             request(account.uid, requestedFrom, headers)
         } catch (e: EnableBankingException) {
             if (e.errorCode != "WRONG_TRANSACTIONS_PERIOD" || from >= earliestAvailable) throw e
             requestedFrom = earliestAvailable
             notice = "${connection.bankName} liefert nur Buchungen ab ${DateUtils.formatDateGerman(earliestAvailable)}. Ältere bitte per CSV importieren."
             request(account.uid, requestedFrom, headers)
+        }
+        if (unreadable > 0) {
+            // Skipped instead of blocking the whole account; no booking content goes into the log
+            AppErrorLogger.logError("Bankverbindung (${connection.bankName})", "$unreadable Buchung(en) nicht lesbar und übersprungen")
+            notice = listOf(notice, "$unreadable Buchung(en) konnten nicht gelesen werden und wurden übersprungen.")
+                .filter { it.isNotBlank() }.joinToString(" ")
         }
         val keyed = BankTransactionParser.withKeys(all).filter { it.dateKey >= requestedFrom }
         val foreign = keyed.count { it.tx.currency.isNotBlank() && it.tx.currency != "EUR" }
@@ -274,13 +280,17 @@ class BankSyncManager(
     }
 
     /** Some banks reject the user headers; without them the request only counts towards their daily limit. */
-    private fun request(uid: String, fromDateKey: Int, headers: Map<String, String>): List<ApiTransaction> =
-        try {
-            client().bookedTransactions(uid, isoDate(fromDateKey), headers)
+    private fun request(uid: String, fromDateKey: Int, headers: Map<String, String>): Pair<List<ApiTransaction>, Int> {
+        var unreadable = 0
+        val items = try {
+            client().bookedTransactions(uid, isoDate(fromDateKey), headers) { unreadable++ }
         } catch (e: EnableBankingException) {
             if (!e.isPsuHeaderProblem || headers.isEmpty()) throw e
-            client().bookedTransactions(uid, isoDate(fromDateKey), emptyMap())
+            unreadable = 0
+            client().bookedTransactions(uid, isoDate(fromDateKey), emptyMap()) { unreadable++ }
         }
+        return items to unreadable
+    }
 
     /** Fetches the first bookings of an account. They are only stored after [confirmFirstImport]. */
     suspend fun prepareFirstImport(identificationHash: String): FirstImport = syncLock.withLock {

@@ -2058,7 +2058,7 @@ private val helpSections = listOf(
         "Live-Erfassung per Benachrichtigung (optional)",
         listOf(
             "Unter „Einstellungen → Bankverbindung & Live-Übertragung“ liest FinTrack auf Wunsch die Push-Benachrichtigungen von 33 Bank-Apps (u. a. Sparkasse, VR Banking, N26, ING, DKB, comdirect, Commerzbank, Trade Republic) und bucht sie sofort.",
-            "Einrichtung: Live-Erfassung einschalten, „Benachrichtigungszugriff in Android freigeben“ und je Bank das Konto wählen. Banken ohne gewähltes Konto bleiben aus. Ist FinTrack in der Android-Liste ausgegraut (ab Android 13), erst „Eingeschränkte Einstellungen zulassen“.",
+            "Einrichtung: Live-Erfassung einschalten, „Benachrichtigungszugriff in Android freigeben“ und je Bank das Konto wählen. Banken ohne gewähltes Konto bleiben aus (Ausnahme Trade Republic: dann ein Konto mit „Trade Republic“ im Namen). Ist FinTrack in der Android-Liste ausgegraut (ab Android 13), erst „Eingeschränkte Einstellungen zulassen“.",
             "Gebucht werden Kartenzahlungen, Überweisungen, Zahlungseingänge, Erstattungen, Bargeldabhebungen, Zinsen und Dividenden. Ignoriert werden u. a. abgelehnte und vorgemerkte Zahlungen, TAN- und Sicherheitsmeldungen, reine Kontostandsmeldungen, Wertpapierkäufe und Sparpläne.",
             "Trade Republic: Eigene Ein- und Auszahlungen werden sofort als Umbuchung zum Referenz-Girokonto gebucht (wählbar, sonst automatisch).",
             "Kommt dieselbe Buchung später per CSV oder Bankabruf, erkennt FinTrack sie (Bankdatum 1 Tag vor bis 4 Tage nach der Benachrichtigung) und führt beide zusammen.",

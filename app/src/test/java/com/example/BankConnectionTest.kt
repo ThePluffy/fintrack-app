@@ -418,6 +418,16 @@ class BankConnectionTest {
         assertTrue(store.load().connections.single().lastError.contains("fremder Währung"))
     }
 
+    @Test
+    fun unreadableBookingIsSkippedAndTheRestImported() = runBlocking {
+        linked()
+        val broken = JSONObject().put("entry_reference", "x").put("status", "BOOK").put("booking_date", today())
+        respond = { page(tx("r1", "12.34"), broken, tx("r2", "12,50", party = "Bäckerei Korn")) }
+        assertEquals(2, manager().sync(SyncTrigger.MANUAL).importedCount)
+        assertEquals(setOf(-1234L, -1250L), stored().map { it.amountCents.let { c -> if (c > 0) -c else c } }.toSet())
+        assertTrue(store.load().connections.single().lastError.contains("nicht gelesen"))
+    }
+
     // --- Limits ---
 
     @Test
