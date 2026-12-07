@@ -1610,10 +1610,10 @@ private fun DeleteDataSubscreen(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = if (duplicateCount > 0) {
-                    "Es wurden $duplicateCount doppelte Buchung(en) aus mehrfach importierten Auszügen erkannt. Pro Buchung wird der am besten kategorisierte Eintrag behalten."
+                    "Es wurden $duplicateCount Buchung(en) mit derselben Bank-Kennung doppelt gefunden. Pro Buchung wird der am besten kategorisierte Eintrag behalten."
                 } else {
-                    "Aktuell sind keine doppelten Buchungen aus doppelt importierten Auszügen vorhanden."
-                },
+                    "Aktuell sind keine Buchungen mit derselben Bank-Kennung doppelt vorhanden."
+                } + " Buchungen, die nur gleich aussehen (gleicher Tag, Betrag und Händler), fragt die Übersicht unter „Mögliche doppelte Buchungen“ einzeln ab.",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (duplicateCount > 0) ext.warning else MaterialTheme.colorScheme.onSurfaceVariant
             )

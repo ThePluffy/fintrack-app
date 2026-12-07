@@ -57,7 +57,9 @@ data class UserSettings(
     /** Buchungen tab hides bookings marked "Jahr" (annual budget / annual income) – kept across app restarts. */
     val hideAnnualTransactions: Boolean = false,
     /** The first-start setup wizard was finished or skipped (set silently for installs that already have data). */
-    val onboardingDone: Boolean = false
+    val onboardingDone: Boolean = false,
+    /** Pairs of bookings the user confirmed as two real ones ("Beide behalten"), see CsvBankImporter.DuplicatePair.key. */
+    val keptDuplicatePairs: Set<String> = emptySet()
 )
 
 class UserPreferencesRepository(
@@ -101,6 +103,7 @@ class UserPreferencesRepository(
         val TX_SORT_MODE = stringPreferencesKey("tx_sort_mode")
         val TX_HIDE_ANNUAL = booleanPreferencesKey("tx_hide_annual")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
+        val KEPT_DUPLICATE_PAIRS = stringSetPreferencesKey("kept_duplicate_pairs")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -130,7 +133,8 @@ class UserPreferencesRepository(
             liveCaptureImportedCount = (prefs[Keys.TR_IMPORTED_COUNT] ?: 0).coerceAtLeast(0),
             transactionSortMode = prefs[Keys.TX_SORT_MODE] ?: "DATE_DESC",
             hideAnnualTransactions = prefs[Keys.TX_HIDE_ANNUAL] ?: false,
-            onboardingDone = prefs[Keys.ONBOARDING_DONE] ?: false
+            onboardingDone = prefs[Keys.ONBOARDING_DONE] ?: false,
+            keptDuplicatePairs = prefs[Keys.KEPT_DUPLICATE_PAIRS].orEmpty()
         )
     }
 
@@ -158,6 +162,15 @@ class UserPreferencesRepository(
 
     suspend fun setBudgetAlertThreshold(percent: Int) {
         context.dataStore.edit { it[Keys.BUDGET_ALERT_THRESHOLD] = percent.coerceIn(50, 100) }
+    }
+
+    suspend fun addKeptDuplicatePairs(keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        context.dataStore.edit { it[Keys.KEPT_DUPLICATE_PAIRS] = it[Keys.KEPT_DUPLICATE_PAIRS].orEmpty() + keys }
+    }
+
+    suspend fun removeKeptDuplicatePairs(keys: Collection<String>) {
+        context.dataStore.edit { it[Keys.KEPT_DUPLICATE_PAIRS] = it[Keys.KEPT_DUPLICATE_PAIRS].orEmpty() - keys.toSet() }
     }
 
     suspend fun setAiFeaturesEnabled(enabled: Boolean) {

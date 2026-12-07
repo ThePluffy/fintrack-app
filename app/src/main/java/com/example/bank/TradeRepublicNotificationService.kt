@@ -77,6 +77,8 @@ class TradeRepublicNotificationService : NotificationListenerService() {
             ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
         val postTime = sbn.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+        // Same notification = same key and same "when": an update or re-post of it is no new booking
+        val identity = "${sbn.key}|${notif.`when`}"
 
         val appCtx = applicationContext
         scope.launch {
@@ -95,7 +97,8 @@ class TradeRepublicNotificationService : NotificationListenerService() {
                     title = title,
                     text = text,
                     subText = subText,
-                    postTimeMillis = postTime
+                    postTimeMillis = postTime,
+                    notificationIdentity = identity
                 )
                 if (imported > 0) {
                     FinanzKompassWidgetProvider.updateAllWidgets(appCtx)
@@ -169,7 +172,13 @@ class TradeRepublicNotificationService : NotificationListenerService() {
             title: String?,
             text: String?,
             subText: String? = null,
-            postTimeMillis: Long = System.currentTimeMillis()
+            postTimeMillis: Long = System.currentTimeMillis(),
+            /**
+             * Notification key + its "when". With it, a second notification with the same content (two coffees at
+             * the same bakery) is booked and offered under "Mögliche doppelte Buchungen" instead of being dropped;
+             * the same notification posted again is skipped silently. Null: content-based check only (older path).
+             */
+            notificationIdentity: String? = null
         ): Int = processLock.withLock {
             val settings = preferences.getSettingsOnce()
             if (!settings.liveCaptureEnabled) return@withLock 0
@@ -198,9 +207,18 @@ class TradeRepublicNotificationService : NotificationListenerService() {
 
             val existingHashes = repository.getAllExternalHashes()
             if (parsed.externalHash in existingHashes) return@withLock 0
+            if (notificationIdentity != null &&
+                !preferences.claimLiveCaptureNotificationKey("nid|" + identityHash(notificationIdentity))
+            ) {
+                return@withLock 0
+            }
             if (!preferences.claimLiveCaptureNotificationKey(parsed.dedupWindowKey)) return@withLock 0
 
             val existingTxs = repository.getAllTransactionsOnce()
+            // A new notification is compared with bank rows only: an earlier live capture with the same content is
+            // a separate notification, so a repeat purchase is kept and the user is asked instead
+            val existingForDuplicateCheck = if (notificationIdentity == null) existingTxs
+            else existingTxs.filterNot { it.externalHash?.startsWith(BankNotificationParser.HASH_PREFIX) == true }
 
             // Handle own-account top-ups & payouts immediately as TRANSFER when a reference account is available
             if (referenceAccount != null &&
@@ -230,7 +248,7 @@ class TradeRepublicNotificationService : NotificationListenerService() {
                 allAccounts = allAccounts,
                 categories = categories,
                 rules = rules,
-                existingTransactions = existingTxs,
+                existingTransactions = existingForDuplicateCheck,
                 existingHashes = existingHashes,
                 fixedItems = fixedItems
             )
@@ -275,6 +293,12 @@ class TradeRepublicNotificationService : NotificationListenerService() {
             }
             result.importedCount
         }
+
+        private fun identityHash(identity: String): String =
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest(identity.toByteArray())
+                .take(12)
+                .joinToString("") { "%02x".format(it) }
 
         private suspend fun bookImmediateOwnTransfer(
             parsed: BankNotificationParser.ParsedNotification,

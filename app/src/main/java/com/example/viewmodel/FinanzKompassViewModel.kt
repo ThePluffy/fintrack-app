@@ -158,6 +158,8 @@ data class FinanzKompassUiState(
     val hiddenTransactions: List<TransactionEntity> = emptyList(),
     /** PayPal debits without an exactly matching PayPal purchase – the user decides whether they are transfers. */
     val payPalDebitsToReview: List<TransactionEntity> = emptyList(),
+    /** Same account, day, amount and content stored in two runs: the user decides whether it is one booking twice. */
+    val possibleDuplicates: List<CsvBankImporter.DuplicatePair> = emptyList(),
     val payPalReleasesToReview: List<TransactionEntity> = emptyList(),
     /** Transfers between own accounts the user hid – hidden bookings are missing in the balances. */
     val hiddenTransfersToReview: List<OwnTransferMatcher.TransferPair> = emptyList(),
@@ -539,6 +541,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             payPalReleasesToReview = PayPalTransferMatcher.findReleasedReservations(core.accounts, visibleTransactions),
             hiddenTransfersToReview = OwnTransferMatcher.analyze(core.accounts, sec.transactions).hidden,
             payPalDebitsToReview = payPalDebitsToReview,
+            possibleDuplicates = CsvBankImporter.findDuplicates(visibleTransactions, meta.settings.keptDuplicatePairs).possible,
             merchantRules = sec.rules,
             savingsGoals = sec.goals,
             insuranceChecks = sec.insurances,
@@ -4543,18 +4546,70 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 
     fun formatErrorLogsForClipboard(): String = AppErrorLogger.formatAllForClipboard()
 
+    /** Removes the bookings that are certainly stored twice (same bank booking); possible ones need the user. */
     fun removeDuplicateTransactions() {
         viewModelScope.launch(Dispatchers.IO) {
-            val allTx = repository.getAllTransactionsOnce()
-            val duplicates = CsvBankImporter.findDuplicateTransactionsToRemove(allTx)
-            if (duplicates.isEmpty()) {
+            val pairs = CsvBankImporter.findDuplicates(repository.getAllTransactionsOnce()).certain
+            if (pairs.isEmpty()) {
                 emitMessage("Keine doppelten Buchungen gefunden.")
                 return@launch
             }
-            duplicates.forEach { repository.deleteTransactionById(it.id) }
-            pushUndo("${duplicates.size} doppelte Buchung(en) entfernt") {
-                repository.insertTransactions(duplicates)
-            }
+            deleteDuplicatePairsNow(pairs, "${pairs.size} doppelte Buchung(en) entfernt")
+        }
+    }
+
+    /**
+     * Answer to "Mögliche doppelte Buchungen": [remove] deletes the repeated booking of each pair, otherwise both
+     * are kept and the pair is not offered again.
+     */
+    fun resolvePossibleDuplicates(duplicates: List<TransactionEntity>, remove: Boolean) {
+        if (duplicates.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) { resolvePossibleDuplicatesNow(duplicates.map { it.id }.toSet(), remove) }
+    }
+
+    internal suspend fun resolvePossibleDuplicatesNow(duplicateIds: Set<Long>, remove: Boolean) {
+        val settings = preferences.getSettingsOnce()
+        val pairs = CsvBankImporter.findDuplicates(
+            repository.getAllTransactionsOnce().filter { !it.isHidden },
+            settings.keptDuplicatePairs
+        ).possible.filter { it.duplicate.id in duplicateIds }
+        if (pairs.isEmpty()) return
+        if (remove) {
+            deleteDuplicatePairsNow(pairs, "${pairs.size} doppelte Buchung(en) entfernt")
+        } else {
+            val keys = pairs.map { it.key }
+            preferences.addKeptDuplicatePairs(keys)
+            pushUndo("${pairs.size} Buchung(en) als echt behalten") { preferences.removeKeptDuplicatePairs(keys) }
+        }
+    }
+
+    /**
+     * Deletes the repeated booking of each pair. Refunds, split bookings and IOU shares that pointed to it are moved
+     * to the kept twin first, so no link points into the void; undo restores all of it.
+     */
+    private suspend fun deleteDuplicatePairsNow(pairs: List<CsvBankImporter.DuplicatePair>, label: String) {
+        val removedToKeeper = pairs.associate { it.duplicate.id to it.keeper.id }
+        fun moved(id: Long?): Long? = id?.let { removedToKeeper[it] ?: it }
+        val linkedBefore = repository.getAllTransactionsOnce().filter {
+            it.id !in removedToKeeper && (it.linkedRefundTxId in removedToKeeper || it.splitParentTxId in removedToKeeper)
+        }
+        val sharesBefore = repository.getIouSharesOnce().filter {
+            it.expenseTransactionId in removedToKeeper || it.settledByTransactionId in removedToKeeper
+        }
+        linkedBefore.forEach {
+            repository.upsertTransaction(it.copy(linkedRefundTxId = moved(it.linkedRefundTxId), splitParentTxId = moved(it.splitParentTxId)))
+        }
+        if (sharesBefore.isNotEmpty()) {
+            repository.upsertIouShares(sharesBefore.map {
+                it.copy(expenseTransactionId = moved(it.expenseTransactionId)!!, settledByTransactionId = moved(it.settledByTransactionId))
+            })
+        }
+        val removed = pairs.map { it.duplicate }
+        removed.forEach { repository.deleteTransactionById(it.id) }
+        pushUndo(label) {
+            repository.insertTransactions(removed)
+            linkedBefore.forEach { repository.upsertTransaction(it) }
+            if (sharesBefore.isNotEmpty()) repository.upsertIouShares(sharesBefore)
         }
     }
 

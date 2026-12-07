@@ -917,6 +917,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                                             onConfirmBestTariff = viewModel::confirmBestTariff,
                                             onResolveHiddenTransfers = viewModel::resolveHiddenTransfers,
                                             onResolvePayPalDebits = viewModel::resolvePayPalDebits,
+                                            onResolvePossibleDuplicates = viewModel::resolvePossibleDuplicates,
                                             onResolvePayPalReleases = viewModel::resolvePayPalReleases,
                                             onOpenSettleIou = { iouSettleItem = it },
                                             onQuickLinkIouRepayment = { item, incTx ->

@@ -93,6 +93,7 @@ fun OverviewScreen(
     onConfirmBestTariff: (fixedItemId: Long, reason: String) -> Unit = { _, _ -> },
     onResolveHiddenTransfers: (List<OwnTransferMatcher.TransferPair>, Boolean) -> Unit = { _, _ -> },
     onResolvePayPalDebits: (List<TransactionEntity>, Boolean) -> Unit = { _, _ -> },
+    onResolvePossibleDuplicates: (List<TransactionEntity>, Boolean) -> Unit = { _, _ -> },
     onResolvePayPalReleases: (List<TransactionEntity>, Boolean) -> Unit = { _, _ -> },
     onOpenSettleIou: (OpenIouItem) -> Unit = {},
     onQuickLinkIouRepayment: (OpenIouItem, TransactionEntity) -> Unit = { _, _ -> },
@@ -273,14 +274,31 @@ fun OverviewScreen(
             }
         }
 
-        // PayPal debits that couldn't be matched to a purchase: the user decides, until then they count as expense
+        // Same booking twice or two real purchases? Only the user can tell (e.g. two coffees at the same bakery)
+        if (state.possibleDuplicates.isNotEmpty()) {
+            item {
+                PayPalReviewCard(
+                    title = "Mögliche doppelte Buchungen",
+                    subtitle = "${state.possibleDuplicates.size} gleich wie eine andere Buchung (Tag, Betrag, Händler)",
+                    explanation = "Diese Buchungen gleichen einer anderen Buchung desselben Kontos und wurden getrennt " +
+                        "erfasst, z. B. durch zwei Importe oder zwei Benachrichtigungen. Doppelt: Die Wiederholung wird " +
+                        "gelöscht. Beide behalten: Es waren zwei echte Zahlungen, die Frage kommt nicht wieder.",
+                    bookings = state.possibleDuplicates.map { it.duplicate },
+                    yesLabel = "Doppelt – löschen",
+                    noLabel = "Beide behalten",
+                    onResolve = onResolvePossibleDuplicates
+                )
+            }
+        }
+
+        // PayPal debits that couldn't be matched to a purchase: the user decides, until then they don't count
         if (state.payPalDebitsToReview.isNotEmpty()) {
             item {
                 PayPalReviewCard(
                     title = "PayPal-Abbuchungen prüfen",
                     subtitle = "${state.payPalDebitsToReview.size} ohne eindeutig passenden PayPal-Einkauf",
                     explanation = "Umbuchung: Der Einkauf steht schon im PayPal-Konto und zählt nur dort. " +
-                        "Ausgabe: Die Abbuchung zählt selbst als Ausgabe (wie bisher).",
+                        "Ausgabe: Die Abbuchung zählt selbst als Ausgabe. Bis du entscheidest, zählt sie nicht als Ausgabe.",
                     bookings = state.payPalDebitsToReview,
                     yesLabel = "Umbuchung",
                     noLabel = "Ausgabe",
