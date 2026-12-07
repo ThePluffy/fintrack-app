@@ -28,14 +28,18 @@ object OwnTransferMatcher {
     private const val MAX_DAYS_BETWEEN_SIDES = 4
     private const val PAYPAL_WITHDRAWAL_TEXT = "eingeleitete Abbuchung"
 
-    /** Account name part to the BIC or German bank code (BLZ) by which the other side shows this bank. */
+    /**
+     * Account name pattern to the BIC or German bank code (BLZ) by which the other side shows this bank.
+     * "ing" only as a word of its own: "DKB Banking" or "Spending" are no ING accounts.
+     */
     private val bankMarkers = listOf(
-        "commerz" to Regex("COBADE|DE\\d{2} ?\\d{3}4\\d{4}\\d{10}"),
-        "trade republic" to Regex("TRBKDEBB|DE\\d{2} ?10012345\\d{10}"),
-        "ing" to Regex("INGDDEFF|DE\\d{2} ?50010517\\d{10}"),
-        "dkb" to Regex("BYLADEM1001|DE\\d{2} ?12030000\\d{10}"),
-        "n26" to Regex("NTSBDEB1|DE\\d{2} ?10011001\\d{10}")
+        Regex("commerz", RegexOption.IGNORE_CASE) to Regex("COBADE|DE\\d{2} ?\\d{3}4\\d{4}\\d{10}"),
+        Regex("trade republic", RegexOption.IGNORE_CASE) to Regex("TRBKDEBB|DE\\d{2} ?10012345\\d{10}"),
+        Regex("(?<!\\p{L})ing(?!\\p{L})", RegexOption.IGNORE_CASE) to Regex("INGDDEFF|DE\\d{2} ?50010517\\d{10}"),
+        Regex("dkb", RegexOption.IGNORE_CASE) to Regex("BYLADEM1001|DE\\d{2} ?12030000\\d{10}"),
+        Regex("n26", RegexOption.IGNORE_CASE) to Regex("NTSBDEB1|DE\\d{2} ?10011001\\d{10}")
     )
+    private val whitespace = Regex("\\s")
 
     fun analyze(accounts: List<AccountEntity>, transactions: List<TransactionEntity>): Result {
         if (accounts.size < 2) return Result()
@@ -224,8 +228,10 @@ object OwnTransferMatcher {
     }
 
     private fun mentionsBank(tx: TransactionEntity, otherAccount: AccountEntity?): Boolean {
-        val marker = bankMarkers.firstOrNull { otherAccount?.name?.contains(it.first, ignoreCase = true) == true } ?: return false
-        return marker.second.containsMatchIn(tx.rawPurpose)
+        val name = otherAccount?.name ?: return false
+        val marker = bankMarkers.firstOrNull { it.first.containsMatchIn(name) } ?: return false
+        // IBANs are usually printed in blocks of four ("DE12 5001 0517 …")
+        return marker.second.containsMatchIn(tx.rawPurpose.replace(whitespace, ""))
     }
 
     private fun normalizedName(name: String): String = name.lowercase().filter { it.isLetter() }

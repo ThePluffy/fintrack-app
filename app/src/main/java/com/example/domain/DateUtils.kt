@@ -32,6 +32,12 @@ object DateUtils {
 
     fun currentYear(): Int = berlinCalendar().get(Calendar.YEAR)
 
+    /** Year-month ("yyyy-MM") of an epoch timestamp in Berlin time. */
+    fun yearMonthOfMillis(epochMillis: Long): String {
+        val cal = berlinCalendar().apply { timeInMillis = epochMillis }
+        return formatYearMonthKey(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
+    }
+
     fun currentDayOfMonth(): Int = berlinCalendar().get(Calendar.DAY_OF_MONTH)
 
     fun currentDateKey(): Int {

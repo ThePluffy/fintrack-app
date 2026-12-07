@@ -17,6 +17,7 @@ import com.example.data.model.MonthlySavingsEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.model.isProratedFixedShare
+import com.example.data.model.isTransferCounterpart
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToLong
@@ -281,10 +282,16 @@ object FinanceCalculator {
     fun spreadMonths(spread: Pair<String, Int>): List<String> =
         (0 until spread.second).map { DateUtils.addMonths(spread.first, it) }
 
+    /**
+     * Share of month [index] when [amount] is spread evenly over [count] months: the cents that don't divide go to
+     * the first months, so that the months add up to exactly the amount (rounding each month would not).
+     */
+    private fun evenSlice(amount: Long, count: Int, index: Int): Long =
+        if (index !in 0 until count) 0L else amount / count + if (index < amount % count) 1L else 0L
+
     private fun spreadSliceForMonth(amount: Long, spread: Pair<String, Int>, yearMonth: String): Long {
         if (amount <= 0L) return 0L
-        val diff = DateUtils.monthsBetween(spread.first, yearMonth)
-        return if (diff in 0 until spread.second) (amount / spread.second.toDouble()).roundToLong() else 0L
+        return evenSlice(amount, spread.second, DateUtils.monthsBetween(spread.first, yearMonth))
     }
 
     private fun spreadSliceForYear(amount: Long, spread: Pair<String, Int>, year: Int): Long {
@@ -504,8 +511,9 @@ object FinanceCalculator {
      * notification that arrived after the export). A balance from the bank connection is the balance at the moment
      * it was read – the reference date banks send is unreliable (Commerzbank sends an old one with today's amount),
      * and bookings the bank already booked with a future date are part of it.
-     * The receiving side of a transfer counts only when it was stored after the anchor: the bank or PayPal
-     * already credited money that was known when the balance was read, whatever date the sender booked it on.
+     * The receiving side of a transfer is judged by its own booking on the receiving account when there is one
+     * ([receivingRowsOf]). Without it, it counts only when the sending booking was stored after the anchor: the bank
+     * or PayPal already credited money that was known when the balance was read, whatever date the sender booked it on.
      */
     fun countsAfterAnchor(
         tx: TransactionEntity,
@@ -538,6 +546,28 @@ object FinanceCalculator {
     }
 
     /**
+     * The stored receiving side ([isTransferCounterpart]) of each sending transfer in [relevant], paired like
+     * [OwnTransferMatcher.partnerOf] so that balances and editing use the same pair; each one is used once.
+     * Whether the receiving account already contained the money depends on when *that* account learned of it
+     * (e.g. its CSV was imported before the sender's), not on when the sending booking was stored.
+     */
+    private fun receivingRowsOf(relevant: List<TransactionEntity>): Map<TransactionEntity, TransactionEntity> {
+        val open = relevant.filter { it.isTransferCounterpart }
+            .sortedWith(compareBy<TransactionEntity> { it.dateKey }.thenBy { it.id })
+            .toMutableList()
+        val result = java.util.IdentityHashMap<TransactionEntity, TransactionEntity>()
+        if (open.isEmpty()) return result
+        relevant.filter { it.type == TransactionType.TRANSFER && it.transferAccountId != null }
+            .sortedWith(compareBy<TransactionEntity> { it.dateKey }.thenBy { it.id })
+            .forEach { tx ->
+                val partner = OwnTransferMatcher.partnerOf(tx, open) ?: return@forEach
+                result[tx] = partner
+                open.removeAt(open.indexOfFirst { it === partner })
+            }
+        return result
+    }
+
+    /**
      * Computes the net balance delta (in cents) of all balance-relevant bookings per account up to [todayKey].
      * Auto-generated Fixposten placeholders that are already covered by a real booking are ignored
      * (otherwise e.g. an annual insurance would be deducted once in full AND monthly as placeholder), and so are
@@ -558,13 +588,17 @@ object FinanceCalculator {
         fun add(accountId: Long, cents: Long) {
             deltas[accountId] = (deltas[accountId] ?: 0L) + cents
         }
-        for (tx in balanceRelevantTransactions(transactions, todayKey)) {
+        val relevant = balanceRelevantTransactions(transactions, todayKey)
+        val receivingRows = receivingRowsOf(relevant)
+        for (tx in relevant) {
             when (tx.type) {
                 TransactionType.INCOME, TransactionType.REFUND -> if (counts(tx, tx.accountId, false)) add(tx.accountId, tx.amountCents)
                 TransactionType.EXPENSE -> if (counts(tx, tx.accountId, false)) add(tx.accountId, -tx.amountCents)
                 TransactionType.TRANSFER -> tx.transferAccountId?.let { target ->
                     if (counts(tx, tx.accountId, false)) add(tx.accountId, -tx.amountCents)
-                    if (counts(tx, target, true)) add(target, tx.amountCents)
+                    val receivingRow = receivingRows[tx]
+                    val countsOnTarget = if (receivingRow != null) counts(receivingRow, target, false) else counts(tx, target, true)
+                    if (countsOnTarget) add(target, tx.amountCents)
                 }
             }
         }
@@ -602,7 +636,9 @@ object FinanceCalculator {
     ): BookingsSinceAnchor {
         var count = 0
         var sum = 0L
-        for (tx in balanceRelevantTransactions(transactions, todayKey)) {
+        val relevant = balanceRelevantTransactions(transactions, todayKey)
+        val receivingRows = receivingRowsOf(relevant)
+        for (tx in relevant) {
             val cents = when {
                 tx.accountId == accountId && tx.type in setOf(TransactionType.INCOME, TransactionType.REFUND) -> tx.amountCents
                 tx.accountId == accountId && tx.type == TransactionType.EXPENSE -> -tx.amountCents
@@ -610,8 +646,13 @@ object FinanceCalculator {
                 tx.type == TransactionType.TRANSFER && tx.transferAccountId == accountId && tx.accountId != accountId -> tx.amountCents
                 else -> continue
             }
-            val receiving = tx.accountId != accountId
-            if (countsAfterAnchor(tx, anchorDateKey, anchorMillis, anchorSource, receiving)) {
+            val receivingRow = if (tx.accountId != accountId) receivingRows[tx] else null
+            val counts = if (receivingRow != null) {
+                countsAfterAnchor(receivingRow, anchorDateKey, anchorMillis, anchorSource)
+            } else {
+                countsAfterAnchor(tx, anchorDateKey, anchorMillis, anchorSource, isReceivingSide = tx.accountId != accountId)
+            }
+            if (counts) {
                 count++
                 sum += cents
             }
@@ -670,14 +711,12 @@ object FinanceCalculator {
         return when (tx.allocationMode) {
             ExpenseAllocationMode.ANNUAL_SPREAD -> {
                 val start = tx.spreadStartYearMonth.ifBlank { tx.yearMonth }
-                val diff = DateUtils.monthsBetween(start, targetYearMonth)
-                if (diff in 0..11) (ownAmount / 12.0).roundToLong() else 0L
+                evenSlice(ownAmount, 12, DateUtils.monthsBetween(start, targetYearMonth))
             }
             ExpenseAllocationMode.CUSTOM_RANGE -> {
                 val start = tx.spreadStartYearMonth.ifBlank { tx.yearMonth }
                 val count = tx.spreadMonthsCount.coerceIn(1, 60)
-                val diff = DateUtils.monthsBetween(start, targetYearMonth)
-                if (diff in 0 until count) (ownAmount / count.toDouble()).roundToLong() else 0L
+                evenSlice(ownAmount, count, DateUtils.monthsBetween(start, targetYearMonth))
             }
             else -> if (tx.yearMonth == targetYearMonth) ownAmount else 0L
         }
@@ -737,6 +776,22 @@ object FinanceCalculator {
             (tx.savingsGoalId != null || tx.incomeAllocationScope == IncomeAllocationScope.SAVINGS_GOAL)
 
     /**
+     * Whether the reallocation (Umlegung) [alloc] raises [budget] in [yearMonth]: an annual budget for the whole
+     * year, a monthly one only in its target month. The annual pool gives the money only once, so an allocation
+     * without target month (annual budget switched to monthly, old backups) counts once as well: in the month it
+     * was made, or January when that lies in another year.
+     */
+    fun allocationAppliesTo(alloc: BudgetAllocationEntity, budget: BudgetEntity, yearMonth: String): Boolean {
+        if (alloc.budgetId != budget.id || alloc.year != DateUtils.yearOf(yearMonth)) return false
+        if (budget.period == BudgetPeriod.ANNUAL) return true
+        val target = alloc.targetYearMonth.ifBlank {
+            DateUtils.yearMonthOfMillis(alloc.createdAt).takeIf { DateUtils.yearOf(it) == alloc.year }
+                ?: DateUtils.formatYearMonthKey(alloc.year, 1)
+        }
+        return target == yearMonth
+    }
+
+    /**
      * Computes progress per budget for [selectedYearMonth] (or the full year for annual budgets).
      * Fixed costs (`fixedItemId != null`, including monthly, quarterly, semi-annual, and annual Fixposten)
      * are already tracked separately under Fixkosten and do not count against budgets – matching the
@@ -758,11 +813,7 @@ object FinanceCalculator {
 
         return budgets.map { budget ->
             val extraAllocated = allocations
-                .filter { alloc ->
-                    alloc.budgetId == budget.id &&
-                        alloc.year == selectedYear &&
-                        (budget.period == BudgetPeriod.ANNUAL || alloc.targetYearMonth.isBlank() || alloc.targetYearMonth == selectedYearMonth)
-                }
+                .filter { allocationAppliesTo(it, budget, selectedYearMonth) }
                 .sumOf { it.amountCents }
 
             var spent = 0L
@@ -777,7 +828,10 @@ object FinanceCalculator {
                         spent += expenseImpactForMonth(tx, selectedYearMonth, frontedByExp[tx.id] ?: 0L)
                     } else if (tx.type == TransactionType.REFUND) {
                         refunded += refundImpactForMonth(tx, selectedYearMonth, refundShareOf(tx, refundShares))
-                    } else if (tx.type == TransactionType.INCOME && !isAssignedToSavingsGoal(tx)) {
+                    } else if (tx.type == TransactionType.INCOME && !isAssignedToSavingsGoal(tx) &&
+                        tx.incomeAllocationScope != IncomeAllocationScope.ANNUAL
+                    ) {
+                        // Income assigned to the annual budget goes to the annual pool, not into this month's budget
                         refunded += incomeImpactForMonth(tx, selectedYearMonth, repaidByInc[tx.id] ?: 0L)
                     }
                 } else {
@@ -1296,14 +1350,8 @@ object FinanceCalculator {
             .sumOf { it.monthlyEquivalentCents() }
         val monthlyBudgets = budgets.filter { it.period == BudgetPeriod.MONTHLY }
         val plannedMonthlyBudgets = monthlyBudgets.sumOf { it.limitCents }
-        val monthlyBudgetIds = monthlyBudgets.map { it.id }.toSet()
-        val selectedYear = DateUtils.yearOf(selectedYearMonth)
         val extraAllocatedMonthly = allocations
-            .filter { alloc ->
-                alloc.budgetId in monthlyBudgetIds &&
-                    alloc.year == selectedYear &&
-                    (alloc.targetYearMonth.isBlank() || alloc.targetYearMonth == selectedYearMonth)
-            }
+            .filter { alloc -> monthlyBudgets.any { allocationAppliesTo(alloc, it, selectedYearMonth) } }
             .sumOf { it.amountCents }
         return PlannedFreeMoneySummary(
             plannedFixedIncomeCents = plannedIncome,
@@ -1501,7 +1549,8 @@ object FinanceCalculator {
         }
 
         val todayYm = DateUtils.formatYearMonthKey(todayDateKey / 10000, (todayDateKey / 100) % 100)
-        val inclusiveDaysLeft = (remainingDays + 1).coerceAtLeast(1)
+        // remainingDays counts the days after today; a future month has no "today" in it, all its days are left already
+        val inclusiveDaysLeft = (if (selectedYearMonth == todayYm) remainingDays + 1 else remainingDays).coerceAtLeast(1)
         val dailyAvailable = when {
             selectedYearMonth < todayYm -> 0L
             available <= 0L -> 0L
@@ -1566,7 +1615,6 @@ object FinanceCalculator {
         iouShares: List<IouShareEntity> = emptyList()
     ): NextMonthForecast {
         val nextYm = DateUtils.addMonths(selectedYearMonth, 1)
-        val nextYear = DateUtils.yearOf(nextYm)
         val (frontedByExp, _) = buildIouShareMaps(iouShares)
         val expectedIncome = computeMonthlyFixedIncomeCents(nextYm, fixedItems, transactions)
         val expectedFixed = computeMonthlyFixedExpensesCents(nextYm, fixedItems, transactions)
@@ -1584,11 +1632,7 @@ object FinanceCalculator {
         // Budgets cover variable spending only (Fixposten are already counted in expectedFixed)
         val expectedBudgets = monthlyBudgets.sumOf { budget ->
             val extraAllocated = allocations
-                .filter { alloc ->
-                    alloc.budgetId == budget.id &&
-                        alloc.year == nextYear &&
-                        (alloc.targetYearMonth.isBlank() || alloc.targetYearMonth == nextYm)
-                }
+                .filter { allocationAppliesTo(it, budget, nextYm) }
                 .sumOf { it.amountCents }
             max(budget.limitCents + extraAllocated, spreadByCategory[budget.categoryId] ?: 0L)
         }
