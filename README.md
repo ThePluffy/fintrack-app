@@ -10,11 +10,11 @@ Optionale Zusatzfunktionen wie **KI-Beleg-Scan, Vertrags-PDF-Analyse & Tarif-Che
 
 - **Übersicht, Tagesbudget & Homescreen-Widget:** Monatsübersicht nach Abzug aller Fixkosten und Budgets inklusive `≈ X €/Tag frei`, Prüfkarten für unklare PayPal-Buchungen und Umbuchungen, Homescreen-Widget und App-Shortcuts.
 - **Monats- & Jahresbudgets, Freies Geld & Sparziele:** Getrennte Steuerung laufender Ausgaben (z. B. Lebensmittel) und jährlicher Rücklagen (z. B. Urlaub), Jahrespool „Freies Geld“ zum Umlegen oder Sparen, Sparziele und Budget-Warnungen.
-- **Fixkosten, Vertragsverwaltung & Kündigungswecker:** Monatliche, vierteljährliche, halbjährliche und jährliche Verträge mit Kündigungsfristen, Laufzeitende, anteiliger Monatsumrechnung und Erinnerung 7/14/30 Tage sowie 3 Tage vor Kündigungsschluss („Ist gekündigt“ / „Behalten / Verlängert“).
+- **Fixkosten, Vertragsverwaltung & Kündigungswecker:** Monatliche, vierteljährliche, halbjährliche und jährliche Verträge mit Kündigungsfristen in Tagen oder Monaten, automatischer Verlängerung ungekündigter Verträge, Laufzeitende, anteiliger Monatsumrechnung und Erinnerung 7/14/30 Tage sowie 3 Tage vor Kündigungsschluss („Ist gekündigt“ / „Behalten / Verlängert“).
 - **Auslagen-Tracker („Wer schuldet mir noch Geld?“):** Gemeinsame Ausgaben auf mehrere Personen aufteilen (`: 2`, `: 3`, `: 4`, `100 % Auslage`) – der reale Kontostand stimmt auf den Cent, während dein Budget nur deinen Eigenanteil zählt und eingehende Rückzahlungen neutral verknüpft werden.
 - **Buchungen im Detail:** Rückzahlungen mit der Original-Ausgabe verrechnen, Bargeld-Konto (Abheben, Einzahlen, Bargeld beim Einkauf), Buchungen aufteilen, Kosten aufs Jahr verteilen, Nachzahlungen auf mehrere Monate verteilen, gelernte Kategorien und Händler-Regeln.
 - **Live-Erfassung per Benachrichtigung (Optional):** Push-Benachrichtigungen von 33 Bank-Apps (u. a. Sparkasse, VR Banking, N26, ING, DKB, comdirect, Commerzbank, Trade Republic) werden lokal ausgewertet und sofort gebucht; spätere CSV- oder Bankimporte erkennen diese Buchungen und führen sie zusammen.
-- **CSV-Import:** Commerzbank, PayPal, Trade Republic und allgemeine CSV-Dateien, mit Duplikatschutz.
+- **CSV-Import:** Commerzbank, PayPal, Trade Republic und allgemeine CSV-Dateien, mit Duplikatschutz. Vorgemerkte und unlesbare Zeilen werden übersprungen und im Import-Dialog gezählt. Sicher doppelte Buchungen (dieselbe Bankzeile) werden gestrichen; bei nur gleich aussehenden Buchungen (gleicher Tag, Händler, Betrag) fragt die Übersicht unter „Mögliche doppelte Buchungen“ nach.
 - **Automatischer Bankabruf (Optional):** Direkter Lesezugriff auf unterstützte Bankkonten über [Enable Banking](https://enablebanking.com/) (für private Nutzung mit eigenen Konten kostenlos), inklusive Kontostand-Abgleich.
 - **KI-Assistent mit eigenem API Key (Optional):**
   - Kassenbons per Kamera oder Foto scannen
@@ -94,7 +94,7 @@ Da alle Daten ausschließlich auf deinem Smartphone liegen, erstelle regelmäßi
 
 Bei einer direkten Übertragung von Gerät zu Gerät (ab Android 12) kann das neue Handy den verschlüsselten Gemini Key nicht lesen; du gibst ihn dort neu ein.
 
-**Daten bereinigen & löschen** streicht doppelte Buchungen, löscht nur die Buchungen oder setzt alle Finanzdaten zurück (direkt danach rückgängig machbar; Gemini Key, Einstellungen und Bankzugang bleiben). **App komplett zurücksetzen** entfernt zusätzlich alle Einstellungen, den Gemini Key, den Enable-Banking-Zugang und das Fehler-Protokoll – wie neu installiert und nicht rückgängig zu machen.
+**Daten bereinigen & löschen** streicht sicher doppelte Buchungen (mögliche Duplikate entscheidest du auf der Übersicht), löscht nur die Buchungen oder setzt alle Finanzdaten zurück (direkt danach rückgängig machbar; Gemini Key, Einstellungen und Bankzugang bleiben). **App komplett zurücksetzen** entfernt zusätzlich alle Einstellungen, den Gemini Key, den Enable-Banking-Zugang und das Fehler-Protokoll – wie neu installiert und nicht rückgängig zu machen.
 
 ---
 
