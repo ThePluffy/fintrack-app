@@ -23,6 +23,9 @@ import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.FinanceCalculator
 import com.example.viewmodel.FinanzKompassViewModel
+import com.example.viewmodel.MAX_CSV_BYTES
+import com.example.viewmodel.TransactionSplitSpec
+import com.example.viewmodel.readNBytesCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -531,5 +534,96 @@ class AuditSuggestionsTest {
         assertEquals(null, BankNotificationParser.parse(title = "Steam", text = "Kartenzahlung \$12.99 – Fremdwährungsgebühr 0,20 €"))
         val euro = BankNotificationParser.parse(title = "REWE", text = "Du hast 14,50 € bezahlt")
         assertEquals(1_450L, euro!!.amountCents)
+    }
+
+    // --- Phase 5: editing, saving, deleting ----------------------------------------------------------------------
+
+    private suspend fun FinanzKompassViewModel.save(existing: TransactionEntity?, accId: Long, cents: Long, split: TransactionSplitSpec? = null) =
+        saveTransaction(
+            existing = existing, merchantInput = "Elektromarkt", rawPurpose = existing?.rawPurpose.orEmpty(), amountCents = cents,
+            type = TransactionType.EXPENSE, yearMonth = "2026-12", dayOfMonth = 5, accountId = accId, categoryId = null,
+            allocationMode = com.example.data.model.ExpenseAllocationMode.SINGLE_MONTH, spreadMonthsCount = 1,
+            incomeAllocationScope = com.example.data.model.IncomeAllocationScope.MONTHLY, fixedItemId = null,
+            rememberMerchantRule = false, splitSpec = split
+        )
+
+    @Test
+    fun `saving applies the form to the current booking and does not bring back a deleted one`() = withVm { vm, repo, _ ->
+        val accId = repo.upsertAccount(giro.copy(id = 0))
+        val id = repo.upsertTransaction(
+            TransactionEntity(
+                merchantName = "Elektromarkt", amountCents = 10_000L, type = TransactionType.EXPENSE, yearMonth = "2026-12",
+                dayOfMonth = 5, dateKey = 20261205, accountId = accId
+            )
+        )
+        val formState = repo.getAllTransactionsOnce().single()
+        // Meanwhile the bank import confirmed the booking
+        repo.upsertTransaction(formState.copy(externalHash = "bank-row-1"))
+        vm.save(formState, accId, 12_000L)
+        waitUntil("amount saved") { repo.getAllTransactionsOnce().single().amountCents == 12_000L }
+        assertEquals("bank-row-1", repo.getAllTransactionsOnce().single { it.id == id }.externalHash)
+
+        // Deleted meanwhile: saving the open form does not create it again
+        repo.deleteTransactionById(id)
+        vm.save(formState, accId, 13_000L)
+        delay(500)
+        assertTrue(repo.getAllTransactionsOnce().isEmpty())
+    }
+
+    @Test
+    fun `split part remembers its booking and is deleted with it on request`() = withVm { vm, repo, _ ->
+        val accId = repo.upsertAccount(giro.copy(id = 0))
+        vm.save(null, accId, 10_000L, TransactionSplitSpec(splitAmountCents = 3_000L, splitType = TransactionType.EXPENSE, splitMerchantName = "Garantie"))
+        waitUntil("split saved") { repo.getAllTransactionsOnce().size == 2 }
+        val all = repo.getAllTransactionsOnce()
+        val main = all.single { it.splitParentTxId == null }
+        val part = all.single { it.splitParentTxId != null }
+        assertEquals(main.id, part.splitParentTxId)
+        assertEquals(7_000L, main.amountCents)
+        assertTrue(vm.linkedBookingsHint(main, all)!!.contains("1 Teilbuchung"))
+
+        // Only the main booking: the part stays, without a link into the void
+        vm.deleteTransaction(main)
+        waitUntil("main deleted") { repo.getAllTransactionsOnce().size == 1 }
+        assertEquals(null, repo.getAllTransactionsOnce().single().splitParentTxId)
+        vm.undoLastActionNow()
+        assertEquals(main.id, repo.getAllTransactionsOnce().single { it.id == part.id }.splitParentTxId)
+
+        // With its parts: both go
+        vm.deleteTransactionWithSplitParts(repo.getAllTransactionsOnce().single { it.id == main.id })
+        waitUntil("both deleted") { repo.getAllTransactionsOnce().isEmpty() }
+    }
+
+    @Test
+    fun `a failing write leaves nothing half saved`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val repo = FinanceRepository(db.dao(), db)
+            val accId = repo.upsertAccount(giro.copy(id = 0))
+            runCatching {
+                repo.atomically {
+                    repo.upsertTransaction(
+                        TransactionEntity(merchantName = "A", amountCents = 1L, type = TransactionType.EXPENSE,
+                            yearMonth = "2026-12", dayOfMonth = 1, dateKey = 20261201, accountId = accId)
+                    )
+                    error("second write failed")
+                }
+            }
+            assertTrue(repo.getAllTransactionsOnce().isEmpty())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `month counts outside the range are refused and huge files are not read`() {
+        assertFalse(com.example.ui.sheets.isValidSpreadMonths("1"))
+        assertFalse(com.example.ui.sheets.isValidSpreadMonths("61"))
+        assertTrue(com.example.ui.sheets.isValidSpreadMonths("12"))
+        assertFalse(com.example.ui.sheets.isValidBackPayMonths("99"))
+        assertTrue(com.example.ui.sheets.isValidBackPayMonths("1"))
+        val bytes = ByteArray(300_000) { 1 }
+        assertEquals(200_001, java.io.ByteArrayInputStream(bytes).readNBytesCompat(200_001).size)
+        assertEquals(300_000, java.io.ByteArrayInputStream(bytes).readNBytesCompat(MAX_CSV_BYTES + 1).size)
     }
 }

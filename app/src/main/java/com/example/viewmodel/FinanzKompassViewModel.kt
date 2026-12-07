@@ -278,7 +278,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 ) : AndroidViewModel(application) {
 
     private val db = dbOverride ?: AppDatabase.getInstance(application)
-    private val repository = FinanceRepository(db.dao())
+    private val repository = FinanceRepository(db.dao(), db)
     private val importCommitter = ImportCommitter(repository)
     val preferences = UserPreferencesRepository(application)
     private val aiService = FinanceAiService.fromPreferences(preferences)
@@ -569,24 +569,27 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     init {
         if (runStartupSync) {
             viewModelScope.launch(Dispatchers.IO) {
-                preferences.prepareGeminiApiKey()
-                repository.initializeDefaults()
-                markOnboardingDoneForExistingData()
-                repository.ensureAutoFixedTransactionsForMonth(DateUtils.currentYearMonth())
-                refreshStoredMerchantNames()
-                mergeStoredLiveCaptureDuplicates()
-                markCertainTransfers()
-                val settings = preferences.getSettingsOnce()
-                NotificationHelper.ensureChannels(getApplication())
-                TariffCheckJobService.scheduleMonthlyCheck(
-                    getApplication(),
-                    settings.tariffCheckEnabled || settings.contractDeadlineAlertsEnabled
-                )
-                BudgetAlerts.checkAndNotifyContractDeadlines(getApplication(), repository, preferences)
-                refreshBankState()
-                syncBanks(SyncTrigger.APP_OPENED)
+                // Each step on its own: one failing repair must not keep the others (or the bank sync) from running
+                startupStep("Gemini-Key") { preferences.prepareGeminiApiKey() }
+                startupStep("Grunddaten") { repository.initializeDefaults() }
+                startupStep("Einrichtung") { markOnboardingDoneForExistingData() }
+                startupStep("Fixposten") { repository.ensureAutoFixedTransactionsForMonth(DateUtils.currentYearMonth()) }
+                startupStep("Händlernamen") { refreshStoredMerchantNames() }
+                startupStep("Live-Duplikate") { mergeStoredLiveCaptureDuplicates() }
+                startupStep("Umbuchungen") { markCertainTransfers() }
+                startupStep("Erinnerungen") {
+                    val settings = preferences.getSettingsOnce()
+                    NotificationHelper.ensureChannels(getApplication())
+                    TariffCheckJobService.scheduleMonthlyCheck(
+                        getApplication(),
+                        settings.tariffCheckEnabled || settings.contractDeadlineAlertsEnabled
+                    )
+                    BudgetAlerts.checkAndNotifyContractDeadlines(getApplication(), repository, preferences)
+                }
+                startupStep("Bankstatus") { refreshBankState() }
+                startupStep("Banksync") { syncBanks(SyncTrigger.APP_OPENED) }
             }
-            viewModelScope.launch(Dispatchers.IO) {
+            launchIo {
                 uiState.collect { st ->
                     if (st.isInitialized) {
                         runCatching { FinanzKompassWidgetProvider.updateAllWidgets(getApplication()) }
@@ -665,7 +668,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     /** Stores the user's decision for hidden transfers between own accounts. */
     fun resolveHiddenTransfers(pairs: List<OwnTransferMatcher.TransferPair>, asTransfer: Boolean) {
         if (pairs.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val both = pairs.flatMap { listOf(it.outgoing, it.incoming) }
             repository.insertTransactions(
                 (if (asTransfer) pairs.flatMap { OwnTransferMatcher.toTransfers(it) } else both).map { it.copy(isTransferReviewed = true) }
@@ -697,8 +700,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     /** Stores the user's decision for debits that could not be matched automatically. */
     fun resolvePayPalDebits(debits: List<TransactionEntity>, asTransfer: Boolean) {
         if (debits.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val paypal = PayPalTransferMatcher.findPayPalAccount(repository.getAccountsOnce()) ?: return@launch
+        launchIo {
+            val paypal = PayPalTransferMatcher.findPayPalAccount(repository.getAccountsOnce()) ?: return@launchIo
             debits.forEach {
                 repository.upsertTransaction(
                     if (asTransfer) {
@@ -719,7 +722,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     /** Released PayPal reservations are hidden (restorable), real incomes are just not asked about again. */
     fun resolvePayPalReleases(releases: List<TransactionEntity>, isRealIncome: Boolean) {
         if (releases.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             releases.forEach { repository.upsertTransaction(it.copy(isHidden = !isRealIncome, isTransferReviewed = true)) }
             val count = if (releases.size == 1) "PayPal-Rückbuchung" else "${releases.size} PayPal-Rückbuchungen"
             pushUndo(if (isRealIncome) "$count als Einnahme behalten" else "$count versteckt") {
@@ -756,7 +759,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 
     fun selectYearMonth(yearMonth: String) {
         _selectedYearMonth.value = yearMonth
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             repository.ensureAutoFixedTransactionsForMonth(yearMonth)
         }
     }
@@ -773,7 +776,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 selectYearMonth(nowYm)
             }
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             BudgetAlerts.checkAndNotifyContractDeadlines(getApplication(), repository, preferences)
             runCatching { FinanzKompassWidgetProvider.updateAllWidgets(getApplication()) }
         }
@@ -786,6 +789,32 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         val nextIdx = (currentIdx + delta).coerceIn(0, months.lastIndex)
         if (nextIdx != currentIdx) {
             selectYearMonth(months[nextIdx])
+        }
+    }
+
+    /**
+     * Background work of a user action. An unexpected error is logged and reported in a snackbar instead of ending
+     * the app (an uncaught exception in viewModelScope closes it).
+     */
+    private fun launchIo(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit): kotlinx.coroutines.Job =
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                block()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppErrorLogger.logError("Aktion", "Unerwarteter Fehler (${e.javaClass.simpleName})", e)
+                emitMessage("Das hat nicht geklappt – Details stehen im Fehlerprotokoll.")
+            }
+        }
+
+    private suspend fun startupStep(name: String, step: suspend () -> Unit) {
+        try {
+            step()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppErrorLogger.logError("App-Start", "Schritt \"$name\" fehlgeschlagen (${e.javaClass.simpleName})", e)
         }
     }
 
@@ -802,7 +831,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun undoLastAction() {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             undoLastActionNow()
         }
     }
@@ -950,9 +979,21 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         isManualCashDeposit: Boolean = existing?.let(CashDepositMatcher::hasManualCashDepositMarker) ?: false,
         splitSpec: TransactionSplitSpec? = null
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
+            // The form may be older than the booking (a sync or the duplicate check changed it meanwhile): the edits
+            // are applied to its current state, and a booking deleted meanwhile is not brought back
+            val all = repository.getAllTransactionsOnce()
+            val fresh = existing?.let { old -> all.firstOrNull { it.id == old.id } }
+            if (existing != null && fresh == null) {
+                emitMessage("Die Buchung wurde inzwischen gelöscht – nichts gespeichert.")
+                return@launchIo
+            }
+            val linkHint = fresh?.let { old ->
+                val changed = old.amountCents != amountCents || old.type != type || old.yearMonth != yearMonth
+                if (changed) linkedBookingsHint(old, all) else null
+            }
             saveTransactionNow(
-                existing = existing,
+                existing = fresh,
                 merchantInput = merchantInput,
                 rawPurpose = rawPurpose,
                 amountCents = amountCents,
@@ -977,7 +1018,19 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 isManualCashDeposit = isManualCashDeposit,
                 splitSpec = splitSpec
             )
+            linkHint?.let { emitMessage(it) }
         }
+    }
+
+    /** "Hinweis: …" when refunds, split parts or IOU shares hang on [tx] and may no longer fit after a change. */
+    internal suspend fun linkedBookingsHint(tx: TransactionEntity, all: List<TransactionEntity>): String? {
+        val parts = buildList {
+            all.count { it.linkedRefundTxId == tx.id && it.id != tx.id }.takeIf { it > 0 }?.let { add("$it Erstattung(en)") }
+            all.count { it.splitParentTxId == tx.id }.takeIf { it > 0 }?.let { add("$it Teilbuchung(en)") }
+            repository.getIouSharesForExpenseOnce(tx.id).size.takeIf { it > 0 }?.let { add("$it Auslage(n)") }
+        }
+        if (parts.isEmpty()) return null
+        return "Hinweis: Mit dieser Buchung sind ${parts.joinToString(", ")} verknüpft – bitte prüfen, ob sie noch passen."
     }
 
     internal suspend fun saveTransactionNow(
@@ -1006,7 +1059,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         isManualCashDeposit: Boolean = existing?.let(CashDepositMatcher::hasManualCashDepositMarker) ?: false,
         splitSpec: TransactionSplitSpec? = null
     ) {
-        run {
+        // All writes of one save (booking, split part, rule, fixed item, placeholders) land together or not at all
+        repository.atomically {
             val createdAccountsForUndo = mutableListOf<AccountEntity>()
             val resolvedAccountId = ensureAccountId(accountId, createdAccountsForUndo)
             val trimmedMerchant = merchantInput.trim()
@@ -1262,6 +1316,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                         resolvedType == TransactionType.TRANSFER
                 },
                 savingsGoalId = resolvedSavingsGoalId,
+                splitParentTxId = existing?.splitParentTxId,
                 createdAt = existing?.createdAt ?: System.currentTimeMillis()
             )
 
@@ -1325,7 +1380,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 }
                 @Suppress("UNUSED_VARIABLE")
                 val unusedRefreshed = refreshedAccountsById
-                createdSplitTxId = repository.upsertTransaction(splitEntity)
+                createdSplitTxId = repository.upsertTransaction(splitEntity.copy(splitParentTxId = savedId))
             }
 
             val goalSnapshotsForUndo = syncSavingsGoalForTransactionChange(existing, txToSave.copy(id = savedId))
@@ -1597,7 +1652,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             emitMessage("Nur Eingänge können als Rückzahlung markiert werden")
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val normalizedTarget = refundTargetYearMonth?.takeIf { it.isNotBlank() && it != tx.yearMonth }
             val updated = tx.copy(
                 type = TransactionType.REFUND,
@@ -1633,13 +1688,28 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         }
     }
 
+    /** Deletes [tx] together with the parts once split off it ("Teil einer Buchung ändern / aufteilen"). */
+    fun deleteTransactionWithSplitParts(tx: TransactionEntity) {
+        launchIo {
+            repository.getAllTransactionsOnce().filter { it.splitParentTxId == tx.id }.forEach { deleteTransactionNow(it) }
+            deleteTransactionNow(tx)
+        }
+    }
+
     fun deleteTransaction(tx: TransactionEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo { deleteTransactionNow(tx) }
+    }
+
+    private suspend fun deleteTransactionNow(tx: TransactionEntity) {
+        run {
             val pointingRefunds = repository.getAllTransactionsOnce()
                 .filter { it.linkedRefundTxId == tx.id }
             pointingRefunds.forEach { refund ->
                 repository.upsertTransaction(refund.copy(linkedRefundTxId = null))
             }
+            // Split parts stay as bookings of their own; their link would point into the void
+            val splitParts = repository.getAllTransactionsOnce().filter { it.splitParentTxId == tx.id }
+            splitParts.forEach { repository.upsertTransaction(it.copy(splitParentTxId = null)) }
             val expenseIouShares = repository.getIouSharesForExpenseOnce(tx.id)
             val settledPointingShares = repository.getIouSharesOnce()
                 .filter { it.settledByTransactionId == tx.id }
@@ -1678,6 +1748,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 settledPointingShares.forEach { repository.upsertIouShare(it) }
                 releasedPartner?.let { repository.upsertTransaction(it) }
                 pointingRefunds.forEach { repository.upsertTransaction(it) }
+                splitParts.forEach { repository.upsertTransaction(it) }
                 fixedSnapshots.values.forEach { repository.upsertFixedItem(it) }
                 goalSnapshots.forEach { repository.upsertSavingsGoal(it) }
             }
@@ -1687,14 +1758,14 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     // --- Auslagen-Tracker (IOU Shares) ---
 
     fun saveIouSharesForExpense(expenseTx: TransactionEntity, inputs: List<IouShareInput>) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val previousShares = repository.getIouSharesForExpenseOnce(expenseTx.id)
             val validInputs = inputs
                 .filter { it.personName.trim().isNotBlank() && it.amountCents > 0L }
             val totalFronted = validInputs.sumOf { it.amountCents }
             if (totalFronted > expenseTx.amountCents) {
                 emitMessage("Auslage übersteigt die Gesamtausgabe.")
-                return@launch
+                return@launchIo
             }
             repository.deleteIouSharesForExpense(expenseTx.id)
             val now = System.currentTimeMillis()
@@ -1733,9 +1804,9 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun settleIouShareDirect(share: IouShareEntity, creditCashAccount: Boolean = false) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val current = repository.getIouSharesOnce().firstOrNull { it.id == share.id } ?: return@launch
-            if (current.isSettled) return@launch
+        launchIo {
+            val current = repository.getIouSharesOnce().firstOrNull { it.id == share.id } ?: return@launchIo
+            if (current.isSettled) return@launchIo
             var previousCashAccount: AccountEntity? = null
             if (creditCashAccount) {
                 val cashAcc = CashDepositMatcher.findCashAccount(repository.getAccountsOnce())
@@ -1763,9 +1834,9 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun settleIouShareWithTransaction(share: IouShareEntity, repaymentTx: TransactionEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val current = repository.getIouSharesOnce().firstOrNull { it.id == share.id } ?: return@launch
-            if (current.isSettled) return@launch
+        launchIo {
+            val current = repository.getIouSharesOnce().firstOrNull { it.id == share.id } ?: return@launchIo
+            if (current.isSettled) return@launchIo
             val updated = current.copy(
                 isSettled = true,
                 settledByTransactionId = repaymentTx.id,
@@ -1780,7 +1851,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 
     fun hideTransaction(tx: TransactionEntity) {
         if (tx.isHidden) return
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val hiddenTx = tx.copy(isHidden = true)
             repository.upsertTransaction(hiddenTx)
             val goalSnapshots = syncSavingsGoalForTransactionChange(tx, hiddenTx)
@@ -1806,7 +1877,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 
     fun unhideTransaction(tx: TransactionEntity) {
         if (!tx.isHidden) return
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val visibleTx = tx.copy(isHidden = false)
             repository.upsertTransaction(visibleTx)
             val goalSnapshots = syncSavingsGoalForTransactionChange(tx, visibleTx)
@@ -1851,7 +1922,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun quickAssignTransactionCategory(tx: TransactionEntity, categoryId: Long, rememberRule: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val targetCat = repository.getCategoriesOnce().firstOrNull { it.id == categoryId }
             val resolvedScopeFor = { booking: TransactionEntity ->
                 if (booking.type == TransactionType.INCOME &&
@@ -1958,9 +2029,9 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         iconKey: String,
         colorHex: String
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val trimmedName = name.trim()
-            if (trimmedName.isBlank()) return@launch
+            if (trimmedName.isBlank()) return@launchIo
             val normalizedPeriod = if (period == BudgetPeriod.ANNUAL) BudgetPeriod.ANNUAL else BudgetPeriod.MONTHLY
             val allCategories = repository.getCategoriesOnce()
 
@@ -2001,7 +2072,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             }
             if (existing != null && conflicting != null) {
                 emitMessage("Für diese Kategorie gibt es bereits das Budget „${conflicting.name}“ – bitte dort anpassen.")
-                return@launch
+                return@launchIo
             }
             val baseBudget = existing ?: conflicting
             val entity = BudgetEntity(
@@ -2061,10 +2132,10 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         newIncreaseLimitCents: Long,
         period: String
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val allBudgets = repository.getBudgetsOnce()
-            val currentReduce = allBudgets.firstOrNull { it.id == reduceBudget.id } ?: return@launch
-            if (currentReduce.categoryId == increaseCategoryId && currentReduce.period == period) return@launch
+            val currentReduce = allBudgets.firstOrNull { it.id == reduceBudget.id } ?: return@launchIo
+            if (currentReduce.categoryId == increaseCategoryId && currentReduce.period == period) return@launchIo
 
             val existingTarget = allBudgets.firstOrNull {
                 it.categoryId == increaseCategoryId && it.period == period
@@ -2105,7 +2176,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun deleteBudget(budget: BudgetEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             // Allocations of a deleted budget would otherwise keep reducing "Freies Geld dieses Jahr" invisibly
             val linkedAllocations = repository.getBudgetAllocationsOnce().filter { it.budgetId == budget.id }
             linkedAllocations.forEach { repository.deleteBudgetAllocation(it) }
@@ -2119,7 +2190,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 
     fun allocateFreeYearMoneyToBudget(budget: BudgetEntity, partAmountCents: Long, note: String = "") {
         if (partAmountCents <= 0L) return
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val ym = uiState.value.selectedYearMonth
             val year = DateUtils.yearOf(ym)
             val allocation = BudgetAllocationEntity(
@@ -2137,7 +2208,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun removeBudgetAllocation(allocation: BudgetAllocationEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val budgetName = repository.getBudgetsOnce().firstOrNull { it.id == allocation.budgetId }?.name ?: "Budget"
             repository.deleteBudgetAllocation(allocation)
             pushUndo("Umlage (${CurrencyUtils.formatEuro(allocation.amountCents)}) von „$budgetName“ entfernt") {
@@ -2147,7 +2218,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun saveMonthlySavingsDecision(yearMonth: String, savedCents: Long, targetGoalId: Long? = null) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val prev = repository.getMonthlySavingsOnce().firstOrNull { it.yearMonth == yearMonth }
             val safeCents = savedCents.coerceAtLeast(0L)
             if (safeCents == 0L) {
@@ -2195,7 +2266,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun saveSavingsGoal(existing: SavingsGoalEntity?, name: String, targetCents: Long, currentCents: Long, iconKey: String, colorHex: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val entity = SavingsGoalEntity(
                 id = existing?.id ?: 0L,
                 name = name.trim(),
@@ -2213,7 +2284,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun deleteSavingsGoal(goal: SavingsGoalEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val linkedTxs = repository.getAllTransactionsOnce().filter { it.savingsGoalId == goal.id }
             val linkedMonthlySavings = repository.getMonthlySavingsOnce().filter { it.targetGoalId == goal.id }
             val catMap = repository.getCategoriesOnce().associateBy { it.id }
@@ -2267,7 +2338,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         switchDisadvantages: String = existing?.switchDisadvantages.orEmpty(),
         isBestTariff: Boolean = existing?.let { IndividualTariff.isConfirmedBest(it) } ?: false
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             // "Gültig ab": blank = no restriction (the dialog pre-fills new items with the current month)
             val resolvedStartYm = when {
                 startYearMonthInput.isBlank() -> ""
@@ -2340,8 +2411,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 
     /** "Mein Tarif ist besser": keeps the contract out of the tariff check for a year and remembers why. */
     fun confirmBestTariff(fixedItemId: Long, reason: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val item = repository.getFixedItemsOnce().firstOrNull { it.id == fixedItemId } ?: return@launch
+        launchIo {
+            val item = repository.getFixedItemsOnce().firstOrNull { it.id == fixedItemId } ?: return@launchIo
             val reasonText = reason.trim()
             val updated = item.copy(
                 switchDisadvantages = listOf(item.switchDisadvantages.trim(), reasonText)
@@ -2358,9 +2429,9 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 
     /** Marks a contract as already cancelled so Kündigungswecker stops warning for this term. */
     fun markContractCancelled(fixedItemId: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val item = repository.getFixedItemsOnce().firstOrNull { it.id == fixedItemId } ?: return@launch
-            if (item.isCancelled) return@launch
+        launchIo {
+            val item = repository.getFixedItemsOnce().firstOrNull { it.id == fixedItemId } ?: return@launchIo
+            if (item.isCancelled) return@launchIo
             val updated = item.copy(isCancelled = true)
             repository.upsertFixedItem(updated)
             preferences.clearContractDeadlineKeysFor(fixedItemId)
@@ -2372,8 +2443,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 
     /** Advances a contract's end date to the next cycle when the user decides to keep/renew it. */
     fun extendContractNextCycle(fixedItemId: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val item = repository.getFixedItemsOnce().firstOrNull { it.id == fixedItemId } ?: return@launch
+        launchIo {
+            val item = repository.getFixedItemsOnce().firstOrNull { it.id == fixedItemId } ?: return@launchIo
             val nextEndDate = ContractDeadlines.advanceContractEndDate(item, _todayDateKey.value)
             val updated = item.copy(contractEndDate = nextEndDate, isCancelled = false)
             repository.upsertFixedItem(updated)
@@ -2400,7 +2471,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             (if (item.switchDisadvantages.isBlank()) "" else " ${item.switchDisadvantages.trim().replace("\n", " ")}")
 
     fun deleteFixedItem(item: FixedItemEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val allTx = repository.getAllTransactionsOnce()
             val autoPlaceholders = allTx.filter { it.isAutoGeneratedFixed && it.fixedItemId == item.id }
             val realLinkedTxs = allTx.filter { !it.isAutoGeneratedFixed && it.fixedItemId == item.id }
@@ -2431,7 +2502,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         budgetPeriod: String = existing?.budgetPeriod ?: BudgetPeriod.MONTHLY,
         onSaved: ((Long) -> Unit)? = null
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val normalizedPeriod = if (budgetPeriod == BudgetPeriod.ANNUAL) BudgetPeriod.ANNUAL else BudgetPeriod.MONTHLY
             val allExisting = repository.getCategoriesOnce()
             val resolvedSortOrder = if (existing != null && existing.isIncome == isIncome) {
@@ -2568,14 +2639,14 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 
     fun moveCategoryOrder(category: CategoryEntity, direction: Int) {
         if (direction == 0) return
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val sameGroup = repository.getCategoriesOnce()
                 .filter { it.isIncome == category.isIncome }
                 .sortedWith(compareBy<CategoryEntity> { it.sortOrder }.thenBy { it.name.lowercase() })
             val currentIdx = sameGroup.indexOfFirst { it.id == category.id }
-            if (currentIdx == -1) return@launch
+            if (currentIdx == -1) return@launchIo
             val targetIdx = (currentIdx + direction).coerceIn(0, sameGroup.lastIndex)
-            if (targetIdx == currentIdx) return@launch
+            if (targetIdx == currentIdx) return@launchIo
 
             val snapshot = sameGroup
             val reordered = sameGroup.toMutableList()
@@ -2591,14 +2662,14 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun sortCategoriesByUsage() {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val currentCategories = repository.getCategoriesOnce()
-            if (currentCategories.size <= 1) return@launch
+            if (currentCategories.size <= 1) return@launchIo
             val transactions = repository.getAllTransactionsOnce()
             val sorted = FinanceCalculator.sortCategoriesByUsage(currentCategories, transactions)
             if (sorted == currentCategories) {
                 emitMessage("Kategorien sind bereits nach Häufigkeit sortiert.")
-                return@launch
+                return@launchIo
             }
             repository.upsertCategories(sorted)
             pushUndo("Kategorien nach Häufigkeit sortiert") {
@@ -2608,16 +2679,16 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun deleteCategoryAndReassign(category: CategoryEntity, targetCategoryId: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val allCategories = repository.getCategoriesOnce()
             if (allCategories.size <= 1) {
                 emitMessage("Die letzte Kategorie kann nicht gelöscht werden.")
-                return@launch
+                return@launchIo
             }
             val targetCategory = allCategories.firstOrNull { it.id == targetCategoryId && it.id != category.id }
             if (targetCategory == null) {
                 emitMessage("Bitte wähle eine gültige Ziel-Kategorie aus.")
-                return@launch
+                return@launchIo
             }
 
             // Capture complete Undo snapshot before atomic migration!
@@ -2663,7 +2734,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
          */
         anchorNewBalance: Boolean = false
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val base = existing ?: AccountEntity(
                 name = name.trim(),
                 initialBalanceCents = targetCurrentBalanceCents ?: 0L,
@@ -2701,11 +2772,11 @@ class FinanzKompassViewModel @JvmOverloads constructor(
      * because orphaned bookings would vanish from balances but still count in budgets.
      */
     fun deleteAccount(account: AccountEntity, moveBookingsToAccountId: Long? = null) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val allAccounts = repository.getAccountsOnce()
             if (allAccounts.size <= 1) {
                 emitMessage("Das letzte Konto kann nicht gelöscht werden.")
-                return@launch
+                return@launchIo
             }
             val targetAccount = moveBookingsToAccountId
                 ?.takeIf { it != account.id }
@@ -2715,7 +2786,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             }
             if (linkedTxs.isNotEmpty() && targetAccount == null) {
                 emitMessage("„${account.name}“ hat noch ${linkedTxs.size} Buchung${if (linkedTxs.size == 1) "" else "en"} – bitte ein Zielkonto zum Umbuchen wählen.")
-                return@launch
+                return@launchIo
             }
 
             // With a real balance on either account, the merged account keeps the sum of both current balances
@@ -2842,7 +2913,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         applyToExisting: Boolean = false,
         linkedFixedItemId: Long? = existing?.linkedFixedItemId
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val entity = MerchantRuleEntity(
                 id = existing?.id ?: 0L,
                 pattern = pattern.trim(),
@@ -2876,7 +2947,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun applyMerchantRuleToExistingTransactions(rule: MerchantRuleEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val applied = applyRulesInternal(listOf(rule))
             if (applied.updatedTxSnapshots.isEmpty() && applied.deletedAutoPlaceholders.isEmpty()) {
                 emitMessage("Keine passenden Buchungen für „${rule.pattern}“ gefunden.")
@@ -2891,11 +2962,11 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun applyAllMerchantRulesToExistingTransactions() {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val rules = repository.getMerchantRulesOnce()
             if (rules.isEmpty()) {
                 emitMessage("Keine Händler-Regeln vorhanden.")
-                return@launch
+                return@launchIo
             }
             val applied = applyRulesInternal(rules)
             if (applied.updatedTxSnapshots.isEmpty() && applied.deletedAutoPlaceholders.isEmpty()) {
@@ -2953,7 +3024,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun deleteMerchantRule(rule: MerchantRuleEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             repository.deleteMerchantRule(rule)
             pushUndo("Regel „${rule.pattern}“ gelöscht") {
                 repository.upsertMerchantRule(rule)
@@ -2962,7 +3033,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun linkInsuranceToFixedItem(insurance: InsuranceCheckEntity, fixedItemId: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val prev = insurance
             repository.upsertInsuranceCheck(
                 insurance.copy(
@@ -2977,7 +3048,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun adoptInsuranceAsFixedItem(insurance: InsuranceCheckEntity, amountCents: Long, interval: String, provider: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val insCategory = repository.getCategoriesOnce().firstOrNull { it.name.contains("Versicherung", true) }
             val defaultAcc = repository.getAccountsOnce().firstOrNull()
             val fixed = FixedItemEntity(
@@ -3011,7 +3082,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun updateInsuranceStatus(insurance: InsuranceCheckEntity, newStatus: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val prev = insurance
             repository.upsertInsuranceCheck(insurance.copy(status = newStatus))
             pushUndo("Status für „${insurance.insuranceType}“ geändert") {
@@ -3021,14 +3092,14 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun saveLifeProfile(profile: UserLifeProfileEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             repository.upsertLifeProfile(profile.copy(id = 1))
             emitMessage("Lebenssituations-Profil gespeichert")
         }
     }
 
     fun dismissTariffAlert(alertId: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             repository.dismissTariffAlert(alertId)
         }
     }
@@ -3056,11 +3127,18 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             )
         }
         csvParseJob?.cancel()
-        csvParseJob = viewModelScope.launch(Dispatchers.IO) {
+        csvParseJob = launchIo {
             try {
-                val csvContent = readCsvUriText(uri)
+                var unreadableReason: String? = null
+                val csvContent = try {
+                    readCsvUriText(uri)
+                } catch (e: CsvTooLargeException) {
+                    unreadableReason = e.message
+                    null
+                }
                 if (csvContent == null) {
-                    val msg = "Die ausgewählte CSV-Datei konnte nicht gelesen werden. Bitte wähle die Datei erneut aus."
+                    val msg = unreadableReason
+                        ?: "Die ausgewählte CSV-Datei konnte nicht gelesen werden. Bitte wähle die Datei erneut aus."
                     AppErrorLogger.logError("CSV-Import", msg)
                     _aiState.update {
                         it.copy(
@@ -3074,7 +3152,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                             )
                         )
                     }
-                    return@launch
+                    return@launchIo
                 }
 
                 var accounts = repository.getAccountsOnce()
@@ -3098,7 +3176,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                             )
                         )
                     }
-                    return@launch
+                    return@launchIo
                 }
 
                 parseCsvContentInternal(csvContent, targetAccount, accounts)
@@ -3139,7 +3217,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             )
         }
         csvParseJob?.cancel()
-        csvParseJob = viewModelScope.launch(Dispatchers.IO) {
+        csvParseJob = launchIo {
             try {
                 val accounts = repository.getAccountsOnce()
                 parseCsvContentInternal(csvContent, targetAccount, accounts)
@@ -3221,7 +3299,12 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     private fun readCsvUriText(uri: Uri): String? {
         return runCatching {
             val bytes = getApplication<Application>().contentResolver
-                .openInputStream(uri)?.use { it.readBytes() } ?: return null
+                .openInputStream(uri)?.use { input ->
+                    // A bank statement is a few hundred KB; anything far larger is not one and would exhaust memory
+                    val limited = input.readNBytesCompat(MAX_CSV_BYTES + 1)
+                    if (limited.size > MAX_CSV_BYTES) throw CsvTooLargeException()
+                    limited
+                } ?: return null
             if (bytes.size >= 2) {
                 val b0 = bytes[0].toInt() and 0xFF
                 val b1 = bytes[1].toInt() and 0xFF
@@ -3249,7 +3332,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             } else {
                 utf8
             }
-        }.getOrNull()
+        }.getOrElse { if (it is CsvTooLargeException) throw it else null }
     }
 
     private fun startCsvUnknownMerchantWebLookup(
@@ -3271,10 +3354,10 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         if (unknownByKey.isEmpty()) return
 
         csvWebLookupJob?.cancel()
-        csvWebLookupJob = viewModelScope.launch(Dispatchers.IO) {
+        csvWebLookupJob = launchIo {
             // Switched off in the settings: unknown merchants stay open for the user, nothing is sent to Google
-            if (!preferences.getSettingsOnce().autoMerchantLookupEnabled) return@launch
-            if (!aiService.isAiConfigured() || !aiService.isWebSearchAllowed()) return@launch
+            if (!preferences.getSettingsOnce().autoMerchantLookupEnabled) return@launchIo
+            if (!aiService.isAiConfigured() || !aiService.isWebSearchAllowed()) return@launchIo
             val catNames = categories.map { it.name }
             var completed = 0
             var skipped = 0
@@ -3479,7 +3562,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     fun commitCsvImport(items: List<ImportPreviewItem>, rememberCategoriesAsRules: Boolean) {
         if (!isCommittingCsvImport.compareAndSet(false, true)) return
         cancelCsvWebLookup()
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             try {
                 val firstImport = pendingFirstImport
                 val statement = _aiState.value.csvPreview?.statementBalance?.takeIf { !_aiState.value.isBankPreview }
@@ -3498,7 +3581,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 clearCsvPreview()
                 if (result.importedCount == 0) {
                     emitMessage(result.label)
-                    return@launch
+                    return@launchIo
                 }
                 pushUndo(result.label) {
                     result.revert()
@@ -3553,7 +3636,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     /** Opens the dialog: fetches fresh bank balances first, then shows what would be taken over per account. */
     fun openBalanceTakeover() {
         _balanceTakeover.value = BalanceTakeoverState(isLoading = true)
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             var notice = ""
             val hasBank = bankStore.load().connections.any { c -> c.accounts.any { it.firstImportDone && it.localAccountId != null } }
             if (hasBank && _aiState.value.csvPreview == null) {
@@ -3619,7 +3702,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     fun applyBalanceTakeover(fromSourceIds: Set<Long>, typedCents: Map<Long, Long>) {
         val rows = _balanceTakeover.value?.rows.orEmpty()
         _balanceTakeover.value = null
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val before = repository.getAccountsOnce()
             var changed = 0
             for (row in rows) {
@@ -3639,7 +3722,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                     }
                 }
             }
-            if (changed == 0) return@launch
+            if (changed == 0) return@launchIo
             pushUndo(if (changed == 1) "1 Kontostand übernommen" else "$changed Kontostände übernommen") {
                 before.forEach { repository.upsertAccount(it) }
             }
@@ -3854,7 +3937,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         switchDisadvantages: String = analysis.switchDisadvantages,
         isBestTariff: Boolean = false
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val entity = FixedItemEntity(
                 startYearMonth = if (startYearMonthInput.isBlank()) "" else {
                     DateUtils.parseFlexibleYearMonth(startYearMonthInput) ?: DateUtils.currentYearMonth()
@@ -3886,7 +3969,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             }
             if (sameContract != null) {
                 updateContractFromUpload(sameContract, entity)
-                return@launch
+                return@launchIo
             }
             val savedId = repository.upsertFixedItem(entity)
             val newlyLinked = linkExistingBookings(entity.copy(id = savedId))
@@ -4108,7 +4191,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun submitLifeFollowUpAnswers(answers: Map<String, String>) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val current = repository.getLifeProfileOnce()
             val merged = runCatching { JSONObject(current.extraAnswersJson) }.getOrDefault(JSONObject())
             val questionByKey = _aiState.value.missingLifeQuestions.associateBy { it.key }
@@ -4384,7 +4467,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun setContractDeadlineAlertsEnabled(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             preferences.setContractDeadlineAlertsEnabled(enabled)
             val s = preferences.getSettingsOnce()
             TariffCheckJobService.scheduleMonthlyCheck(getApplication(), s.tariffCheckEnabled || enabled)
@@ -4395,14 +4478,14 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun setContractDeadlineLeadDays(days: Int) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             preferences.setContractDeadlineLeadDays(days)
             BudgetAlerts.checkAndNotifyContractDeadlines(getApplication(), repository, preferences)
         }
     }
 
     fun setHideWidgetAmountsWhenLocked(hide: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             preferences.setHideWidgetAmountsWhenLocked(hide)
             runCatching { FinanzKompassWidgetProvider.updateAllWidgets(getApplication()) }
         }
@@ -4485,7 +4568,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun restoreFromJsonBackup(jsonText: String) {
-        viewModelScope.launch(Dispatchers.IO) { restoreFromJsonBackupNow(jsonText) }
+        launchIo { restoreFromJsonBackupNow(jsonText) }
     }
 
     internal suspend fun restoreFromJsonBackupNow(jsonText: String) {
@@ -4548,11 +4631,11 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 
     /** Removes the bookings that are certainly stored twice (same bank booking); possible ones need the user. */
     fun removeDuplicateTransactions() {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             val pairs = CsvBankImporter.findDuplicates(repository.getAllTransactionsOnce()).certain
             if (pairs.isEmpty()) {
                 emitMessage("Keine doppelten Buchungen gefunden.")
-                return@launch
+                return@launchIo
             }
             deleteDuplicatePairsNow(pairs, "${pairs.size} doppelte Buchung(en) entfernt")
         }
@@ -4564,7 +4647,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
      */
     fun resolvePossibleDuplicates(duplicates: List<TransactionEntity>, remove: Boolean) {
         if (duplicates.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) { resolvePossibleDuplicatesNow(duplicates.map { it.id }.toSet(), remove) }
+        launchIo { resolvePossibleDuplicatesNow(duplicates.map { it.id }.toSet(), remove) }
     }
 
     internal suspend fun resolvePossibleDuplicatesNow(duplicateIds: Set<Long>, remove: Boolean) {
@@ -4614,7 +4697,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun deleteAllTransactionsOnly() {
-        viewModelScope.launch(Dispatchers.IO) { deleteAllTransactionsOnlyNow() }
+        launchIo { deleteAllTransactionsOnlyNow() }
     }
 
     internal suspend fun deleteAllTransactionsOnlyNow() {
@@ -4634,7 +4717,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun deleteEverythingAndReset() {
-        viewModelScope.launch(Dispatchers.IO) { deleteEverythingAndResetNow() }
+        launchIo { deleteEverythingAndResetNow() }
     }
 
     internal suspend fun deleteEverythingAndResetNow() {
@@ -4667,7 +4750,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
      * There is no undo – the access data can't be kept around for it.
      */
     fun resetAppCompletely() {
-        viewModelScope.launch(Dispatchers.IO) { resetAppCompletelyNow() }
+        launchIo { resetAppCompletelyNow() }
     }
 
     internal suspend fun resetAppCompletelyNow() {
@@ -4771,7 +4854,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
      * the bank also starts the automatic sync, and the one-time code must not get lost because of it.
      */
     private fun bankAction(block: suspend () -> String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchIo {
             bankActionLock.withLock {
                 _bankState.update { it.copy(isBusy = true, message = "") }
                 val message = try {
@@ -4924,4 +5007,23 @@ internal fun deleteFirebaseLocalSettings(context: android.content.Context) {
     dir.listFiles()
         ?.filter { it.name.startsWith("com.google.firebase") && it.name.endsWith(".xml") }
         ?.forEach { file -> runCatching { context.deleteSharedPreferences(file.name.removeSuffix(".xml")) } }
+}
+
+/** Largest CSV file read for an import (20 MB). */
+internal const val MAX_CSV_BYTES = 20 * 1024 * 1024
+
+internal class CsvTooLargeException : Exception("Die Datei ist größer als 20 MB – das ist keine Kontoauszugs-CSV.")
+
+/** Reads at most [limit] bytes (InputStream.readNBytes needs API 33). */
+internal fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(64 * 1024)
+    var total = 0
+    while (total < limit) {
+        val read = read(buffer, 0, minOf(buffer.size, limit - total))
+        if (read < 0) break
+        out.write(buffer, 0, read)
+        total += read
+    }
+    return out.toByteArray()
 }

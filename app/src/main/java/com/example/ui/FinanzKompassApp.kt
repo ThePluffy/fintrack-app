@@ -229,10 +229,21 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
     var lockError by remember { mutableStateOf<String?>(null) }
 
     // Dialog / Sheet states
-    var editingTransaction by remember { mutableStateOf<TransactionEntity?>(null) }
-    var showNewTransactionDialog by remember { mutableStateOf(false) }
+    // Saved as ids: an open booking form survives rotation and Android ending the app in the background
+    // (the form keeps its own draft); the bookings are looked up again from the loaded state
+    var editingTransactionId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showNewTransactionDialog by rememberSaveable { mutableStateOf(false) }
     // Expense for which a new, prefilled refund is being recorded
-    var refundPrefillTx by remember { mutableStateOf<TransactionEntity?>(null) }
+    var refundPrefillTxId by rememberSaveable { mutableStateOf<Long?>(null) }
+    fun bookingById(id: Long?): TransactionEntity? =
+        id?.let { wanted -> state.allTransactions.firstOrNull { it.id == wanted } ?: state.hiddenTransactions.firstOrNull { it.id == wanted } }
+    val editingTransaction = bookingById(editingTransactionId)
+    val refundPrefillTx = bookingById(refundPrefillTxId)
+    // A booking deleted elsewhere (sync, duplicate cleanup) while its form was open: forget its id once loaded
+    val bookingsLoaded = state.allTransactions.isNotEmpty() || state.hiddenTransactions.isNotEmpty()
+    LaunchedEffect(editingTransactionId, editingTransaction == null, bookingsLoaded) {
+        if (bookingsLoaded && editingTransactionId != null && editingTransaction == null) editingTransactionId = null
+    }
     var receiptPrefillForEditor by remember { mutableStateOf<ScannedReceiptResult?>(null) }
 
     var editingBudget by remember { mutableStateOf<BudgetEntity?>(null) }
@@ -982,7 +993,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                                             onAddManualTransaction = { showNewTransactionDialog = true },
                                             onOpenCsvImport = { showCsvImportDialog = true },
                                             onOpenReceiptScan = { showReceiptScanDialog = true },
-                                            onEditTransaction = { tx -> editingTransaction = tx },
+                                            onEditTransaction = { tx -> editingTransactionId = tx.id },
                                             onQuickAssignCategory = viewModel::quickAssignTransactionCategory,
                                             onQuickConvertToRefund = viewModel::quickConvertToRefund,
                                             onOpenIouSplit = { tx -> iouSplitTx = tx },
@@ -1034,9 +1045,9 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                     refundPrefillFor = refundPrefillTx.takeIf { editingTransaction == null },
                     onCreateRefundFor = { expense ->
                         viewModel.clearMerchantAiSuggestion()
-                        editingTransaction = null
+                        editingTransactionId = null
                         receiptPrefillForEditor = null
-                        refundPrefillTx = expense
+                        refundPrefillTxId = expense.id
                         showNewTransactionDialog = true
                     },
                     defaultYearMonth = state.selectedYearMonth,
@@ -1056,20 +1067,26 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                     onConsumeNewlyCreatedCategory = { pendingNewCategoryId = null },
                     onDismiss = {
                         showNewTransactionDialog = false
-                        editingTransaction = null
+                        editingTransactionId = null
                         receiptPrefillForEditor = null
-                        refundPrefillTx = null
+                        refundPrefillTxId = null
                         pendingNewCategoryId = null
                     },
                     onHide = { tx ->
                         viewModel.hideTransaction(tx)
-                        editingTransaction = null
+                        editingTransactionId = null
                         showNewTransactionDialog = false
                         pendingNewCategoryId = null
                     },
                     onDelete = { tx ->
                         viewModel.deleteTransaction(tx)
-                        editingTransaction = null
+                        editingTransactionId = null
+                        showNewTransactionDialog = false
+                        pendingNewCategoryId = null
+                    },
+                    onDeleteWithSplitParts = { tx ->
+                        viewModel.deleteTransactionWithSplitParts(tx)
+                        editingTransactionId = null
                         showNewTransactionDialog = false
                         pendingNewCategoryId = null
                     },
@@ -1101,9 +1118,9 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                             splitSpec = splitSpec
                         )
                         showNewTransactionDialog = false
-                        editingTransaction = null
+                        editingTransactionId = null
                         receiptPrefillForEditor = null
-                        refundPrefillTx = null
+                        refundPrefillTxId = null
                         pendingNewCategoryId = null
                     }
                 )

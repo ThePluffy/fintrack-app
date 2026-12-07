@@ -58,6 +58,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,6 +119,8 @@ fun TransactionEditDialog(
     onDismiss: () -> Unit,
     onHide: ((TransactionEntity) -> Unit)? = null,
     onDelete: ((TransactionEntity) -> Unit)? = null,
+    /** Deletes the booking and the parts split off it; asked for only when such parts exist. */
+    onDeleteWithSplitParts: ((TransactionEntity) -> Unit)? = null,
     /** New refund for this expense: prefilled with merchant, category, account and the link */
     refundPrefillFor: TransactionEntity? = null,
     /** Opens a new, prefilled refund for the edited expense */
@@ -167,21 +170,21 @@ fun TransactionEditDialog(
             else -> defaultYearMonth to DateUtils.currentDayOfMonth()
         }
     }
-    var selectedYearMonth by remember(initialDatePair) { mutableStateOf(initialDatePair.first) }
-    var selectedDayOfMonth by remember(initialDatePair) { mutableIntStateOf(initialDatePair.second) }
+    var selectedYearMonth by rememberSaveable(initialDatePair) { mutableStateOf(initialDatePair.first) }
+    var selectedDayOfMonth by rememberSaveable(initialDatePair) { mutableIntStateOf(initialDatePair.second) }
     var showDatePicker by remember { mutableStateOf(false) }
 
-    var merchant by remember(existing, prefillFromReceipt, refundPrefillFor) {
+    var merchant by rememberSaveable(existing, prefillFromReceipt, refundPrefillFor) {
         mutableStateOf(existing?.merchantName ?: refundPrefillFor?.merchantName ?: prefillFromReceipt?.merchantName.orEmpty())
     }
-    var rawPurpose by remember(existing, prefillFromReceipt) {
+    var rawPurpose by rememberSaveable(existing, prefillFromReceipt) {
         mutableStateOf(existing?.rawPurpose ?: prefillFromReceipt?.summary.orEmpty())
     }
-    var amountText by remember(existing, prefillFromReceipt) {
+    var amountText by rememberSaveable(existing, prefillFromReceipt) {
         val cents = existing?.amountCents ?: prefillFromReceipt?.amountCents ?: 0L
         mutableStateOf(if (cents > 0L) CurrencyUtils.centsToEditText(cents) else "")
     }
-    var txType by remember(existing, refundPrefillFor) {
+    var txType by rememberSaveable(existing, refundPrefillFor) {
         mutableStateOf(existing?.type ?: if (refundPrefillFor != null) TransactionType.REFUND else TransactionType.EXPENSE)
     }
     var showRawPurpose by remember { mutableStateOf(false) }
@@ -192,7 +195,7 @@ fun TransactionEditDialog(
     // one must not reset what the user already picked
     val categoryIdsKey = categories.map { it.id }
     val savingsGoalIdsKey = savingsGoals.map { it.id }
-    var accountId by remember(existing, refundPrefillFor) {
+    var accountId by rememberSaveable(existing, refundPrefillFor) {
         mutableLongStateOf(existing?.accountId ?: refundPrefillFor?.accountId ?: accounts.first().id)
     }
     val existingCashAccount = remember(accounts) { CashDepositMatcher.findCashAccount(accounts) }
@@ -215,7 +218,7 @@ fun TransactionEditDialog(
         }
     }
 
-    var transferAccountId by remember(existing) {
+    var transferAccountId by rememberSaveable(existing) {
         val initial = when {
             existing?.isTransferCounterpart == true -> null
             existing?.transferAccountId != null -> existing.transferAccountId
@@ -231,21 +234,21 @@ fun TransactionEditDialog(
         }
         mutableStateOf(initial)
     }
-    var isManualCashDeposit by remember(existing) {
+    var isManualCashDeposit by rememberSaveable(existing) {
         mutableStateOf(existing?.let(CashDepositMatcher::hasManualCashDepositMarker) ?: false)
     }
 
     // Partial booking split state ("Teil einer Buchung ändern / aufteilen")
-    var showSplitSection by remember(existing) { mutableStateOf(false) }
-    var splitAmountText by remember(existing) { mutableStateOf("") }
-    var splitType by remember(existing) { mutableStateOf(TransactionType.TRANSFER) }
-    var splitTransferTargetId by remember(existing) {
+    var showSplitSection by rememberSaveable(existing) { mutableStateOf(false) }
+    var splitAmountText by rememberSaveable(existing) { mutableStateOf("") }
+    var splitType by rememberSaveable(existing) { mutableStateOf(TransactionType.TRANSFER) }
+    var splitTransferTargetId by rememberSaveable(existing) {
         mutableStateOf(defaultTransferTargetFor(existing?.accountId ?: accounts.first().id))
     }
-    var splitCategoryId by remember(existing) { mutableStateOf<Long?>(null) }
-    var splitMerchant by remember(existing) { mutableStateOf("") }
+    var splitCategoryId by rememberSaveable(existing) { mutableStateOf<Long?>(null) }
+    var splitMerchant by rememberSaveable(existing) { mutableStateOf("") }
     var showSplitCategoryPicker by remember { mutableStateOf(false) }
-    var categoryId by remember(existing, prefillFromReceipt, categoryIdsKey, refundPrefillFor) {
+    var categoryId by rememberSaveable(existing, prefillFromReceipt, categoryIdsKey, refundPrefillFor) {
         val prefillCat = prefillFromReceipt?.suggestedCategoryName?.takeIf { it.isNotBlank() }?.let { name ->
             categories.firstOrNull {
                 it.name.equals(name, ignoreCase = true) ||
@@ -259,22 +262,22 @@ fun TransactionEditDialog(
     var showValidationErrors by remember { mutableStateOf(false) }
 
     // Refund-specific linking & cross-month attribution
-    var linkedRefundTxId by remember(existing, refundPrefillFor) {
+    var linkedRefundTxId by rememberSaveable(existing, refundPrefillFor) {
         mutableStateOf(existing?.linkedRefundTxId ?: refundPrefillFor?.id)
     }
-    var refundTargetYearMonth by remember(existing) { mutableStateOf(existing?.refundTargetYearMonth) }
+    var refundTargetYearMonth by rememberSaveable(existing) { mutableStateOf(existing?.refundTargetYearMonth) }
     // True while the month was only taken over from the linked expense (it then follows a changed link)
-    var refundTargetAutoSet by remember(existing) { mutableStateOf(false) }
+    var refundTargetAutoSet by rememberSaveable(existing) { mutableStateOf(false) }
 
     // Expense allocation mode: SINGLE_MONTH, ANNUAL_SPREAD, CUSTOM_RANGE
-    var allocationMode by remember(existing) {
+    var allocationMode by rememberSaveable(existing) {
         mutableStateOf(existing?.allocationMode ?: ExpenseAllocationMode.SINGLE_MONTH)
     }
-    var customSpreadMonths by remember(existing) {
+    var customSpreadMonths by rememberSaveable(existing) {
         mutableStateOf((existing?.spreadMonthsCount ?: 3).coerceAtLeast(2).toString())
     }
     // Deviating first month of a spread cost (e.g. Semesterbeitrag paid in June for September onwards), null = booking month
-    var spreadStartOverride by remember(existing) {
+    var spreadStartOverride by rememberSaveable(existing) {
         mutableStateOf(
             existing?.spreadStartYearMonth?.takeIf {
                 it.isNotBlank() && it != existing.yearMonth &&
@@ -283,30 +286,30 @@ fun TransactionEditDialog(
         )
     }
     // Income back payment (e.g. BAföG for past months) spread over several months
-    var incomeBackPay by remember(existing) {
+    var incomeBackPay by rememberSaveable(existing) {
         mutableStateOf(existing?.type == TransactionType.INCOME && existing.allocationMode == ExpenseAllocationMode.CUSTOM_RANGE)
     }
-    var annualFixOption by remember(existing) {
+    var annualFixOption by rememberSaveable(existing) {
         mutableStateOf(
             if (existing?.fixedItemId != null) AnnualFixOption.EXISTING_FIXED
             else AnnualFixOption.WITHOUT_FIXED
         )
     }
-    var selectedFixedId by remember(existing) {
+    var selectedFixedId by rememberSaveable(existing) {
         mutableStateOf(existing?.fixedItemId)
     }
-    var applyFixedRuleToAll by remember(existing) {
+    var applyFixedRuleToAll by rememberSaveable(existing) {
         mutableStateOf(true)
     }
-    var newFixedTitle by remember(existing) {
+    var newFixedTitle by rememberSaveable(existing) {
         mutableStateOf(existing?.merchantName.orEmpty())
     }
 
     // Variable income allocation scope: MONTHLY vs ANNUAL vs SAVINGS_GOAL
-    var selectedSavingsGoalId by remember(existing, savingsGoalIdsKey) {
+    var selectedSavingsGoalId by rememberSaveable(existing, savingsGoalIdsKey) {
         mutableStateOf(existing?.savingsGoalId?.takeIf { id -> savingsGoals.any { it.id == id } })
     }
-    var incomeScope by remember(existing, savingsGoalIdsKey) {
+    var incomeScope by rememberSaveable(existing, savingsGoalIdsKey) {
         val initialScope = when {
             existing?.savingsGoalId != null && savingsGoals.any { it.id == existing.savingsGoalId } ->
                 IncomeAllocationScope.SAVINGS_GOAL
@@ -367,6 +370,10 @@ fun TransactionEditDialog(
 
     // Confirmation dialog asking whether the amount is already included in the chosen Fixposten or new!
     var pendingFixedConfirmItem by remember { mutableStateOf<FixedItemEntity?>(null) }
+    var showDeleteSplitQuestion by remember { mutableStateOf(false) }
+    val splitParts = remember(allTransactions, existing?.id) {
+        existing?.id?.let { id -> allTransactions.filter { it.splitParentTxId == id } }.orEmpty()
+    }
 
     // Auto-select a newly created category immediately once it appears in the list
     LaunchedEffect(newlyCreatedCategoryId, categories) {
@@ -482,7 +489,8 @@ fun TransactionEditDialog(
                 isIncomeBackPay -> ExpenseAllocationMode.CUSTOM_RANGE
                 else -> ExpenseAllocationMode.SINGLE_MONTH
             },
-            customSpreadMonths.toIntOrNull()?.coerceIn(if (isIncomeBackPay) 1 else 2, 60) ?: 3,
+            // Validated before saving (2–60, back pay 1–60); the fallback only covers modes that ignore the count
+            customSpreadMonths.toIntOrNull()?.takeIf { it in (if (isIncomeBackPay) 1 else 2)..60 } ?: 3,
             finalIncomeScope,
             finalFixedId,
             if (txType == TransactionType.TRANSFER) false else rememberRule,
@@ -1278,8 +1286,12 @@ fun TransactionEditDialog(
                         if (allocationMode == ExpenseAllocationMode.CUSTOM_RANGE) {
                             OutlinedTextField(
                                 value = customSpreadMonths,
-                                onValueChange = { customSpreadMonths = it.filter { ch -> ch.isDigit() } },
+                                onValueChange = { customSpreadMonths = it.filter { ch -> ch.isDigit() }.take(3) },
                                 label = { Text("Auf wie viele Monate verteilen? (z. B. 3 oder 6)") },
+                                isError = showValidationErrors && !isValidSpreadMonths(customSpreadMonths),
+                                supportingText = if (showValidationErrors && !isValidSpreadMonths(customSpreadMonths)) {
+                                    { Text("Bitte 2 bis 60 Monate angeben") }
+                                } else null,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
@@ -1702,8 +1714,12 @@ fun TransactionEditDialog(
                 if (existing != null && onDelete != null) {
                     TextButton(
                         onClick = {
-                            onClearAiSuggestion()
-                            onDelete(existing)
+                            if (splitParts.isNotEmpty() && onDeleteWithSplitParts != null) {
+                                showDeleteSplitQuestion = true
+                            } else {
+                                onClearAiSuggestion()
+                                onDelete(existing)
+                            }
                         },
                         colors = ButtonDefaults.textButtonColors(contentColor = ext.negative),
                         modifier = Modifier.testTag("tx_delete_btn")
@@ -1732,15 +1748,20 @@ fun TransactionEditDialog(
                             val invalidBackPay = txType == TransactionType.INCOME && incomeBackPay &&
                                 !(activeSelectedFixed == null && incomeScope == IncomeAllocationScope.SAVINGS_GOAL) &&
                                 !isValidBackPayMonths(customSpreadMonths)
-                            if (cents <= 0L || missingMerchant || invalidSplit || invalidBackPay) {
+                            val invalidSpread = txType == TransactionType.EXPENSE &&
+                                allocationMode == ExpenseAllocationMode.CUSTOM_RANGE &&
+                                !isValidSpreadMonths(customSpreadMonths)
+                            if (cents <= 0L || missingMerchant || invalidSplit || invalidBackPay || invalidSpread) {
                                 showValidationErrors = true
                                 return@Button
                             }
 
                             // If user selected an existing Fixposten on annual spread, ASK first whether already included or new!
+                            // (only for a new link: re-saving a booking already linked to it must not ask again)
                             if (txType == TransactionType.EXPENSE &&
                                 allocationMode == ExpenseAllocationMode.ANNUAL_SPREAD &&
-                                annualFixOption == AnnualFixOption.EXISTING_FIXED
+                                annualFixOption == AnnualFixOption.EXISTING_FIXED &&
+                                existing?.fixedItemId != selectedFixedId
                             ) {
                                 val targetFix = fixedExpenseItems.firstOrNull { it.id == selectedFixedId }
                                 if (targetFix != null) {
@@ -1815,6 +1836,37 @@ fun TransactionEditDialog(
                 showExpenseLinkPicker = false
             },
             onDismiss = { showExpenseLinkPicker = false }
+        )
+    }
+
+    if (showDeleteSplitQuestion && existing != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteSplitQuestion = false },
+            title = { Text("Teilbuchungen mitlöschen?") },
+            text = {
+                Text(
+                    "Von dieser Buchung wurden ${splitParts.size} Teilbuchung(en) abgetrennt (" +
+                        splitParts.joinToString(", ") { "${it.merchantName} ${CurrencyUtils.formatEuro(it.amountCents)}" } +
+                        "). „Nur diese Buchung“ lässt sie als eigene Buchungen stehen, „Mit Teilbuchungen“ entfernt die ganze Zahlung."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteSplitQuestion = false
+                        onClearAiSuggestion()
+                        onDeleteWithSplitParts?.invoke(existing)
+                    },
+                    modifier = Modifier.testTag("tx_delete_with_parts")
+                ) { Text("Mit Teilbuchungen") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showDeleteSplitQuestion = false
+                    onClearAiSuggestion()
+                    onDelete?.invoke(existing)
+                }) { Text("Nur diese Buchung") }
+            }
         )
     }
 
@@ -1993,4 +2045,7 @@ private fun NoAccountYetDialog(onDismiss: () -> Unit) {
 }
 
 /** Number of months for an income back payment ("Nachzahlung"): at least one, so an empty or 0 field is invalid. */
-internal fun isValidBackPayMonths(text: String): Boolean = (text.toIntOrNull() ?: 0) >= 1
+internal fun isValidBackPayMonths(text: String): Boolean = (text.toIntOrNull() ?: 0) in 1..60
+
+/** Months of a spread expense ("Variabler Zeitraum"): 2 to 60; anything else is refused instead of silently changed. */
+internal fun isValidSpreadMonths(text: String): Boolean = (text.toIntOrNull() ?: 0) in 2..60

@@ -46,7 +46,8 @@ class ImportCommitter(private val repository: FinanceRepository) {
         rememberCategoriesAsRules: Boolean,
         skipLiveContentDuplicates: Boolean = false
     ): Result =
-        commitLock.withLock { commitLocked(items, rememberCategoriesAsRules, skipLiveContentDuplicates) }
+        // Lock first, then the database transaction: the same order everywhere, so two imports cannot block each other
+        commitLock.withLock { repository.atomically { commitLocked(items, rememberCategoriesAsRules, skipLiveContentDuplicates) } }
 
     private suspend fun commitLocked(
         items: List<ImportPreviewItem>,
