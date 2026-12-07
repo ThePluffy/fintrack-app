@@ -27,6 +27,7 @@ data class ErrorLogEntry(
 object AppErrorLogger {
     private const val TAG = "AppErrorLogger"
     private const val MAX_ENTRIES = 100
+    internal const val MAX_MESSAGE_LENGTH = 300
     private const val FILE_NAME = "finanzkompass_error_log.tsv"
 
     private val lock = Any()
@@ -77,7 +78,9 @@ object AppErrorLogger {
         throwable: Throwable? = null,
         details: String = ""
     ) {
+        // Capped like the details: exception texts can carry whole inputs (e.g. org.json quotes the parsed file)
         val cleanMsg = message.trim().ifBlank { throwable?.javaClass?.simpleName ?: "Unbekannter Fehler" }
+            .take(MAX_MESSAGE_LENGTH)
         val detailText = buildString {
             if (details.isNotBlank()) {
                 appendLine(details.trim())

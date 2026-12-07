@@ -4432,28 +4432,46 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun restoreFromJsonBackup(jsonText: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val payload = BackupSerializer.parseFullJson(jsonText)
-                // Any foreign/empty JSON file would otherwise wipe all data and leave only the defaults
-                if (payload.accounts.isEmpty() && payload.categories.isEmpty() && payload.transactions.isEmpty()) {
-                    emitMessage("Backup-Import abgebrochen: Die Datei enthält keine FinTrack-Daten.")
-                    return@launch
-                }
-                // Restoring replaces ALL current data – keep a snapshot so the user can undo a wrong file pick
-                val previousData = captureFullSnapshot()
-                val bankSnapshot = bankStore.load()
-                restoreFullSnapshot(payload)
-                resetBankImports(keepAssignments = true)
-                preferences.clearNotifiedBudgetKeys()
-                pushUndo("Backup wiederhergestellt (${payload.transactions.size} Buchungen)") {
-                    restoreFullSnapshot(previousData)
-                    restoreBankState(bankSnapshot)
-                }
-            } catch (e: Exception) {
-                AppErrorLogger.logError("Backup-Wiederherstellung", e.localizedMessage ?: "Ungültiges Backup-Format", e)
-                emitMessage("Backup-Import fehlgeschlagen: ${e.localizedMessage ?: "Ungültiges Format"}")
+        viewModelScope.launch(Dispatchers.IO) { restoreFromJsonBackupNow(jsonText) }
+    }
+
+    internal suspend fun restoreFromJsonBackupNow(jsonText: String) {
+        val payload = try {
+            BackupSerializer.parseFullJson(jsonText)
+        } catch (e: Exception) {
+            // org.json puts the input into its messages ("… at character N of <whole file>"), i.e. every booking of
+            // the backup: only the exception class may go into the log, the snackbar and the stack trace.
+            AppErrorLogger.logError(
+                "Backup-Wiederherstellung",
+                "Datei ist kein gültiges FinTrack-Backup (${e.javaClass.simpleName})"
+            )
+            emitMessage("Backup-Import fehlgeschlagen: Die Datei ist kein gültiges FinTrack-Backup.")
+            return
+        }
+        try {
+            // Any foreign/empty JSON file would otherwise wipe all data and leave only the defaults
+            if (payload.accounts.isEmpty() && payload.categories.isEmpty() && payload.transactions.isEmpty()) {
+                emitMessage("Backup-Import abgebrochen: Die Datei enthält keine FinTrack-Daten.")
+                return
             }
+            // Restoring replaces ALL current data – keep a snapshot so the user can undo a wrong file pick
+            val previousData = captureFullSnapshot()
+            val bankSnapshot = bankStore.load()
+            val previousBudgetKeys = preferences.getNotifiedBudgetKeys()
+            restoreFullSnapshot(payload)
+            resetBankImports(keepAssignments = true)
+            preferences.clearNotifiedBudgetKeys()
+            pushUndo("Backup wiederhergestellt (${payload.transactions.size} Buchungen)") {
+                restoreFullSnapshot(previousData)
+                restoreBankState(bankSnapshot)
+                // The old data is back, so are its warnings already sent – otherwise they would all come again
+                preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppErrorLogger.logError("Backup-Wiederherstellung", e.localizedMessage ?: "Ungültiges Backup-Format", e)
+            emitMessage("Backup-Import fehlgeschlagen: ${e.localizedMessage ?: "Ungültiges Format"}")
         }
     }
 
@@ -4486,33 +4504,51 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     }
 
     fun deleteAllTransactionsOnly() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val backup = repository.getAllTransactionsOnce()
-            val iouBackup = repository.getIouSharesOnce()
-            val bankSnapshot = bankStore.load()
-            repository.clearTransactionsOnly()
-            resetBankImports(keepAssignments = true)
-            preferences.clearNotifiedBudgetKeys()
-            pushUndo("Alle Buchungen (${backup.size}) gelöscht") {
-                if (backup.isNotEmpty()) repository.insertTransactions(backup)
-                if (iouBackup.isNotEmpty()) repository.upsertIouShares(iouBackup)
-                restoreBankState(bankSnapshot)
-            }
+        viewModelScope.launch(Dispatchers.IO) { deleteAllTransactionsOnlyNow() }
+    }
+
+    internal suspend fun deleteAllTransactionsOnlyNow() {
+        val backup = repository.getAllTransactionsOnce()
+        val iouBackup = repository.getIouSharesOnce()
+        val bankSnapshot = bankStore.load()
+        val previousBudgetKeys = preferences.getNotifiedBudgetKeys()
+        repository.clearTransactionsOnly()
+        resetBankImports(keepAssignments = true)
+        preferences.clearNotifiedBudgetKeys()
+        pushUndo("Alle Buchungen (${backup.size}) gelöscht") {
+            if (backup.isNotEmpty()) repository.insertTransactions(backup)
+            if (iouBackup.isNotEmpty()) repository.upsertIouShares(iouBackup)
+            restoreBankState(bankSnapshot)
+            preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
         }
     }
 
     fun deleteEverythingAndReset() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val snapshot = captureFullSnapshot()
-            val bankSnapshot = bankStore.load()
-            repository.clearAllAndReseed()
-            resetBankImports(keepAssignments = false)
-            preferences.clearNotifiedBudgetKeys()
-            _selectedYearMonth.value = DateUtils.currentYearMonth()
-            pushUndo("Alle Daten zurückgesetzt") {
-                restoreFullSnapshot(snapshot)
-                restoreBankState(bankSnapshot)
-            }
+        viewModelScope.launch(Dispatchers.IO) { deleteEverythingAndResetNow() }
+    }
+
+    internal suspend fun deleteEverythingAndResetNow() {
+        val snapshot = captureFullSnapshot()
+        val bankSnapshot = bankStore.load()
+        val previousBudgetKeys = preferences.getNotifiedBudgetKeys()
+        val previousSettings = preferences.getSettingsOnce()
+        repository.clearAllAndReseed()
+        resetBankImports(keepAssignments = false)
+        preferences.clearNotifiedBudgetKeys()
+        // The accounts are gone and new ones get new ids: live capture would book nowhere and the settings would
+        // still show the banks as "Live". Like the Enable Banking assignments, they have to be chosen again.
+        preferences.setTradeRepublicAccountId(null)
+        preferences.setTradeRepublicReferenceAccountId(null)
+        preferences.setLiveCaptureBankAccounts(emptyMap())
+        _selectedYearMonth.value = DateUtils.currentYearMonth()
+        pushUndo("Alle Daten zurückgesetzt") {
+            restoreFullSnapshot(snapshot)
+            restoreBankState(bankSnapshot)
+            preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
+            // The accounts are back with their old ids, so the old assignments fit again
+            preferences.setTradeRepublicAccountId(previousSettings.tradeRepublicAccountId)
+            preferences.setTradeRepublicReferenceAccountId(previousSettings.tradeRepublicReferenceAccountId)
+            preferences.setLiveCaptureBankAccounts(previousSettings.liveCaptureBankAccounts)
         }
     }
 
