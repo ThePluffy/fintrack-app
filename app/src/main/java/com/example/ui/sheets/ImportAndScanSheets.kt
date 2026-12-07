@@ -442,6 +442,21 @@ fun CsvImportDialog(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    if (preview.pendingRowsCount > 0 || preview.unreadableRowsCount > 0) {
+                                        Text(
+                                            text = listOfNotNull(
+                                                preview.pendingRowsCount.takeIf { it > 0 }?.let {
+                                                    "$it vorgemerkte Umsätze übersprungen (kommen mit dem nächsten Auszug)"
+                                                },
+                                                preview.unreadableRowsCount.takeIf { it > 0 }?.let {
+                                                    "$it Zeilen nicht lesbar (Datum oder Betrag fehlt) und übersprungen"
+                                                }
+                                            ).joinToString(" · "),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ext.warning,
+                                            modifier = Modifier.testTag("csv_skipped_rows_notice")
+                                        )
+                                    }
                                     if (importableItems.isEmpty() && preview.skippedDuplicatesCount > 0) {
                                         Text(
                                             text = "Alle ${preview.skippedDuplicatesCount} Buchungen dieses Auszugs sind bereits importiert und wurden als Duplikate gestrichen.",

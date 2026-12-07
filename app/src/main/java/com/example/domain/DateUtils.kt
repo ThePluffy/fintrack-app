@@ -225,12 +225,36 @@ object DateUtils {
         return ym to day
     }
 
-    private fun cleanDateToken(raw: String): String = raw.trim()
-        .replace("\"", "")
-        .replace("'", "")
-        .substringBefore(" ")
-        .substringBefore("T")
-        .trim()
+    private fun cleanDateToken(raw: String): String {
+        val unquoted = raw.trim().replace("\"", "").replace("'", "")
+        // An ISO time with a zone ("2026-12-05T23:30:00Z", "…+01:00") is a moment: its day is the local one
+        isoInstantToLocalDate(unquoted)?.let { return it }
+        return unquoted.substringBefore(" ").substringBefore("T").trim()
+    }
+
+    /** "yyyy-MM-ddTHH:mm[:ss[.SSS]]" with "Z" or an offset, as local "yyyy-MM-dd"; null for anything else. */
+    internal fun isoInstantToLocalDate(value: String, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): String? {
+        val m = Regex("""^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$""")
+            .matchEntire(value.trim()) ?: return null
+        val (y, mo, d, h, mi) = m.destructured
+        val sec = m.groupValues[6].ifBlank { "0" }.toInt()
+        val zoneText = m.groupValues[7]
+        val offsetMinutes = if (zoneText == "Z") 0 else {
+            val digits = zoneText.drop(1).replace(":", "")
+            val minutes = digits.take(2).toInt() * 60 + digits.drop(2).toInt()
+            if (zoneText.startsWith("-")) -minutes else minutes
+        }
+        val utc = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"), Locale.US).apply {
+            clear()
+            set(y.toInt(), mo.toInt() - 1, d.toInt(), h.toInt(), mi.toInt(), sec)
+            add(java.util.Calendar.MINUTE, -offsetMinutes)
+        }
+        val local = java.util.Calendar.getInstance(zone, Locale.US).apply { timeInMillis = utc.timeInMillis }
+        return String.format(
+            Locale.US, "%04d-%02d-%02d",
+            local.get(java.util.Calendar.YEAR), local.get(java.util.Calendar.MONTH) + 1, local.get(java.util.Calendar.DAY_OF_MONTH)
+        )
+    }
 
     /**
      * True when the `xx/yy/yyyy` dates of one column are US style (month first): some date has a second part above 12
@@ -321,7 +345,27 @@ object CurrencyUtils {
         }
     }
 
-    fun parseEuroInputToCents(raw: String): Long? {
+    /** Largest amount accepted anywhere (99.999.999,99 €): more is a typo or a broken file, not a booking. */
+    const val MAX_AMOUNT_CENTS = 9_999_999_999L
+
+    /**
+     * True when a file writes amounts with a decimal point ("-12.34", "1,234.50"): then "1,500" means 1500.
+     * Decided once per file from its amount column, a single row can't tell "1,500" apart.
+     */
+    fun usesDecimalPoint(values: List<String>): Boolean {
+        var point = false
+        for (raw in values) {
+            val v = raw.replace("\"", "").replace("€", "").replace("EUR", "", ignoreCase = true).replace(" ", "").trim()
+            if (Regex("""^[-+(]?\d{1,3}(,\d{3})*\.\d{1,2}\)?-?$""").matches(v) || Regex("""^[-+(]?\d+\.\d{1,2}\)?-?$""").matches(v)) {
+                point = true
+            } else if (Regex(""",\d{1,2}\)?-?$""").containsMatchIn(v)) {
+                return false
+            }
+        }
+        return point
+    }
+
+    fun parseEuroInputToCents(raw: String, decimalPoint: Boolean = false): Long? {
         var cleaned = raw
             .replace("\"", "")
             .replace("€", "")
@@ -370,6 +414,8 @@ object CurrencyUtils {
                     cleaned.replace(",", "")
                 }
             }
+            // English thousands separator in a file with decimal points: "1,500" = 1500
+            decimalPoint && Regex("^-?\\d{1,3}(,\\d{3})+$").matches(cleaned) -> cleaned.replace(",", "")
             cleaned.contains(",") -> cleaned.replace(",", ".")
             // German thousands separator without decimals: "1.500" = 1500 €, "1.234.567" = 1234567 €
             // (a currency amount never has 3 decimal places, so this is unambiguous)
@@ -378,6 +424,7 @@ object CurrencyUtils {
         }
         // isFinite: "NaN" would make roundToLong() throw, "Infinity" would become Long.MAX_VALUE cents
         val parsed = normalized.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { (it * 100.0).roundToLong() } ?: return null
+        if (abs(parsed) > MAX_AMOUNT_CENTS) return null
         return if (trailingNegative && parsed > 0L) -parsed else parsed
     }
 

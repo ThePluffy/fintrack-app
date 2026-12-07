@@ -7,7 +7,10 @@ import com.example.ai.AiDisabledException
 import com.example.ai.FinanceAiService
 import com.example.ai.sanitizePurposeForAi
 import com.example.data.db.AppDatabase
+import com.example.bank.BankNotificationParser
+import com.example.bank.TradeRepublicNotificationService
 import com.example.data.model.AccountEntity
+import com.example.data.model.AccountType
 import com.example.data.model.BalanceAnchorSource
 import com.example.data.model.FixedItemEntity
 import com.example.data.model.FixedItemType
@@ -15,10 +18,13 @@ import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.repository.FinanceRepository
+import com.example.domain.CsvBankImporter
+import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.FinanceCalculator
 import com.example.viewmodel.FinanzKompassViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -347,5 +353,183 @@ class AuditSuggestionsTest {
             db.close()
             app.deleteDatabase(name)
         }
+    }
+
+    // --- Phase 4: import, duplicates, live capture, rare formats ---------------------------------------------
+
+    private val giro = AccountEntity(id = 1, name = "Girokonto", accountType = AccountType.CHECKING, initialBalanceCents = 0L)
+
+    private fun parse(csv: String, existing: List<TransactionEntity> = emptyList(), accounts: List<AccountEntity> = listOf(giro)) =
+        CsvBankImporter.parseCsv(
+            csvContent = csv.trimIndent(),
+            targetAccount = giro,
+            allAccounts = accounts,
+            categories = emptyList(),
+            rules = emptyList(),
+            existingTransactions = existing,
+            existingHashes = emptySet()
+        )
+
+    @Test
+    fun `possible duplicate is only removed after the user confirms and links move to the kept twin`() = withVm { vm, repo, _ ->
+        val accId = repo.upsertAccount(giro.copy(id = 0))
+        fun coffee(hash: String, createdAt: Long, categoryId: Long? = null) = TransactionEntity(
+            merchantName = "Bäckerei Kamps", rawPurpose = "Kartenzahlung Bäckerei Kamps", amountCents = 350L,
+            type = TransactionType.EXPENSE, yearMonth = "2026-12", dayOfMonth = 3, dateKey = 20261203,
+            accountId = accId, categoryId = categoryId, externalHash = hash, createdAt = createdAt
+        )
+        val keeperId = repo.upsertTransaction(coffee("h1", 1_000_000L, categoryId = null).copy(merchantName = "Bäckerei Kamps"))
+        val twinId = repo.upsertTransaction(coffee("h2", 1_060_000L))
+        val refundId = repo.upsertTransaction(
+            TransactionEntity(
+                merchantName = "Bäckerei Kamps", amountCents = 350L, type = TransactionType.INCOME, yearMonth = "2026-12",
+                dayOfMonth = 4, dateKey = 20261204, accountId = accId, linkedRefundTxId = twinId
+            )
+        )
+
+        val scan = CsvBankImporter.findDuplicates(repo.getAllTransactionsOnce())
+        assertTrue("same hash only counts as certain", scan.certain.isEmpty())
+        assertEquals(1, scan.possible.size)
+        val pair = scan.possible.single()
+        // Nothing happens on its own: the possible pair is offered on the overview
+        val collector = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch { vm.uiState.collect {} }
+        waitUntil("possible duplicate offered") { vm.uiState.value.possibleDuplicates.size == 1 }
+        collector.cancel()
+
+        // "Beide behalten": the pair is not offered again, the booking stays
+        vm.resolvePossibleDuplicatesNow(setOf(pair.duplicate.id), remove = false)
+        assertTrue(vm.preferences.getSettingsOnce().keptDuplicatePairs.contains(pair.key))
+        assertTrue(CsvBankImporter.findDuplicates(repo.getAllTransactionsOnce(), vm.preferences.getSettingsOnce().keptDuplicatePairs).possible.isEmpty())
+        assertEquals(3, repo.getAllTransactionsOnce().size)
+
+        // "Doppelt – löschen": the repeated booking goes, the refund now points at the kept twin
+        vm.preferences.removeKeptDuplicatePairs(listOf(pair.key))
+        vm.resolvePossibleDuplicatesNow(setOf(pair.duplicate.id), remove = true)
+        val after = repo.getAllTransactionsOnce()
+        assertEquals(2, after.size)
+        assertTrue(after.none { it.id == pair.duplicate.id })
+        assertEquals(pair.keeper.id, after.single { it.id == refundId }.linkedRefundTxId)
+        assertEquals(keeperId, pair.keeper.id)
+        assertEquals(twinId, pair.duplicate.id)
+    }
+
+    @Test
+    fun `a re-posted notification is skipped but a second equal purchase is booked`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).allowMainThreadQueries().build()
+        val preferences = UserPreferencesRepository(app)
+        try {
+            val repo = FinanceRepository(db.dao())
+            val trId = repo.upsertAccount(AccountEntity(name = "Trade Republic", accountType = AccountType.CHECKING))
+            preferences.setLiveCaptureEnabled(true)
+            preferences.setTradeRepublicAccountId(trId)
+            val ts = System.currentTimeMillis()
+            suspend fun post(identity: String) = TradeRepublicNotificationService.processIncomingNotification(
+                context = app, repository = repo, preferences = preferences, aiService = FinanceAiService { "" },
+                title = "BÄCKEREI KAMPS", text = "Du hast 3,50 € bezahlt", postTimeMillis = ts,
+                notificationIdentity = identity
+            )
+            assertEquals(1, post("0|de.traderepublic.app|7|null|10001|$ts"))
+            // The same notification again (app restart, update of the notification): nothing new
+            assertEquals(0, post("0|de.traderepublic.app|7|null|10001|$ts"))
+            assertEquals(1, repo.getAllTransactionsOnce().size)
+            // A second notification with the same content: a second coffee, booked
+            assertEquals(1, post("0|de.traderepublic.app|8|null|10001|${ts + 1}"))
+            val stored = repo.getAllTransactionsOnce()
+            assertEquals(2, stored.size)
+            // Stored at different moments, the two are offered to the user as a possible duplicate
+            val spread = listOf(stored[0], stored[1].copy(createdAt = stored[0].createdAt + 60_000L))
+            assertEquals(1, CsvBankImporter.findDuplicates(spread).possible.size)
+        } finally {
+            preferences.clearAll()
+            db.close()
+        }
+    }
+
+    @Test
+    fun `bank row never matches a purchase recorded on the cash account`() {
+        val cash = AccountEntity(id = 2, name = "Portemonnaie", accountType = AccountType.CASH)
+        fun rewe(accountId: Long) = TransactionEntity(
+            id = 40L + accountId, merchantName = "REWE", amountCents = 2_000L, type = TransactionType.EXPENSE,
+            yearMonth = "2026-03", dayOfMonth = 17, dateKey = 20260317, accountId = accountId
+        )
+        val csv = """
+            Buchungstag;Wertstellung;Umsatzart;Buchungstext;Betrag
+            18.03.2026;18.03.2026;Lastschrift;REWE MARKT 55123 DE;-19,87
+        """
+        val onCash = parse(csv, existing = listOf(rewe(2L)), accounts = listOf(giro, cash))
+        assertEquals(1, onCash.items.size)
+        assertEquals(null, onCash.items[0].reconcileTargetTxId)
+        assertEquals(0, onCash.reconciledManualCount)
+        // Recorded on the Girokonto itself it still pairs
+        val onGiro = parse(csv, existing = listOf(rewe(1L)), accounts = listOf(giro, cash))
+        assertEquals(41L, onGiro.items[0].reconcileTargetTxId)
+    }
+
+    @Test
+    fun `pending and unreadable rows are left out and counted`() {
+        val parsed = parse(
+            """
+            Buchungstag;Wertstellung;Status;Buchungstext;Betrag
+            02.12.2026;02.12.2026;Gebucht;REWE;-10,00
+            ;05.12.2026;Vorgemerkt;ALDI;-5,00
+            03.12.2026;03.12.2026;vorgemerkt;LIDL;-7,00
+            kaputt;;Gebucht;EDEKA;abc
+            """
+        )
+        assertEquals(listOf("REWE"), parsed.items.map { it.merchantName.uppercase().substringBefore(" ") })
+        assertEquals(2, parsed.pendingRowsCount)
+        assertEquals(1, parsed.unreadableRowsCount)
+        assertTrue(CsvBankImporter.isPendingRow(listOf("", "05.12.2026", "", "X", "-1"), 2, -1, 0, 1))
+        assertFalse(CsvBankImporter.isPendingRow(listOf("04.12.2026", "05.12.2026", "Gebucht", "X", "-1"), 2, -1, 0, 1))
+    }
+
+    @Test
+    fun `amounts follow the decimal convention of the whole file and are capped`() {
+        assertEquals(150_000L, CurrencyUtils.parseEuroInputToCents("1,500", decimalPoint = true))
+        assertEquals(150L, CurrencyUtils.parseEuroInputToCents("1,500"))
+        assertTrue(CurrencyUtils.usesDecimalPoint(listOf("1,500", "12.99", "-3.50")))
+        assertFalse(CurrencyUtils.usesDecimalPoint(listOf("1.500,00", "12,99")))
+        assertEquals(null, CurrencyUtils.parseEuroInputToCents("100000000,00"))
+        assertEquals(9_999_999_999L, CurrencyUtils.parseEuroInputToCents("99999999,99"))
+
+        val parsed = parse(
+            """
+            Date,Description,Amount
+            2026-12-01,Rent,"-1,500"
+            2026-12-02,Coffee,-3.50
+            """
+        )
+        assertEquals(listOf(150_000L, 350L), parsed.items.map { it.amountCents })
+    }
+
+    @Test
+    fun `iso times with a zone are booked on the local day`() {
+        val berlin = java.util.TimeZone.getTimeZone("Europe/Berlin")
+        assertEquals("2026-12-06", DateUtils.isoInstantToLocalDate("2026-12-05T23:30:00Z", berlin))
+        assertEquals("2026-12-05", DateUtils.isoInstantToLocalDate("2026-12-05T23:30:00+01:00", berlin))
+        assertEquals("2026-12-05", DateUtils.isoInstantToLocalDate("2026-12-06T01:30:00.123+03:00", berlin))
+        assertEquals(null, DateUtils.isoInstantToLocalDate("2026-12-05", berlin))
+    }
+
+    @Test
+    fun `headerless file with a soll haben column gets the sign from it`() {
+        val parsed = parse(
+            """
+            01.12.2026;REWE Markt;12,50;S
+            02.12.2026;Gehalt Firma;2.000,00;H
+            03.12.2026;Bäckerei;3,10;S
+            """
+        )
+        assertEquals(3, parsed.items.size)
+        assertEquals(listOf(TransactionType.EXPENSE, TransactionType.INCOME, TransactionType.EXPENSE), parsed.items.map { it.type })
+        assertEquals(200_000L, parsed.items[1].amountCents)
+    }
+
+    @Test
+    fun `push about a payment in a foreign currency books nothing`() {
+        assertEquals(null, BankNotificationParser.parse(title = "Amazon US", text = "Du hast 50,00 USD bezahlt. Gebühr 0,88 €"))
+        assertEquals(null, BankNotificationParser.parse(title = "Steam", text = "Kartenzahlung \$12.99 – Fremdwährungsgebühr 0,20 €"))
+        val euro = BankNotificationParser.parse(title = "REWE", text = "Du hast 14,50 € bezahlt")
+        assertEquals(1_450L, euro!!.amountCents)
     }
 }

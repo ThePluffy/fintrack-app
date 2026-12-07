@@ -194,7 +194,7 @@ class TradeRepublicNotificationService : NotificationListenerService() {
                 ?.let { refId -> allAccounts.firstOrNull { it.id == refId } }
                 ?: allAccounts.firstOrNull { it.id != targetAccount.id && it.accountType == AccountType.CHECKING }
 
-            val parsed = BankNotificationParser.parse(
+            val parsedRaw = BankNotificationParser.parse(
                 title = title,
                 text = text,
                 subText = subText,
@@ -204,15 +204,22 @@ class TradeRepublicNotificationService : NotificationListenerService() {
                 bankName = bank.displayName,
                 detectOwnTransfers = isTradeRepublic
             ) ?: return@withLock 0
+            // With the notification's identity, it alone tells a re-post from a new purchase: two coffees bought
+            // within two minutes are two notifications and two bookings (the user is asked about them afterwards).
+            // Without it (older callers), a two-minute window of equal content stands in for it.
+            val identityKey = notificationIdentity?.let { identityHash(it) }
+            val parsed = if (identityKey == null) parsedRaw
+            else parsedRaw.copy(externalHash = BankNotificationParser.HASH_PREFIX + identityKey)
 
             val existingHashes = repository.getAllExternalHashes()
             if (parsed.externalHash in existingHashes) return@withLock 0
-            if (notificationIdentity != null &&
-                !preferences.claimLiveCaptureNotificationKey("nid|" + identityHash(notificationIdentity))
-            ) {
+            // Booked before notification identities existed (still in the shade after an app update)
+            if (parsedRaw.externalHash in existingHashes) return@withLock 0
+            if (identityKey != null) {
+                if (!preferences.claimLiveCaptureNotificationKey("nid|$identityKey")) return@withLock 0
+            } else if (!preferences.claimLiveCaptureNotificationKey(parsed.dedupWindowKey)) {
                 return@withLock 0
             }
-            if (!preferences.claimLiveCaptureNotificationKey(parsed.dedupWindowKey)) return@withLock 0
 
             val existingTxs = repository.getAllTransactionsOnce()
             // A new notification is compared with bank rows only: an earlier live capture with the same content is
@@ -283,7 +290,11 @@ class TradeRepublicNotificationService : NotificationListenerService() {
             }
 
             val committer = ImportCommitter(repository)
-            val result = committer.commit(listOf(previewItem), rememberCategoriesAsRules = false)
+            val result = committer.commit(
+                listOf(previewItem),
+                rememberCategoriesAsRules = false,
+                skipLiveContentDuplicates = identityKey != null
+            )
             if (result.importedCount > 0) {
                 committer.markCertainTransfers()
                 preferences.recordLiveCaptureImport(result.importedCount, postTimeMillis)
@@ -296,8 +307,8 @@ class TradeRepublicNotificationService : NotificationListenerService() {
 
         private fun identityHash(identity: String): String =
             java.security.MessageDigest.getInstance("SHA-256")
-                .digest(identity.toByteArray())
-                .take(12)
+                .digest("tr_live_nid|$identity".toByteArray())
+                .take(10)
                 .joinToString("") { "%02x".format(it) }
 
         private suspend fun bookImmediateOwnTransfer(
