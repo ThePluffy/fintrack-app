@@ -8,19 +8,21 @@ Optionale Zusatzfunktionen wie **KI-Beleg-Scan, Vertrags-PDF-Analyse & Tarif-Che
 
 ## Funktionen im Überblick
 
-- **Übersicht, Tagesbudget & Homescreen-Widget:** Monatsübersicht nach Abzug aller Fixkosten und Budgets inklusive `≈ X €/Tag frei`, kompaktem Homescreen-Widget und App-Shortcuts.
-- **Monats- & Jahresbudgets + Sparziele:** Getrennte Steuerung laufender Ausgaben (z. B. Lebensmittel) und jährlicher Rücklagen (z. B. Urlaub), inklusive automatischer Kategorie-Neuanlage beim Erstellen neuer Budgets und Budget-Warnungen.
-- **Fixkosten, Vertragsverwaltung & Kündigungswecker:** Monatliche, vierteljährliche, halbjährliche und jährliche Verträge mit Kündigungsfristen, Laufzeitende, anteiliger Monatsumrechnung und automatischer Erinnerung vor Kündigungsschluss („Ist gekündigt“ / „Behalten“).
-- **Auslagen-Tracker („Wer schuldet mir noch Geld?“):** Gemeinsame Ausgaben auf mehrere Personen aufteilen (`:2`, `:3`, `:4`) – der reale Kontostand stimmt auf den Cent, während dein Budget nur deinen Eigenanteil zählt und eingehende Rückzahlungen neutral verknüpft werden.
-- **Trade Republic Live-Übertragung & CSV-Import:** Optionale lokale Live-Erfassung von Trade-Republic-Benachrichtigungen (Zahlungen, Überweisungen, Zinsen & Dividenden; eigene Ein-/Auszahlungen sofort als Umbuchung) sowie CSV-Import mit ±4-Tage-Valuta-Duplikatschutz.
-- **Automatischer Bankabruf (Optional):** Direkter Lesezugriff auf unterstützte Bankkonten über [Enable Banking](https://enablebanking.com/) (für private Nutzung mit eigenen Konten kostenlos).
+- **Übersicht, Tagesbudget & Homescreen-Widget:** Monatsübersicht nach Abzug aller Fixkosten und Budgets inklusive `≈ X €/Tag frei`, Prüfkarten für unklare PayPal-Buchungen und Umbuchungen, Homescreen-Widget und App-Shortcuts.
+- **Monats- & Jahresbudgets, Freies Geld & Sparziele:** Getrennte Steuerung laufender Ausgaben (z. B. Lebensmittel) und jährlicher Rücklagen (z. B. Urlaub), Jahrespool „Freies Geld“ zum Umlegen oder Sparen, Sparziele und Budget-Warnungen.
+- **Fixkosten, Vertragsverwaltung & Kündigungswecker:** Monatliche, vierteljährliche, halbjährliche und jährliche Verträge mit Kündigungsfristen, Laufzeitende, anteiliger Monatsumrechnung und Erinnerung 7/14/30 Tage sowie 3 Tage vor Kündigungsschluss („Ist gekündigt“ / „Behalten / Verlängert“).
+- **Auslagen-Tracker („Wer schuldet mir noch Geld?“):** Gemeinsame Ausgaben auf mehrere Personen aufteilen (`: 2`, `: 3`, `: 4`, `100 % Auslage`) – der reale Kontostand stimmt auf den Cent, während dein Budget nur deinen Eigenanteil zählt und eingehende Rückzahlungen neutral verknüpft werden.
+- **Buchungen im Detail:** Rückzahlungen mit der Original-Ausgabe verrechnen, Bargeld-Konto (Abheben, Einzahlen, Bargeld beim Einkauf), Buchungen aufteilen, Kosten aufs Jahr verteilen, Nachzahlungen auf mehrere Monate verteilen, gelernte Kategorien und Händler-Regeln.
+- **Live-Erfassung per Benachrichtigung (Optional):** Push-Benachrichtigungen von 33 Bank-Apps (u. a. Sparkasse, VR Banking, N26, ING, DKB, comdirect, Commerzbank, Trade Republic) werden lokal ausgewertet und sofort gebucht; spätere CSV- oder Bankimporte erkennen diese Buchungen und führen sie zusammen.
+- **CSV-Import:** Commerzbank, PayPal, Trade Republic und allgemeine CSV-Dateien, mit Duplikatschutz.
+- **Automatischer Bankabruf (Optional):** Direkter Lesezugriff auf unterstützte Bankkonten über [Enable Banking](https://enablebanking.com/) (für private Nutzung mit eigenen Konten kostenlos), inklusive Kontostand-Abgleich.
 - **KI-Assistent mit eigenem API Key (Optional):**
   - Kassenbons per Kamera oder Foto scannen
   - Versicherungs- & Vertragsdokumente (PDF/Foto) automatisch auslesen
-  - Individueller Versicherungs- & Tarif-Check passend zur Lebenssituation
-  - KI-Händlererkennung & anpassbare Budgetvorschläge
-- **Was-wäre-wenn-Planer & Prognose:** Vermögensentwicklung, Jahresverlauf und risikofreie Simulation neuer Einnahmen, Verträge oder Budgets.
-- **Sicherheit & Portabilität:** Optionale Biometrie-/PIN-Sperre, vollständiges lokales JSON-Backup und CSV-Export.
+  - Individueller Versicherungs- & Tarif-Check passend zur Lebenssituation (auf Wunsch monatlich automatisch)
+  - KI-Händlererkennung & anpassbare Budget- und Sparvorschläge
+- **Vermögen, Prognose & Was-wäre-wenn-Planer:** Konten mit echtem Kontostand als Anker, Trends, Jahresübersicht und risikofreie Simulation neuer Einnahmen, Verträge oder Budgets über bis zu 24 Monate.
+- **Sicherheit & Portabilität:** Optionale Biometrie-/PIN-Sperre (auch für Widget-Beträge), vollständiges lokales JSON-Backup und CSV-Export.
 
 ---
 
@@ -34,35 +36,65 @@ Optionale Zusatzfunktionen wie **KI-Beleg-Scan, Vertrags-PDF-Analyse & Tarif-Che
 
 ## Kurzanleitung & Erste Schritte
 
-*(Diese Anleitung findest du jederzeit auch direkt in der App unter **Einstellungen → Hilfe, Anleitung & Datenschutz**.)*
+*(Eine ausführlichere Anleitung zu allen Tabs findest du jederzeit direkt in der App unter **Einstellungen → Hilfe, Anleitung & Datenschutz**.)*
 
 ### 1. Konten, Fixkosten & Buchungen anlegen
-FinTrack startet komplett leer – ohne vorgegebene Konten oder Beispieldaten. Beim ersten Start führt dich ein kurzer **Einrichtungs-Assistent** durch die ersten Schritte (jederzeit überspringbar und unter **Einstellungen → Hilfe, Anleitung & Datenschutz** erneut startbar).
+FinTrack startet komplett leer – ohne vorgegebene Konten oder Beispieldaten. Beim ersten Start führt dich ein kurzer **Einrichtungs-Assistent** durch Konten sowie Einkommen & Miete (jederzeit überspringbar und unter **Einstellungen → Hilfe, Anleitung & Datenschutz** erneut startbar).
 
-1. **Konten einrichten:** Lege im Assistenten oder später im Tab **Prognose** unter **Vermögen & Konten** deine Konten (z. B. Girokonto, Tagesgeld, PayPal, Bargeld) mit dem aktuellen Kontostand an.
-2. **Fixkosten eintragen:** Hinterlege unter **Fixkosten** regelmäßige Einnahmen (Gehalt) und Ausgaben (Miete, Strom, Versicherungen, Abos) – manuell oder per Vertrags-Upload.
-3. **Buchungen importieren:** Nutze unter **Übersicht** oder **Buchungen** den **CSV-Import**, die manuelle Eingabe oder den Beleg-Scan. Bereits importierte oder versteckte Buchungen werden bei späteren CSV-Importen automatisch übersprungen.
+1. **Konten einrichten:** Lege im Assistenten oder später im Tab **Prognose** unter **Vermögen & Konten** (+) deine Konten (Girokonto, Depot / Tagesgeld, Wallet / PayPal, Bargeld) mit dem aktuellen Kontostand an. Über **Kontostände übernehmen** gleichst du die Salden später jederzeit mit dem echten Kontostand ab.
+2. **Fixkosten eintragen:** Hinterlege im Tab **Fixkosten** regelmäßige Einnahmen (Gehalt) und Ausgaben (Miete, Strom, Versicherungen, Abos) – manuell oder per Vertrags-Upload. Für Verträge mit Kündigungsfrist erinnert dich der **Kündigungswecker** rechtzeitig.
+3. **Buchungen erfassen:** Buchungen kommen auf fünf Wegen in die App – von Hand (**Neue Buchung**), per **Beleg-Scan**, per **CSV-Import**, per automatischem **Bankabruf** oder per **Live-Erfassung** aus den Benachrichtigungen deiner Bank-App. Bereits importierte oder versteckte Buchungen werden bei späteren Importen automatisch übersprungen.
+4. **Budgets festlegen:** Im Tab **Budgets** steuerst du laufende Ausgaben (Monatsbudgets) und größere Posten (Jahresbudgets). Was übrig bleibt, landet im Jahrespool **Freies Geld**.
 
-### 2. Umbuchungen, PayPal & Rückerstattungen
+### 2. Die Tabs im Überblick
+- **Übersicht:** verfügbarer Betrag und `≈ X / Tag frei`, Kündigungswecker, offene Auslagen, Monatsverteilung, Prüfkarten für PayPal und Umbuchungen, Vertrags- & Sparhinweise und Schnellaktionen.
+- **Budgets:** Monats- und Jahresbudgets, **Freies Geld** mit **Teil umlegen** und **Monat sparen**, Sparziele (in den Einstellungen einschaltbar).
+- **Fixkosten:** feste Einnahmen, **Ausgaben & Verträge** mit Kündigungsfrist, Laufzeit und individuellen Tarifdaten.
+- **Buchungen:** Filter (u. a. **Ungeprüft**), Suche, ausstehende Fixposten und das ⋮-Menü mit **Auslage / Teilen**, **Als Rückzahlung markieren**, **Kategorie ändern** und **Verstecken**.
+- **Prognose:** Konten und Gesamtvermögen, Trends, Jahresübersicht, Versicherungscheck & Lebenssituation sowie der **Was-wäre-wenn-Planer** (Verlauf über 3–24 Monate).
+
+### 3. Umbuchungen, PayPal, Auslagen & Rückzahlungen
 - **Eigene Umbuchungen:** Überweisungen zwischen deinen in der App angelegten Konten werden zusammengeführt und zählen nicht als Ausgabe.
-- **PayPal-Abgleich:** Wenn du sowohl dein Girokonto als auch dein PayPal-Konto importierst, fragt FinTrack auf der **Übersicht** bei nicht eindeutig zugeordneten PayPal-Lastschriften nach, ob der Einkauf schon im PayPal-Konto erfasst ist (**Umbuchung**) oder direkt als **Ausgabe** zählen soll.
-- **Rückerstattungen:** Retouren kannst du über das Drei-Punkte-Menü einer Buchung als **Rückerstattung** markieren und einer Ausgabe zuordnen.
+- **PayPal-Abgleich:** Wenn du sowohl dein Girokonto als auch dein PayPal-Konto importierst, fragt FinTrack auf der **Übersicht** unter **PayPal-Abbuchungen prüfen** nach, ob der Einkauf schon im PayPal-Konto erfasst ist (**Umbuchung**) oder direkt als **Ausgabe** zählen soll. Ähnlich klären **PayPal-Rückbuchungen prüfen** und **Versteckte Umbuchungen prüfen** Sonderfälle.
+- **Auslagen:** Über **Auslage / Teilen** teilst du eine Ausgabe mit `: 2`, `: 3`, `: 4` oder als `100 % Auslage`. Zahlt jemand zurück, verknüpfst du den Eingang oder hakst die Auslage ab.
+- **Rückzahlungen:** Retouren und Erstattungen markierst du über das ⋮-Menü einer Buchung mit **Als Rückzahlung markieren** und verrechnest sie mit der ursprünglichen Ausgabe.
+- **Bargeld:** **Geld abheben (→ Bargeld)** und **Bargeld → Konto** buchen auf ein Bargeld-Konto, das bei Bedarf automatisch angelegt wird. Mit **Teil einer Buchung ändern / aufteilen** trennst du z. B. beim Einkauf abgehobenes Bargeld ab.
 
-### 3. Optionale KI-Funktionen kostenlos aktivieren
+### 4. Live-Erfassung per Benachrichtigung (optional)
+Unter **Einstellungen → Bankverbindung & Live-Übertragung** kann FinTrack die Push-Benachrichtigungen von 33 Bank-Apps lokal auswerten und Zahlungen sofort buchen:
+1. **Live-Erfassung** einschalten und **Benachrichtigungszugriff in Android freigeben** (ist FinTrack ab Android 13 ausgegraut, vorher unter *Apps → FinTrack → ⋮* **Eingeschränkte Einstellungen zulassen**).
+2. Für jede Bank, deren Benachrichtigungen gebucht werden sollen, ein Konto wählen. Banken ohne gewähltes Konto bleiben aus.
+3. Gebucht werden Kartenzahlungen, Überweisungen, Zahlungseingänge, Erstattungen, Bargeldabhebungen, Zinsen und Dividenden; abgelehnte oder vorgemerkte Zahlungen, TAN- und Sicherheitsmeldungen, Kontostandsmeldungen, Wertpapierkäufe und Sparpläne werden ignoriert.
+4. Bei **Trade Republic** werden eigene Ein- und Auszahlungen sofort als Umbuchung zum (optional wählbaren) **Referenz-Girokonto** gebucht.
+
+Kommt dieselbe Buchung später per CSV-Import oder Bankabruf, erkennt FinTrack sie (Bankdatum 1 Tag vor bis 4 Tage nach der Benachrichtigung) und führt beide zusammen. TAN-Apps, Wallets und PayPal sind bewusst nicht dabei.
+
+### 5. Optionale KI-Funktionen kostenlos aktivieren
 Damit für niemanden laufende Serverkosten entstehen, nutzt FinTrack das **Bring-Your-Own-Key-Prinzip**:
 1. Öffne [aistudio.google.com/apikey](https://aistudio.google.com/apikey) und melde dich mit deinem Google-Konto an.
 2. Erstelle über **Create API key** einen kostenlosen Gemini API Key.
 3. Öffne in FinTrack **Einstellungen → KI-Verbindung (Gemini API Key)**, füge den Schlüssel ein und tippe auf **Key speichern**.
 
-### 4. Optionalen Bankabruf (Enable Banking) einrichten
-Für den automatischen Abruf von Bankbuchungen folge der Schritt-für-Schritt-Anleitung unter **Einstellungen → Bankverbindung**:
+Danach stehen Beleg-Scan, Vertrags-Upload, **Versicherungs- & Tarif-Check** (standardmäßig mit **Monatlich automatisch prüfen**), **Kategorie erkennen** und **Budget- & Sparvorschläge** zur Verfügung. Der Key wird mit dem Android Keystore verschlüsselt gespeichert. Mit dem Schalter **Automatische KI-Händlersuche** (standardmäßig aus) sucht FinTrack unbekannte Händler nach CSV-Importen, beim ersten Bankabruf und für Live-Buchungen selbst per KI mit Google-Suche; dabei gehen Händlername und Verwendungszweck an Google.
+
+### 6. Optionalen Bankabruf (Enable Banking) einrichten
+Für den automatischen Abruf von Bankbuchungen folge der Schritt-für-Schritt-Anleitung unter **Einstellungen → Bankverbindung & Live-Übertragung → Einmalig einrichten**:
 1. Kostenlos im [Enable Banking Control Panel](https://enablebanking.com/cp/applications) anmelden.
 2. Neue Anwendung (`Environment: Production`) anlegen, die in der App angezeigte Redirect-URL eintragen und die `.pem`-Schlüsseldatei herunterladen.
-3. Unter *Activate by linking accounts* deine eigenen Konten verknüpfen und anschließend `.pem`-Datei sowie Application ID in FinTrack auswählen.
-4. *Hinweis:* Banken ohne Enable-Banking-Unterstützung (z. B. Trade Republic) werden weiterhin bequem per CSV-Import gepflegt.
+3. Bei der Anwendung *Activate by linking accounts* wählen und deine eigenen Konten verknüpfen.
+4. Ab Android 12 in der App **Links erlauben**, damit die Bank nach der Freigabe zu FinTrack zurückspringt.
+5. Mit **Schlüsseldatei wählen** die `.pem`-Datei auswählen (die Application ID wird aus dem Dateinamen übernommen) und **Zugang prüfen und speichern**.
 
-### 5. Lokales Backup vor einem Handywechsel
-Da alle Daten ausschließlich auf deinem Smartphone liegen, erstelle regelmäßig – und unbedingt vor einem Gerätewechsel – unter **Einstellungen → Backup & Export** ein **Komplettes Backup (JSON)**. Aus Sicherheitsgründen werden dein Gemini API Key und dein privater `.pem`-Bankschlüssel **nicht** im Backup gespeichert und müssen auf einem neuen Gerät neu hinterlegt werden.
+Danach **Bank verbinden** → **Bankliste laden**, Bank suchen und freigeben. Öffnet sich FinTrack nicht von selbst, kopierst du die Adresse aus dem Browser in das Feld **Adresse aus dem Browser** und tippst **Freigabe abschließen**. Pro Bankkonto wählst du das Konto in der App und tippst **Erste Buchungen prüfen**. Anschließend ruft FinTrack beim Öffnen und etwa alle 6 Stunden automatisch ab (**Jetzt abrufen** für sofort). Die Freigabe gilt je nach Bank bis zu 180 Tage und wird mit **Freigabe erneuern** verlängert.
+
+*Hinweis:* Banken ohne Enable-Banking-Unterstützung (z. B. Trade Republic) pflegst du per Live-Erfassung und/oder CSV-Import.
+
+### 7. Lokales Backup vor einem Handywechsel
+Da alle Daten ausschließlich auf deinem Smartphone liegen, erstelle regelmäßig – und unbedingt vor einem Gerätewechsel – unter **Einstellungen → Backup & Export** ein **Komplettes Backup (JSON)**. Das Backup enthält alle Finanzdaten, aber **keine Einstellungen**: Gemini API Key, `.pem`-Bankschlüssel und Application ID, Live-Erfassung samt Bank-Zuordnungen, App-Sperre und Optionen richtest du auf dem neuen Gerät neu ein (auch den Benachrichtigungszugriff).
+
+Bei einer direkten Übertragung von Gerät zu Gerät (ab Android 12) kann das neue Handy den verschlüsselten Gemini Key nicht lesen; du gibst ihn dort neu ein.
+
+**Daten bereinigen & löschen** streicht doppelte Buchungen, löscht nur die Buchungen oder setzt alle Finanzdaten zurück (direkt danach rückgängig machbar; Gemini Key, Einstellungen und Bankzugang bleiben). **App komplett zurücksetzen** entfernt zusätzlich alle Einstellungen, den Gemini Key, den Enable-Banking-Zugang und das Fehler-Protokoll – wie neu installiert und nicht rückgängig zu machen.
 
 ---
 
@@ -95,7 +127,7 @@ fintrack.bankRedirectUrl=https://thepluffy.github.io/fintrack-app/bank
 
 Ohne Angaben gelten die oben gezeigten Standardwerte. Die Standard-Redirect-Adresse zeigt auf eine statische Hinweisseite (`docs/bank.html`, über GitHub Pages aus dem Ordner `docs` veröffentlicht): Öffnet sich nach der Bank-Freigabe nicht direkt FinTrack, kopierst du die Adresse aus dem Browser und fügst sie in der App unter **Bankverbindung** ein. Es läuft kein Server, die Seite speichert nichts.
 
-Eine `google-services.json` ist **nicht** nötig: KI-Funktionen nutzen immer deinen eigenen Gemini API Key.
+Eine `google-services.json` ist **nicht** nötig: Release-Builds nutzen für KI-Funktionen immer den in der App hinterlegten eigenen Gemini API Key. Nur Debug-Builds können ohne Key auf Firebase AI Logic mit App-Check-Debug-Token zurückfallen (wenn sie mit einem solchen Token gestartet werden).
 
 ### Signiertes Release-APK für GitHub Releases bauen (0 € Kosten)
 

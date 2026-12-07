@@ -16,10 +16,13 @@
 <body>
   <h1>Fast geschafft</h1>
   <p>Die Bank hat dich zurückgeschickt. Hat sich FinTrack nicht von selbst geöffnet, kopiere die folgende Adresse
-     und füge sie in FinTrack unter <strong>Einstellungen → Bankverbindung → „Adresse aus dem Browser“</strong> ein.</p>
+     und füge sie in FinTrack unter <strong>Einstellungen → Bankverbindung &amp; Live-Übertragung</strong> in das Feld
+     <strong>„Adresse aus dem Browser“</strong> ein (erscheint, solange die Freigabe läuft). Tippe danach auf
+     <strong>„Freigabe abschließen“</strong>.</p>
   <textarea id="address" rows="4" readonly></textarea>
   <button type="button" id="copy">Adresse kopieren</button>
-  <p class="hint">Diese Seite ist rein statisch: Sie sendet und speichert nichts. Der Code in der Adresse gilt nur
+  <p class="hint">Diese Seite ist rein statisch: Sie sendet selbst nichts und speichert nichts. Wie bei jeder
+     Webseite erreicht die Adresse beim Aufruf den Server von GitHub Pages. Der Code in der Adresse gilt nur
      wenige Minuten und funktioniert nur zusammen mit dem privaten Schlüssel in deiner App.</p>
   <script>
     var field = document.getElementById("address");

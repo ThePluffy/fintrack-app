@@ -236,10 +236,12 @@ class TradeRepublicNotificationService : NotificationListenerService() {
             )
             if (previewItem.isDuplicate) return@withLock 0
 
-            // Silent background AI categorization if merchant is unknown and Gemini API key is configured
+            // Silent background AI categorization if merchant is unknown, the automatic merchant lookup is switched on
+            // in the settings and Gemini API key is configured
             if (previewItem.categoryId == null &&
                 previewItem.type != TransactionType.TRANSFER &&
                 aiService != null &&
+                settings.autoMerchantLookupEnabled &&
                 aiService.isAiConfigured()
             ) {
                 val compatibleCats = categories.filter {

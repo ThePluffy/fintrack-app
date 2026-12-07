@@ -554,6 +554,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     init {
         if (runStartupSync) {
             viewModelScope.launch(Dispatchers.IO) {
+                preferences.prepareGeminiApiKey()
                 repository.initializeDefaults()
                 markOnboardingDoneForExistingData()
                 repository.ensureAutoFixedTransactionsForMonth(DateUtils.currentYearMonth())
@@ -3208,6 +3209,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 
         csvWebLookupJob?.cancel()
         csvWebLookupJob = viewModelScope.launch(Dispatchers.IO) {
+            // Switched off in the settings: unknown merchants stay open for the user, nothing is sent to Google
+            if (!preferences.getSettingsOnce().autoMerchantLookupEnabled) return@launch
             if (!aiService.isAiConfigured()) return@launch
             val catNames = categories.map { it.name }
             var completed = 0
@@ -4223,13 +4226,21 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     fun setGeminiApiKey(apiKey: String) {
         viewModelScope.launch {
             val cleaned = apiKey.trim()
-            preferences.setGeminiApiKey(cleaned)
-            emitMessage(
-                if (cleaned.isEmpty()) "Gemini API Key entfernt"
-                else "Gemini API Key gespeichert"
-            )
+            try {
+                preferences.setGeminiApiKey(cleaned)
+                emitMessage(
+                    if (cleaned.isEmpty()) "Gemini API Key entfernt"
+                    else "Gemini API Key verschlüsselt gespeichert"
+                )
+            } catch (e: Exception) {
+                AppErrorLogger.logError("Einstellungen", "Gemini API Key konnte nicht verschlüsselt werden.", e)
+                emitMessage("Gemini API Key konnte nicht sicher gespeichert werden (Android Keystore).")
+            }
         }
     }
+
+    fun setAutoMerchantLookupEnabled(enabled: Boolean) =
+        viewModelScope.launch { preferences.setAutoMerchantLookupEnabled(enabled) }
 
     fun setTariffCheckEnabled(enabled: Boolean) {
         viewModelScope.launch {
@@ -4416,6 +4427,31 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             pushUndo("Alle Daten zurückgesetzt") {
                 restoreFullSnapshot(snapshot)
             }
+        }
+    }
+
+    /**
+     * Like a fresh install: besides all data also settings, Gemini API Key, Enable Banking access and error log.
+     * There is no undo – the access data can't be kept around for it.
+     */
+    fun resetAppCompletely() {
+        viewModelScope.launch(Dispatchers.IO) {
+            csvWebLookupJob?.cancel()
+            clearCsvPreview()
+            _undoStack.value = emptyList()
+            // End the bank sessions where possible; offline the access data is deleted anyway
+            runCatching { bankStore.load().connections.forEach { bankSync.disconnect(it.sessionId) } }
+            bankStore.clear()
+            repository.clearAllAndReseed()
+            resetBankImports(keepAssignments = false)
+            preferences.clearAll()
+            AppErrorLogger.clearAll()
+            getApplication<Application>().cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+            TariffCheckJobService.scheduleMonthlyCheck(getApplication(), UserSettings().let {
+                it.tariffCheckEnabled || it.contractDeadlineAlertsEnabled
+            })
+            _selectedYearMonth.value = DateUtils.currentYearMonth()
+            emitMessage("FinTrack wurde vollständig zurückgesetzt")
         }
     }
 
