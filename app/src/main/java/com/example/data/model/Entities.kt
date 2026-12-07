@@ -195,7 +195,13 @@ data class FixedItemEntity(
     val bestTariffConfirmedAt: Long = 0L,
     /** Whether the user already cancelled this contract (continues until contractEndDate, no deadline reminders). */
     @ColumnInfo(defaultValue = "0")
-    val isCancelled: Boolean = false
+    val isCancelled: Boolean = false,
+    /**
+     * Notice period in calendar months ("3 Monate zum Laufzeitende"). 0 = [cancellationNoticeDays] applies.
+     * Months can't be expressed in days: 90 days before 30.06. is 01.04., three months are 31.03.
+     */
+    @ColumnInfo(defaultValue = "0")
+    val cancellationNoticeMonths: Int = 0
 ) {
     fun monthlyEquivalentCents(): Long = BillingInterval.monthlyEquivalent(amountCents, interval)
 }
@@ -230,7 +236,9 @@ data class TransactionEntity(
     val isTransferReviewed: Boolean = false,
     /** Optional savings goal to which an [TransactionType.INCOME] booking is directly credited. */
     val savingsGoalId: Long? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    /** The booking this one was split off from ("Teilbuchung"); null for every other booking. */
+    val splitParentTxId: Long? = null
 )
 
 /** Receiving side of a transfer between two own accounts: shown in the list, the money is moved by the sending side. */

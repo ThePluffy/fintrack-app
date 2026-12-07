@@ -125,6 +125,7 @@ import com.example.ui.components.KeyboardAwareBackHandler
 import com.example.ui.screens.BudgetsScreen
 import com.example.ui.screens.FixedCostsScreen
 import com.example.ui.screens.ForecastScreen
+import com.example.ui.screens.OnboardingAiChoices
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.OverviewScreen
 import com.example.ui.screens.defaultAccountStyle
@@ -228,10 +229,21 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
     var lockError by remember { mutableStateOf<String?>(null) }
 
     // Dialog / Sheet states
-    var editingTransaction by remember { mutableStateOf<TransactionEntity?>(null) }
-    var showNewTransactionDialog by remember { mutableStateOf(false) }
+    // Saved as ids: an open booking form survives rotation and Android ending the app in the background
+    // (the form keeps its own draft); the bookings are looked up again from the loaded state
+    var editingTransactionId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showNewTransactionDialog by rememberSaveable { mutableStateOf(false) }
     // Expense for which a new, prefilled refund is being recorded
-    var refundPrefillTx by remember { mutableStateOf<TransactionEntity?>(null) }
+    var refundPrefillTxId by rememberSaveable { mutableStateOf<Long?>(null) }
+    fun bookingById(id: Long?): TransactionEntity? =
+        id?.let { wanted -> state.allTransactions.firstOrNull { it.id == wanted } ?: state.hiddenTransactions.firstOrNull { it.id == wanted } }
+    val editingTransaction = bookingById(editingTransactionId)
+    val refundPrefillTx = bookingById(refundPrefillTxId)
+    // A booking deleted elsewhere (sync, duplicate cleanup) while its form was open: forget its id once loaded
+    val bookingsLoaded = state.allTransactions.isNotEmpty() || state.hiddenTransactions.isNotEmpty()
+    LaunchedEffect(editingTransactionId, editingTransaction == null, bookingsLoaded) {
+        if (bookingsLoaded && editingTransactionId != null && editingTransaction == null) editingTransactionId = null
+    }
     var receiptPrefillForEditor by remember { mutableStateOf<ScannedReceiptResult?>(null) }
 
     var editingBudget by remember { mutableStateOf<BudgetEntity?>(null) }
@@ -285,7 +297,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                     activityLifecycleOwner.lifecycle.withResumed { }
                     viewModel.scanReceiptBitmap(bmp)
                 } else if (success) {
-                    AppErrorLogger.logError("Beleg-Scan", "Kamerafoto konnte nicht dekodiert werden", details = "URI=$uri")
+                    AppErrorLogger.logError("Beleg-Scan", "Kamerafoto konnte nicht dekodiert werden")
                     viewModel.emitMessage("Foto konnte nicht geladen werden.")
                 }
             }
@@ -326,7 +338,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                     activityLifecycleOwner.lifecycle.withResumed { }
                     viewModel.scanReceiptBitmap(bmp)
                 } else {
-                    AppErrorLogger.logError("Beleg-Import", "Bild konnte nicht dekodiert werden", details = "URI=$uri")
+                    AppErrorLogger.logError("Beleg-Import", "Bild konnte nicht dekodiert werden")
                     viewModel.emitMessage("Bild konnte nicht geladen werden.")
                 }
             }
@@ -353,7 +365,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                     activityLifecycleOwner.lifecycle.withResumed { }
                     viewModel.analyzeUploadedContract(payload.first, payload.second, payload.third)
                 } else {
-                    AppErrorLogger.logError("Vertrags-Upload", "Vertragsdatei konnte nicht gelesen werden", details = "URI=$uri")
+                    AppErrorLogger.logError("Vertrags-Upload", "Vertragsdatei konnte nicht gelesen werden")
                     viewModel.emitMessage("Vertragsdatei konnte nicht gelesen werden.")
                 }
             }
@@ -372,7 +384,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                 val csv = viewModel.buildCsvExportString()
                 val ok = withContext(Dispatchers.IO) { writeTextToUri(context, uri, csv) }
                 if (!ok) {
-                    AppErrorLogger.logError("CSV-Export", "CSV-Export konnte nicht geschrieben werden", details = "URI=$uri")
+                    AppErrorLogger.logError("CSV-Export", "CSV-Export konnte nicht geschrieben werden")
                 }
                 viewModel.emitMessage(if (ok) "CSV-Export gespeichert" else "CSV-Export fehlgeschlagen")
             }
@@ -387,7 +399,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                 val json = viewModel.buildFullJsonBackupString()
                 val ok = withContext(Dispatchers.IO) { writeTextToUri(context, uri, json) }
                 if (!ok) {
-                    AppErrorLogger.logError("Backup-Export", "JSON-Backup konnte nicht geschrieben werden", details = "URI=$uri")
+                    AppErrorLogger.logError("Backup-Export", "JSON-Backup konnte nicht geschrieben werden")
                 }
                 viewModel.emitMessage(if (ok) "Komplett-Backup gespeichert" else "Backup fehlgeschlagen")
             }
@@ -403,7 +415,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                 if (json != null) {
                     viewModel.restoreFromJsonBackup(json)
                 } else {
-                    AppErrorLogger.logError("Backup-Wiederherstellung", "Backup-Datei konnte nicht gelesen werden", details = "URI=$uri")
+                    AppErrorLogger.logError("Backup-Wiederherstellung", "Backup-Datei konnte nicht gelesen werden")
                     viewModel.emitMessage("Backup-Datei konnte nicht gelesen werden.")
                 }
             }
@@ -579,7 +591,20 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                 categories = state.categories,
                 onAddAccount = { name, accountType, balanceCents ->
                     val (iconKey, colorHex) = defaultAccountStyle(accountType)
-                    viewModel.saveAccount(null, name, accountType, balanceCents, iconKey, colorHex)
+                    // The typed balance is today's real balance: auto-bookings of Fixposten due up to today are part of it
+                    viewModel.saveAccount(null, name, accountType, balanceCents, iconKey, colorHex, anchorNewBalance = true)
+                },
+                initialAiChoices = if (state.settings.onboardingDone) {
+                    OnboardingAiChoices(
+                        aiEnabled = state.settings.aiFeaturesEnabled,
+                        webSearchEnabled = state.settings.aiWebSearchEnabled && state.settings.autoMerchantLookupEnabled,
+                        tariffCheckEnabled = state.settings.tariffCheckEnabled
+                    )
+                } else {
+                    null
+                },
+                onApplyAiChoices = { aiEnabled, webSearch, tariffCheck, apiKey ->
+                    viewModel.applyOnboardingAiChoices(aiEnabled, webSearch, tariffCheck, apiKey)
                 },
                 onAddMonthlyFixedItem = { title, type, amountCents, dayOfMonth, categoryId ->
                     viewModel.saveFixedItem(
@@ -669,6 +694,8 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                         onSetSavingsGoalsEnabled = viewModel::setSavingsGoalsEnabled,
                         onSetGeminiApiKey = viewModel::setGeminiApiKey,
                         onSetAutoMerchantLookupEnabled = viewModel::setAutoMerchantLookupEnabled,
+                        onSetAiFeaturesEnabled = { viewModel.setAiFeaturesEnabled(it) },
+                        onSetAiWebSearchEnabled = { viewModel.setAiWebSearchEnabled(it) },
                         onRestartOnboarding = {
                             settingsInitialSubRoute = SettingsSubRoute.MAIN
                             overlayScreen = ActiveOverlayScreen.NONE
@@ -703,7 +730,13 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                         onCopyErrorLogs = {
                             val formatted = viewModel.formatErrorLogsForClipboard()
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            clipboard?.setPrimaryClip(ClipData.newPlainText("FinTrack Fehler-Protokoll", formatted))
+                            val clip = ClipData.newPlainText("FinTrack Fehler-Protokoll", formatted).apply {
+                                // Keeps the text out of the clipboard preview and keyboard suggestions
+                                description.extras = android.os.PersistableBundle().apply {
+                                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                }
+                            }
+                            clipboard?.setPrimaryClip(clip)
                             viewModel.emitMessage("Fehler-Protokoll in Zwischenablage kopiert")
                         },
                         onRemoveErrorLog = viewModel::removeErrorLogEntry,
@@ -895,6 +928,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                                             onConfirmBestTariff = viewModel::confirmBestTariff,
                                             onResolveHiddenTransfers = viewModel::resolveHiddenTransfers,
                                             onResolvePayPalDebits = viewModel::resolvePayPalDebits,
+                                            onResolvePossibleDuplicates = viewModel::resolvePossibleDuplicates,
                                             onResolvePayPalReleases = viewModel::resolvePayPalReleases,
                                             onOpenSettleIou = { iouSettleItem = it },
                                             onQuickLinkIouRepayment = { item, incTx ->
@@ -959,7 +993,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                                             onAddManualTransaction = { showNewTransactionDialog = true },
                                             onOpenCsvImport = { showCsvImportDialog = true },
                                             onOpenReceiptScan = { showReceiptScanDialog = true },
-                                            onEditTransaction = { tx -> editingTransaction = tx },
+                                            onEditTransaction = { tx -> editingTransactionId = tx.id },
                                             onQuickAssignCategory = viewModel::quickAssignTransactionCategory,
                                             onQuickConvertToRefund = viewModel::quickConvertToRefund,
                                             onOpenIouSplit = { tx -> iouSplitTx = tx },
@@ -1011,9 +1045,9 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                     refundPrefillFor = refundPrefillTx.takeIf { editingTransaction == null },
                     onCreateRefundFor = { expense ->
                         viewModel.clearMerchantAiSuggestion()
-                        editingTransaction = null
+                        editingTransactionId = null
                         receiptPrefillForEditor = null
-                        refundPrefillTx = expense
+                        refundPrefillTxId = expense.id
                         showNewTransactionDialog = true
                     },
                     defaultYearMonth = state.selectedYearMonth,
@@ -1026,25 +1060,33 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                     aiState = aiState,
                     onAutoCategorize = viewModel::categorizeMerchantWithAi,
                     onClearAiSuggestion = viewModel::clearMerchantAiSuggestion,
+                    aiEnabled = state.settings.aiFeaturesEnabled,
+                    webSearchEnabled = state.settings.aiWebSearchEnabled,
                     onOpenQuickAddCategory = { isInc -> quickCategoryIsIncome = isInc },
                     newlyCreatedCategoryId = pendingNewCategoryId,
                     onConsumeNewlyCreatedCategory = { pendingNewCategoryId = null },
                     onDismiss = {
                         showNewTransactionDialog = false
-                        editingTransaction = null
+                        editingTransactionId = null
                         receiptPrefillForEditor = null
-                        refundPrefillTx = null
+                        refundPrefillTxId = null
                         pendingNewCategoryId = null
                     },
                     onHide = { tx ->
                         viewModel.hideTransaction(tx)
-                        editingTransaction = null
+                        editingTransactionId = null
                         showNewTransactionDialog = false
                         pendingNewCategoryId = null
                     },
                     onDelete = { tx ->
                         viewModel.deleteTransaction(tx)
-                        editingTransaction = null
+                        editingTransactionId = null
+                        showNewTransactionDialog = false
+                        pendingNewCategoryId = null
+                    },
+                    onDeleteWithSplitParts = { tx ->
+                        viewModel.deleteTransactionWithSplitParts(tx)
+                        editingTransactionId = null
                         showNewTransactionDialog = false
                         pendingNewCategoryId = null
                     },
@@ -1076,9 +1118,9 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                             splitSpec = splitSpec
                         )
                         showNewTransactionDialog = false
-                        editingTransaction = null
+                        editingTransactionId = null
                         receiptPrefillForEditor = null
-                        refundPrefillTx = null
+                        refundPrefillTxId = null
                         pendingNewCategoryId = null
                     }
                 )
@@ -1244,7 +1286,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                         viewModel.deleteFixedItem(item)
                         editingFixedItem = null
                     },
-                    onSave = { title, type, cents, interval, day, catId, accId, isContract, provider, noticeDays, endDate, startInput,
+                    onSave = { title, type, cents, interval, day, catId, accId, isContract, provider, noticeDays, noticeMonths, endDate, startInput,
                         tariffDetails, switchDisadvantages, isBestTariff ->
                         if (editingFixedItem == null && uploadedContract != null) {
                             viewModel.saveUploadedContractAsFixedItem(
@@ -1259,6 +1301,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                                 isContract = isContract,
                                 providerName = provider,
                                 cancellationNoticeDays = noticeDays,
+                                cancellationNoticeMonths = noticeMonths,
                                 contractEndDate = endDate,
                                 startYearMonthInput = startInput,
                                 tariffDetails = tariffDetails,
@@ -1278,6 +1321,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                                 isContract = isContract,
                                 providerName = provider,
                                 cancellationNoticeDays = noticeDays,
+                                cancellationNoticeMonths = noticeMonths,
                                 contractEndDate = endDate,
                                 startYearMonthInput = startInput,
                                 tariffDetails = tariffDetails,

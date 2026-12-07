@@ -260,6 +260,7 @@ class FinanceEngineUnitTest {
             10.03.2026;Max Mustermann;Zahlung erhalten;Abgeschlossen;15,00;PP001
             14.03.2026;Max Mustermann;Zahlung erhalten;Abgeschlossen;20,00;PP002
             15.03.2026;Einmalig Person;Zahlung erhalten;Abgeschlossen;10,00;PP003
+            20.03.2026;Max Mustermann;Zahlung erhalten;Abgeschlossen;5,00;PP004
         """.trimIndent()
 
         val parsed = CsvBankImporter.parseCsv(
@@ -272,12 +273,12 @@ class FinanceEngineUnitTest {
             existingHashes = emptySet()
         )
 
-        assertEquals(3, parsed.items.size)
-        // Max Mustermann appears 2 times (> 1x) -> auto Freizeit & Sport
+        assertEquals(4, parsed.items.size)
+        // Max Mustermann appears 3 times (PAYPAL_REPEAT_SENDER_MIN) -> Freizeit & Sport as a guess, still to review
         assertEquals(5L, parsed.items[0].categoryId)
-        assertFalse(parsed.items[0].needsCategoryReview)
+        assertTrue(parsed.items[0].needsCategoryReview)
         assertEquals(5L, parsed.items[1].categoryId)
-        assertFalse(parsed.items[1].needsCategoryReview)
+        assertEquals(5L, parsed.items[3].categoryId)
         // Einmalig Person appears only 1 time -> stays uncategorized
         assertTrue(parsed.items[2].categoryId == null)
 
@@ -296,8 +297,8 @@ class FinanceEngineUnitTest {
             selectedYearMonth = "2026-03"
         ).first()
         assertEquals(6_000L, progress.spentCents)
-        assertEquals(3_500L, progress.refundedCents)
-        assertEquals(2_500L, progress.netSpentCents)
+        assertEquals(4_000L, progress.refundedCents)
+        assertEquals(2_000L, progress.netSpentCents)
     }
 
     @Test

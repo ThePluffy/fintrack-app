@@ -21,9 +21,18 @@ import com.example.data.model.UserLifeProfileEntity
 import com.example.data.model.autoFixedPurpose
 import com.example.domain.DateUtils
 import com.example.domain.FinanceCalculator
+import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
 
-class FinanceRepository(private val dao: FinanzKompassDao) {
+/**
+ * [database]: when given, [atomically] runs several writes as one database transaction (all or nothing).
+ * Without it (tests, background services that write one row) the block simply runs.
+ */
+class FinanceRepository(private val dao: FinanzKompassDao, private val database: AppDatabase? = null) {
+
+    suspend fun <T> atomically(block: suspend () -> T): T =
+        database?.withTransaction { block() } ?: block()
+
 
     val accounts: Flow<List<AccountEntity>> = dao.observeAccounts()
     val categories: Flow<List<CategoryEntity>> = dao.observeCategories()

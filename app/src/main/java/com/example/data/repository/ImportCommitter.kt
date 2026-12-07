@@ -37,14 +37,27 @@ class ImportCommitter(private val repository: FinanceRepository) {
         }
     }
 
-    suspend fun commit(items: List<ImportPreviewItem>, rememberCategoriesAsRules: Boolean): Result =
-        commitLock.withLock { commitLocked(items, rememberCategoriesAsRules) }
+    /**
+     * [skipLiveContentDuplicates]: for a push notification with a known identity. An earlier live capture with the
+     * same content is then a separate purchase (offered later under "Mögliche doppelte Buchungen"), not a repeat.
+     */
+    suspend fun commit(
+        items: List<ImportPreviewItem>,
+        rememberCategoriesAsRules: Boolean,
+        skipLiveContentDuplicates: Boolean = false
+    ): Result =
+        // Lock first, then the database transaction: the same order everywhere, so two imports cannot block each other
+        commitLock.withLock { repository.atomically { commitLocked(items, rememberCategoriesAsRules, skipLiveContentDuplicates) } }
 
-    private suspend fun commitLocked(items: List<ImportPreviewItem>, rememberCategoriesAsRules: Boolean): Result {
+    private suspend fun commitLocked(
+        items: List<ImportPreviewItem>,
+        rememberCategoriesAsRules: Boolean,
+        skipLiveContentDuplicates: Boolean
+    ): Result {
         val upgradedSnapshots = upgradeLiveCaptures(items)
         val upgradeLabel = if (upgradedSnapshots.isEmpty()) "" else "${upgradedSnapshots.size} Live-Buchung(en) bestätigt"
         val revertUpgrades: suspend () -> Unit = { upgradedSnapshots.forEach { repository.upsertTransaction(it) } }
-        val result = commitNewRows(items, rememberCategoriesAsRules)
+        val result = commitNewRows(items, rememberCategoriesAsRules, skipLiveContentDuplicates)
         if (upgradedSnapshots.isEmpty()) return result
         return Result(
             label = if (result.importedCount > 0) "${result.label} · $upgradeLabel" else upgradeLabel,
@@ -78,7 +91,11 @@ class ImportCommitter(private val repository: FinanceRepository) {
         return snapshots
     }
 
-    private suspend fun commitNewRows(items: List<ImportPreviewItem>, rememberCategoriesAsRules: Boolean): Result {
+    private suspend fun commitNewRows(
+        items: List<ImportPreviewItem>,
+        rememberCategoriesAsRules: Boolean,
+        skipLiveContentDuplicates: Boolean = false
+    ): Result {
         val initialSelected = items.filter { it.isSelectedForImport && !it.isDuplicate }
         if (initialSelected.isEmpty()) {
             return Result.nothing("Keine neuen Buchungen zum Importieren ausgewählt.")
@@ -116,7 +133,8 @@ class ImportCommitter(private val repository: FinanceRepository) {
                     (item.type == TransactionType.TRANSFER && item.transferAccountId != null)
                 val signedCents = if (isOutgoing) -item.amountCents else item.amountCents
                 val contentDup = CsvBankImporter.findMatchingExistingDuplicate(
-                    existingTransactions = existingTransactions,
+                    existingTransactions = if (!skipLiveContentDuplicates) existingTransactions
+                    else existingTransactions.filterNot { it.externalHash?.startsWith(CsvBankImporter.LIVE_CAPTURE_HASH_PREFIX) == true },
                     consumedExistingIds = consumedExistingIds,
                     accountId = item.accountId,
                     dateKey = item.dateKey,
@@ -424,7 +442,7 @@ class ImportCommitter(private val repository: FinanceRepository) {
             syncFixedItemDayOfMonth(fixedId, fixedDaySnapshots)
         }
 
-        // Retroactively categorize earlier uncategorized PayPal incoming tx when sender reaches >= 2x!
+        // Retroactively categorize earlier uncategorized PayPal incoming tx once the sender reaches the repeat minimum
         val retroactivelyUpdatedPayPal = mutableListOf<TransactionEntity>()
         val accounts = repository.getAccountsOnce().associateBy { it.id }
         val freizeitCatId = repository.getCategoriesOnce()
@@ -440,7 +458,7 @@ class ImportCommitter(private val repository: FinanceRepository) {
             val repeatedSenders = paypalIncoming
                 .groupingBy { it.merchantName.trim().lowercase() }
                 .eachCount()
-                .filter { (key, count) -> key.isNotBlank() && count >= 2 }
+                .filter { (key, count) -> key.isNotBlank() && count >= CsvBankImporter.PAYPAL_REPEAT_SENDER_MIN }
                 .keys
             paypalIncoming
                 .filter { it.categoryId == null && it.merchantName.trim().lowercase() in repeatedSenders }

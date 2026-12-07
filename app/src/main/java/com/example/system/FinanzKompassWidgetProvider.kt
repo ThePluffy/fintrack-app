@@ -75,7 +75,11 @@ class FinanzKompassWidgetProvider : AppWidgetProvider() {
                 fixedItems = repo.getFixedItemsOnce(),
                 budgets = repo.getBudgetsOnce(),
                 categories = repo.getCategoriesOnce(),
-                transactions = repo.getAllTransactionsOnce(),
+                // Same as in the app: undecided PayPal debits are no spending yet
+                transactions = com.example.domain.PayPalTransferMatcher.withUndecidedDebitsNeutral(
+                    repo.getAccountsOnce(),
+                    repo.getAllTransactionsOnce()
+                ),
                 allocations = repo.getBudgetAllocationsOnce(),
                 todayDateKey = todayKey,
                 iouShares = repo.getIouSharesOnce()

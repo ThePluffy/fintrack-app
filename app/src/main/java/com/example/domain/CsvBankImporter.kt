@@ -70,13 +70,20 @@ data class CsvParseResult(
     val reconciledManualCount: Int = 0,
     val errorMessage: String? = null,
     /** Account balance after the latest row, if the file has a balance column. */
-    val statementBalance: StatementBalance? = null
+    val statementBalance: StatementBalance? = null,
+    /** Rows without a readable date or amount: left out, the import dialog says how many. */
+    val unreadableRowsCount: Int = 0,
+    /** Pending ("vorgemerkt") rows: left out, the booked row comes with a later statement. */
+    val pendingRowsCount: Int = 0
 )
 
 /** Balance printed in a bank statement: [cents] after all bookings up to and including [dateKey]. */
 data class StatementBalance(val cents: Long, val dateKey: Int)
 
 object CsvBankImporter {
+
+    /** From this many incoming PayPal payments of the same person on, "Freizeit & Sport" is suggested for them. */
+    const val PAYPAL_REPEAT_SENDER_MIN = 3
 
     fun parseCsv(
         csvContent: String,
@@ -148,23 +155,24 @@ object CsvBankImporter {
                 it == "id" ||
                 it == "tx_id"
         } else -1
-        val signCol = if (hasExplicitHeader) headers.indexOfFirst { it == "soll/haben" || it == "s/h" || it == "vorzeichen" || it == "direction" } else -1
+        var signCol = if (hasExplicitHeader) headers.indexOfFirst { it == "soll/haben" || it == "s/h" || it == "vorzeichen" || it == "direction" } else -1
 
         // Fallback heuristic if header wasn't standard (e.g. headerless Commerzbank export)
         if (dateCol < 0 || (amountCol < 0 && debitCol < 0 && creditCol < 0)) {
             val sampleRows = records.drop(dataStartIdx).take(15)
             val maxCols = sampleRows.maxOfOrNull { it.size } ?: 0
+            // The column that holds a date / an amount in most sample rows, not the first one with a single hit
+            // (one booking text with a date in it would otherwise become the date column)
+            fun bestColumn(exclude: Int, hit: (String) -> Boolean): Int {
+                val counts = (0 until maxCols).filter { it != exclude }.associateWith { col -> sampleRows.count { r -> col < r.size && hit(r[col]) } }
+                val best = counts.maxByOrNull { it.value } ?: return -1
+                return if (best.value >= 1) counts.entries.first { it.value == best.value }.key else -1
+            }
             if (dateCol < 0) {
-                dateCol = (0 until maxCols).firstOrNull { col ->
-                    sampleRows.count { r -> col < r.size && DateUtils.parseDateStringToYearMonthAndDay(r[col]) != null } >= 1
-                } ?: -1
+                dateCol = bestColumn(-1) { DateUtils.parseDateStringToYearMonthAndDay(it) != null }
             }
             if (amountCol < 0 && debitCol < 0 && creditCol < 0) {
-                amountCol = (0 until maxCols).firstOrNull { col ->
-                    col != dateCol && sampleRows.count { r ->
-                        col < r.size && looksLikeAmountCell(r[col])
-                    } >= 1
-                } ?: -1
+                amountCol = bestColumn(dateCol) { looksLikeAmountCell(it) }
             }
             if (purposeCol < 0) {
                 purposeCol = (0 until maxCols).maxByOrNull { col ->
@@ -173,6 +181,22 @@ object CsvBankImporter {
                 } ?: -1
             }
         }
+
+        // A debit/credit column without a header (e.g. Volksbank "S"/"H"): found by its content
+        if (signCol < 0) {
+            val sample = records.drop(dataStartIdx).take(50)
+            val width = sample.maxOfOrNull { it.size } ?: 0
+            signCol = (0 until width).firstOrNull { col ->
+                col != dateCol && col != amountCol && col != typeCol &&
+                    sample.mapNotNull { it.getOrNull(col)?.trim()?.uppercase()?.takeIf { v -> v.isNotEmpty() } }.let { vals ->
+                        vals.size >= 2 && vals.all { it == "S" || it == "H" }
+                    }
+            } ?: -1
+        }
+        // Decimal point or comma: decided once for the whole file ("1,500" is 1500 in an English export)
+        val dotDecimal = CurrencyUtils.usesDecimalPoint(
+            records.drop(dataStartIdx).take(200).flatMap { r -> listOf(amountCol, debitCol, creditCol).mapNotNull { r.getOrNull(it) } }
+        )
 
         val excludedFromTextCols = setOf(dateCol, amountCol, debitCol, creditCol, typeCol, statusCol, txCodeCol, signCol)
         val orderedTextCols = if (hasExplicitHeader) {
@@ -207,7 +231,7 @@ object CsvBankImporter {
                 if (!isPayPalCurrencyConversion(cols.getOrNull(typeCol)?.lowercase().orEmpty())) continue
                 if (cols.getOrNull(currencyCol)?.trim()?.uppercase() != "EUR") continue
                 val key = payPalConversionKey(cols, payPalRelatedCodeCol, dateCol, payPalTimeCol) ?: continue
-                payPalEuroConversions[key] = extractSignedCents(cols, amountCol, debitCol, creditCol) ?: continue
+                payPalEuroConversions[key] = extractSignedCents(cols, amountCol, debitCol, creditCol, dotDecimal) ?: continue
             }
         }
 
@@ -283,7 +307,7 @@ object CsvBankImporter {
                     val cols = records[i]
                     if (cols.size <= dateCol) continue
                     val date = rowDate(cols) ?: continue
-                    val signed = extractSignedCents(cols, amountCol, debitCol, creditCol)?.let { applySignColumn(cols, it) } ?: continue
+                    val signed = extractSignedCents(cols, amountCol, debitCol, creditCol, dotDecimal)?.let { applySignColumn(cols, it) } ?: continue
                     val rowDateKey = DateUtils.makeDateKey(date.first, date.second)
                     val texts = rowDescriptiveValues(cols)
                     val purpose = (texts + rowTypePart(cols)).filter { it.isNotBlank() }.joinToString(" · ")
@@ -307,10 +331,17 @@ object CsvBankImporter {
         var dupCount = 0
         var refundCount = 0
         var reconciledCount = 0
+        var unreadableRows = 0
+        var pendingRows = 0
 
         for (i in dataStartIdx until records.size) {
             val cols = records[i]
-            if (cols.size <= dateCol) continue
+            if (cols.all { it.isBlank() }) continue
+            if (cols.size <= dateCol) {
+                // Footer lines ("Kontostand am …") have no amount either; only rows with some number count as unreadable
+                if (cols.any { c -> c.any { it.isDigit() } }) unreadableRows++
+                continue
+            }
 
             // Skip PayPal pending/canceled/authorization/bank-funding rows to prevent duplicates. Holds ("Einbehaltung")
             // and their release cancel each other out: the hold is pending and skipped, so its release is no income either.
@@ -327,9 +358,20 @@ object CsvBankImporter {
                 }
             }
 
-            val parsedDate = rowDate(cols) ?: continue
+            // Pending rows ("vorgemerkt"): booked later with their own row, often with another date – importing them
+            // now would count the payment twice. A blank booking day with a value date is how Commerzbank marks them.
+            if (format != BankCsvFormat.PAYPAL && isPendingRow(cols, statusCol, typeCol, dateCol, valueDateCol)) {
+                pendingRows++
+                continue
+            }
 
-            var signedCents = extractSignedCents(cols, amountCol, debitCol, creditCol) ?: continue
+            val parsedDate = rowDate(cols)
+            val parsedCents = extractSignedCents(cols, amountCol, debitCol, creditCol, dotDecimal)
+            if (parsedDate == null || parsedCents == null) {
+                unreadableRows++
+                continue
+            }
+            var signedCents: Long = parsedCents
             if (signedCents == 0L) continue
 
             // A PayPal row in a foreign currency counts with the euro amount of its currency conversion. Without one
@@ -656,8 +698,8 @@ object CsvBankImporter {
             )
         }
 
-        // PayPal Rule: If the same person sends money on PayPal >= 2x (existing + current file),
-        // automatically assign those incoming PayPal transactions to "Freizeit & Sport"!
+        // PayPal rule: money a person sent repeatedly (>= PAYPAL_REPEAT_SENDER_MIN times, existing + current file) is
+        // suggested as "Freizeit & Sport" – only a suggestion, the row stays marked for review
         val finalPreviews = if (isPayPalImport && freizeitCategory != null) {
             // Placeholders like "Buchung (ohne Händler)" are no sender
             val existingPayPalSenderCounts = existingTransactions
@@ -683,11 +725,11 @@ object CsvBankImporter {
                     !item.isRefundDetected &&
                     item.linkedFixedItemId == null &&
                     senderKey.isNotBlank() &&
-                    totalFromSender >= 2
+                    totalFromSender >= PAYPAL_REPEAT_SENDER_MIN
                 ) {
                     item.copy(
                         categoryId = freizeitCategory.id,
-                        needsCategoryReview = false
+                        needsCategoryReview = true
                     )
                 } else {
                     item
@@ -704,7 +746,13 @@ object CsvBankImporter {
                 skippedDuplicatesCount = dupCount,
                 refundsCount = refundCount,
                 reconciledManualCount = reconciledCount,
-                errorMessage = "Keine Buchungszeilen in der Datei erkannt. Prüfe, ob die CSV-Datei Umsätze mit Datum und Betrag enthält."
+                errorMessage = when {
+                    pendingRows > 0 && unreadableRows == 0 && dupCount == 0 ->
+                        "Die Datei enthält nur vorgemerkte Umsätze ($pendingRows). Sie werden übernommen, sobald die Bank sie gebucht hat."
+                    else -> "Keine Buchungszeilen in der Datei erkannt. Prüfe, ob die CSV-Datei Umsätze mit Datum und Betrag enthält."
+                },
+                unreadableRowsCount = unreadableRows,
+                pendingRowsCount = pendingRows
             )
         }
 
@@ -714,8 +762,20 @@ object CsvBankImporter {
             skippedDuplicatesCount = dupCount,
             refundsCount = refundCount,
             reconciledManualCount = reconciledCount,
-            statementBalance = if (hasExplicitHeader) findStatementBalance(records, dataStartIdx, headers, dateCol, slashMonthFirst) else null
+            statementBalance = if (hasExplicitHeader) findStatementBalance(records, dataStartIdx, headers, dateCol, slashMonthFirst) else null,
+            unreadableRowsCount = unreadableRows,
+            pendingRowsCount = pendingRows
         )
+    }
+
+    /** A pending bank row: status "vorgemerkt"/"pending", or no booking day but a value date. */
+    internal fun isPendingRow(cols: List<String>, statusCol: Int, typeCol: Int, dateCol: Int, valueDateCol: Int): Boolean {
+        val status = cols.getOrNull(statusCol)?.lowercase().orEmpty()
+        val type = cols.getOrNull(typeCol)?.lowercase().orEmpty()
+        val pendingWords = listOf("vorgemerkt", "vormerkung", "pending", "pdng", "nicht gebucht")
+        if (pendingWords.any { status.contains(it) || type.contains(it) }) return true
+        return valueDateCol >= 0 && valueDateCol != dateCol &&
+            cols.getOrNull(dateCol).isNullOrBlank() && !cols.getOrNull(valueDateCol).isNullOrBlank()
     }
 
     private fun findCurrencyColumn(headers: List<String>): Int =
@@ -918,6 +978,13 @@ object CsvBankImporter {
         return candidates
             .asSequence()
             .filter { cand ->
+                // A purchase recorded on a cash account was paid in cash: it never shows up on a bank statement
+                // (only cash deposits/withdrawals pair with it below)
+                val onOtherCashAccount = cand.accountId != accountId &&
+                    accountById[cand.accountId]?.let(CashDepositMatcher::isCashAccount) == true &&
+                    !isDirectCashDepositTransfer(cand) && !isManualCashWithdrawalTransfer(cand) &&
+                    !(isCashDeposit && isManualCashDepositCandidate(cand))
+                !onOtherCashAccount &&
                 cand.id !in alreadyMatchedIds && (
                     cand.type == txType ||
                         (isCashDeposit && cand.type == TransactionType.TRANSFER && cand.transferAccountId == null && isManualCashDepositCandidate(cand)) ||
@@ -1431,15 +1498,16 @@ object CsvBankImporter {
         cols: List<String>,
         amountCol: Int,
         debitCol: Int,
-        creditCol: Int
+        creditCol: Int,
+        decimalPoint: Boolean = false
     ): Long? {
         if (amountCol >= 0 && amountCol < cols.size) {
-            val v = CurrencyUtils.parseEuroInputToCents(cols[amountCol])
+            val v = CurrencyUtils.parseEuroInputToCents(cols[amountCol], decimalPoint)
             if (v != null && v != 0L) return v
         }
-        val debit = debitCol.takeIf { it >= 0 && it < cols.size }?.let { CurrencyUtils.parseEuroInputToCents(cols[it]) }
+        val debit = debitCol.takeIf { it >= 0 && it < cols.size }?.let { CurrencyUtils.parseEuroInputToCents(cols[it], decimalPoint) }
         if (debit != null && debit != 0L) return -abs(debit)
-        val credit = creditCol.takeIf { it >= 0 && it < cols.size }?.let { CurrencyUtils.parseEuroInputToCents(cols[it]) }
+        val credit = creditCol.takeIf { it >= 0 && it < cols.size }?.let { CurrencyUtils.parseEuroInputToCents(cols[it], decimalPoint) }
         if (credit != null && credit != 0L) return abs(credit)
         return null
     }
@@ -2150,22 +2218,38 @@ object CsvBankImporter {
         return score
     }
 
+    /** [duplicate] repeats [keeper]: deleting it keeps the better categorized booking. */
+    data class DuplicatePair(val keeper: TransactionEntity, val duplicate: TransactionEntity) {
+        /** Stable key of the pair for "Beide behalten" (independent of which side is the keeper). */
+        val key: String get() = listOf(keeper.id, duplicate.id).sorted().joinToString("|")
+    }
+
+    /**
+     * [certain]: the same bank booking stored twice (same `externalHash`) – safe to remove.
+     * [possible]: same account, day, amount and content from two separate import runs – may as well be two real
+     * purchases (two coffees at the same bakery), so only the user decides.
+     */
+    data class DuplicateScan(val certain: List<DuplicatePair>, val possible: List<DuplicatePair>)
+
     /**
      * Identifies duplicate bookings already stored in the database (e.g. from importing a bank statement twice).
-     * Pass 1 removes exact `externalHash` duplicates.
-     * Pass 2 removes bookings on the same account/date/cent-amount with matching content that were imported
-     * in two separate import runs (`createdAt` >= 5 seconds apart), while preserving genuinely identical
-     * same-day purchases imported together in a single statement.
+     * Pass 1 finds exact `externalHash` duplicates ([DuplicateScan.certain]).
+     * Pass 2 finds bookings on the same account/date/cent-amount with matching content that were stored in two
+     * separate runs (`createdAt` >= 5 seconds apart, e.g. two imports or two push notifications) – genuinely identical
+     * purchases imported together in a single statement are never reported. Pairs the user confirmed as two real
+     * bookings ([ignoredPairKeys]) are left out.
      */
-    fun findDuplicateTransactionsToRemove(transactions: List<TransactionEntity>): List<TransactionEntity> {
+    fun findDuplicates(
+        transactions: List<TransactionEntity>,
+        ignoredPairKeys: Set<String> = emptySet()
+    ): DuplicateScan {
         val candidates = transactions.filter { !it.isAutoGeneratedFixed }
-        if (candidates.size < 2) return emptyList()
+        if (candidates.size < 2) return DuplicateScan(emptyList(), emptyList())
 
         val keepComparator = compareByDescending<TransactionEntity> { duplicateKeepPriority(it) }
             .thenBy { it.id }
 
-        val toRemoveIds = mutableSetOf<Long>()
-
+        val certain = mutableListOf<DuplicatePair>()
         // Pass 1: Exact non-blank externalHash duplicates
         candidates
             .filter { !it.externalHash.isNullOrBlank() }
@@ -2174,12 +2258,13 @@ object CsvBankImporter {
             .filter { it.size > 1 }
             .forEach { group ->
                 val sorted = group.sortedWith(keepComparator)
-                sorted.drop(1).forEach { toRemoveIds.add(it.id) }
+                sorted.drop(1).forEach { certain.add(DuplicatePair(sorted.first(), it)) }
             }
+        val certainIds = certain.mapTo(HashSet()) { it.duplicate.id }
 
         // Pass 2: Same account + date + exact cents + same content from separate import batches
-        val remaining = candidates.filter { it.id !in toRemoveIds }
-        remaining
+        val possible = mutableListOf<DuplicatePair>()
+        candidates.filter { it.id !in certainIds }
             .groupBy { Triple(it.accountId, it.dateKey, it.amountCents) }
             .values
             .filter { it.size > 1 }
@@ -2187,7 +2272,7 @@ object CsvBankImporter {
                 val sorted = bucket.sortedWith(keepComparator)
                 val kept = mutableListOf<TransactionEntity>()
                 for (tx in sorted) {
-                    val isDupOfKept = kept.any { keeper ->
+                    val keeper = kept.firstOrNull { keeper ->
                         (!keeper.externalHash.isNullOrBlank() || !tx.externalHash.isNullOrBlank()) &&
                             abs(tx.createdAt - keeper.createdAt) >= 5_000L &&
                             isDirectionCompatibleForDuplicate(duplicateTypeOf(keeper), duplicateTypeOf(tx)) &&
@@ -2198,14 +2283,18 @@ object CsvBankImporter {
                                 candidatePurpose = tx.rawPurpose
                             )
                     }
-                    if (isDupOfKept) {
-                        toRemoveIds.add(tx.id)
+                    val pair = keeper?.let { DuplicatePair(it, tx) }
+                    if (pair != null && pair.key !in ignoredPairKeys) {
+                        possible.add(pair)
                     } else {
                         kept.add(tx)
                     }
                 }
             }
-
-        return candidates.filter { it.id in toRemoveIds }
+        return DuplicateScan(certain, possible)
     }
+
+    /** The bookings that are certainly stored twice (same bank booking): see [findDuplicates]. */
+    fun findDuplicateTransactionsToRemove(transactions: List<TransactionEntity>): List<TransactionEntity> =
+        findDuplicates(transactions).certain.map { it.duplicate }
 }

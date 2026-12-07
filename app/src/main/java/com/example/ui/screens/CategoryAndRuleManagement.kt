@@ -703,6 +703,9 @@ internal fun MerchantRuleEditDialog(
     ) -> Unit
 ) {
     var pattern by remember(existing) { mutableStateOf(existing?.pattern.orEmpty()) }
+    // Optional: empty keeps the bank's merchant name, a text renames matching bookings to it
+    var displayName by remember(existing) { mutableStateOf(existing?.displayNameOverride.orEmpty()) }
+    var displayNameEdited by remember(existing) { mutableStateOf(false) }
     var selectedCatId by remember(existing, categories) {
         mutableLongStateOf(
             existing?.categoryId?.takeIf { id -> categories.any { it.id == id } }
@@ -754,6 +757,20 @@ internal fun MerchantRuleEditDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("merchant_rule_pattern_input")
+                    )
+                    OutlinedTextField(
+                        value = displayName,
+                        onValueChange = {
+                            displayName = it
+                            displayNameEdited = true
+                        },
+                        label = { Text("Anzeigename (optional)") },
+                        placeholder = { Text("leer = Name aus der Buchung behalten") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("merchant_rule_display_name_input")
                     )
 
                     Text(
@@ -873,7 +890,11 @@ internal fun MerchantRuleEditDialog(
                                 val trimmed = pattern.trim()
                                 onSave(
                                     trimmed,
-                                    CsvBankImporter.ruleDisplayNameOnSave(existing, trimmed),
+                                    when {
+                                        displayNameEdited -> displayName.trim()
+                                        existing != null -> CsvBankImporter.ruleDisplayNameOnSave(existing, trimmed)
+                                        else -> ""
+                                    },
                                     selectedCatId,
                                     applyToExisting,
                                     selectedFixedItemId

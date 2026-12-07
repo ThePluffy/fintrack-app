@@ -159,9 +159,44 @@ class MissingGeminiApiKeyException(
     message: String = MISSING_GEMINI_KEY_MESSAGE
 ) : IllegalStateException(message)
 
+const val AI_DISABLED_MESSAGE =
+    "Die KI-Funktionen sind ausgeschaltet. Du kannst sie unter Einstellungen → KI-Verbindung einschalten."
+
+/** The user switched the AI features off: nothing is sent to Google. */
+class AiDisabledException(message: String = AI_DISABLED_MESSAGE) : IllegalStateException(message)
+
+/**
+ * Removes what a merchant lookup doesn't need from a booking purpose before it is sent to Google: IBAN/BIC,
+ * SEPA references (end-to-end, mandate, creditor id, customer reference) and long digit runs (card, contract
+ * and customer numbers). The merchant hint words stay.
+ */
+fun sanitizePurposeForAi(rawPurpose: String): String {
+    if (rawPurpose.isBlank()) return ""
+    var text = rawPurpose
+    // SEPA field tags with their value up to the next tag / end: EREF+…, MREF+…, CRED+…, KREF+…, IBAN+…, BIC+…
+    text = text.replace(Regex("""(?i)\b(EREF|MREF|CRED|KREF|PREF|IBAN|BIC|ABWA|ABWE|COAM|OAMT)\+\S*"""), " ")
+    text = text.replace(Regex("""(?i)\bSVWZ\+"""), " ")
+    // Labelled references: "Mandatsref: …", "End-to-End-Ref.: …", "Gläubiger-ID: …", "Kundennr …"
+    text = text.replace(
+        // Only values that contain a digit: "Referenz Miete Dezember" keeps its words
+        Regex("""\b(?i:mandats?ref\w*|mandat|end-to-end-ref\w*|e2e[- ]?ref\w*|gl(?:ä|ae)ubiger[- ]?id|ci|kunden[- ]?(?:nr|nummer)\w*|vertrags?[- ]?(?:nr|nummer)\w*|referenz|ref)\.?\s*[:.]?\s*(?=[A-Za-z0-9./-]*\d)[A-Za-z0-9][A-Za-z0-9./-]{3,}"""),
+        " "
+    )
+    // IBANs (with or without spaces) and BICs
+    text = text.replace(Regex("""\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?\b"""), " ")
+    text = text.replace(Regex("""\b[A-Z]{4}DE[A-Z0-9]{2}(?:[A-Z0-9]{3})?\b"""), " ")
+    // Long digit runs (6+ digits, also grouped with spaces/dots/dashes)
+    text = text.replace(Regex("""\d(?:[\s./-]?\d){5,}"""), " ")
+    return text.replace(Regex("""\s+"""), " ").trim()
+}
+
 class FinanceAiService(
     private val allowFirebaseFallback: () -> Boolean,
-    private val apiKeyProvider: suspend () -> String
+    private val apiKeyProvider: suspend () -> String,
+    /** Main switch "KI-Funktionen": when off, nothing is sent and every call fails with [AiDisabledException]. */
+    private val featuresEnabled: suspend () -> Boolean = { true },
+    /** "Online-Suche über Google": when off, lookups never use Google Search grounding. */
+    private val webSearchEnabled: suspend () -> Boolean = { true }
 ) {
     constructor(
         apiKeyProvider: suspend () -> String = { "" }
@@ -169,6 +204,25 @@ class FinanceAiService(
         allowFirebaseFallback = { isAiStudioPreviewSession },
         apiKeyProvider = apiKeyProvider
     )
+
+    companion object {
+        /** The service as the app uses it: key and both switches from the user's settings. */
+        fun fromPreferences(prefs: com.example.data.prefs.UserPreferencesRepository): FinanceAiService = FinanceAiService(
+            allowFirebaseFallback = { isAiStudioPreviewSession },
+            apiKeyProvider = { prefs.getSettingsOnce().geminiApiKey },
+            featuresEnabled = { prefs.getSettingsOnce().aiFeaturesEnabled },
+            webSearchEnabled = { prefs.getSettingsOnce().aiWebSearchEnabled }
+        )
+    }
+
+    private suspend fun isFeatureSwitchOn(): Boolean = runCatching { featuresEnabled() }.getOrDefault(true)
+
+    /** Why an AI call must not run (switched off or no key), or null when it may. */
+    private suspend fun accessProblem(directKey: String): Exception? = when {
+        !isFeatureSwitchOn() -> AiDisabledException()
+        directKey.isBlank() && !allowFirebaseFallback() -> MissingGeminiApiKeyException()
+        else -> null
+    }
 
     @Volatile
     private var preferVertexEndpointForAqKey: Boolean = false
@@ -184,7 +238,11 @@ class FinanceAiService(
     }
 
     suspend fun isAiConfigured(): Boolean =
-        resolveDirectApiKey().isNotBlank() || allowFirebaseFallback()
+        isFeatureSwitchOn() && (resolveDirectApiKey().isNotBlank() || allowFirebaseFallback())
+
+    /** Whether lookups may use Google Search (AI on and the user allowed the online search). */
+    suspend fun isWebSearchAllowed(): Boolean =
+        isFeatureSwitchOn() && runCatching { webSearchEnabled() }.getOrDefault(true)
 
     private val categorySchema by lazy {
         Schema.obj(
@@ -393,13 +451,13 @@ class FinanceAiService(
     ): Result<AiCategorySuggestion> {
         val deadlineMillis = SystemClock.elapsedRealtime() + timeoutMs
         val directKey = resolveDirectApiKey()
-        if (directKey.isBlank() && !allowFirebaseFallback()) {
-            return Result.failure(MissingGeminiApiKeyException())
-        }
-        if (allowGoogleSearch && SystemClock.elapsedRealtime() >= googleSearchBlockedUntilMillis) {
+        accessProblem(directKey)?.let { return Result.failure(it) }
+        val purpose = sanitizePurposeForAi(rawPurpose)
+        val useWebSearch = allowGoogleSearch && isWebSearchAllowed()
+        if (useWebSearch && SystemClock.elapsedRealtime() >= googleSearchBlockedUntilMillis) {
             val webResult = categorizeMerchantWithGoogleSearch(
                 merchantName = merchantName,
-                rawPurpose = rawPurpose,
+                rawPurpose = purpose,
                 availableCategories = availableCategories,
                 // Half of the time: a slow web search must not use up the time for the normal request
                 timeoutMs = timeoutMs / 2,
@@ -422,7 +480,7 @@ class FinanceAiService(
                 appendLine("Identifiziere den Händler/Empfänger und wähle GENAU EINE Kategorie exakt so geschrieben wie in dieser Liste:")
                 appendLine(availableCategories.joinToString(", "))
                 appendLine("Händler: $merchantName")
-                if (rawPurpose.isNotBlank()) appendLine("Verwendungszweck: $rawPurpose")
+                if (purpose.isNotBlank()) appendLine("Verwendungszweck: $purpose")
                 appendLine("Gib für suggestedCategoryName exakt einen der obigen Kategorienamen zurück. Nur wenn du den Händler überhaupt nicht zuordnen kannst (confidence < 0.55), setze needsManualInput = true.")
             }
             // timeoutMs is the total limit per merchant: only the time left after the web search is available
@@ -450,15 +508,15 @@ class FinanceAiService(
                 )
             )
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "categorizeMerchant timed out", e)
-            AppErrorLogger.logError("KI-Kategorisierung", "Timeout bei Händler „$merchantName“", e)
+            Log.e(TAG, "categorizeMerchant timed out")
+            AppErrorLogger.logError("KI-Kategorisierung", "Zeitlimit bei der Händler-Kategorisierung überschritten.")
             Result.failure(e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "categorizeMerchant failed", e)
+            Log.e(TAG, "categorizeMerchant failed: ${e.javaClass.simpleName}")
             val friendly = mapFriendlyAiError(e)
-            AppErrorLogger.logError("KI-Kategorisierung", "Fehler bei Händler „$merchantName“: ${friendly.message}", e)
+            AppErrorLogger.logError("KI-Kategorisierung", "Fehler bei der Händler-Kategorisierung: ${friendly.message}", e)
             Result.failure(friendly)
         }
     }
@@ -528,14 +586,14 @@ class FinanceAiService(
                 )
             )
         } catch (e: TimeoutCancellationException) {
-            Log.w(TAG, "Google search lookup timed out for $merchantName")
-            AppErrorLogger.logError("Google-Kategorie-Suche", "Suche für „$merchantName“ übersprungen (Zeitlimit überschritten).", e)
+            Log.w(TAG, "Google search lookup timed out")
+            AppErrorLogger.logError("Google-Kategorie-Suche", "Web-Suche übersprungen (Zeitlimit überschritten).")
             Result.failure(e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Google search lookup failed for $merchantName, falling back to standard model", e)
-            AppErrorLogger.logError("Google-Kategorie-Suche", "Web-Suche für „$merchantName“ fehlgeschlagen: ${e.localizedMessage}", e)
+            Log.w(TAG, "Google search lookup failed (${e.javaClass.simpleName}), falling back to standard model")
+            AppErrorLogger.logError("Google-Kategorie-Suche", "Web-Suche fehlgeschlagen (${e.javaClass.simpleName}), Standardmodell wird genutzt.")
             Result.failure(e)
         }
     }
@@ -552,9 +610,7 @@ class FinanceAiService(
         availableCategories: List<String>
     ): Result<ScannedReceiptResult> {
         val directKey = resolveDirectApiKey()
-        if (directKey.isBlank() && !allowFirebaseFallback()) {
-            return Result.failure(MissingGeminiApiKeyException())
-        }
+        accessProblem(directKey)?.let { return Result.failure(it) }
         return try {
             val scaled = scaleBitmapIfNeeded(bitmap)
             val prompt = buildString {
@@ -619,9 +675,7 @@ class FinanceAiService(
         lifeProfile: UserLifeProfileEntity
     ): Result<UploadedContractAnalysis> {
         val directKey = resolveDirectApiKey()
-        if (directKey.isBlank() && !allowFirebaseFallback()) {
-            return Result.failure(MissingGeminiApiKeyException())
-        }
+        accessProblem(directKey)?.let { return Result.failure(it) }
         return try {
             if (fileBytes.size > 18 * 1024 * 1024) {
                 return Result.failure(Exception("Die Datei ist größer als 18 MB. Bitte wähle eine kleinere PDF- oder Bilddatei."))
@@ -698,14 +752,14 @@ class FinanceAiService(
             )
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "analyzeUploadedContract timed out", e)
-            AppErrorLogger.logError("Vertrag-Upload", "Vertragsanalyse Timeout für „$fileName“.", e)
+            AppErrorLogger.logError("Vertrag-Upload", "Zeitlimit bei der Vertragsanalyse überschritten.")
             Result.failure(Exception("Die Vertragsanalyse hat zu lange gedauert. Bitte erneut versuchen."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "analyzeUploadedContract failed", e)
             val friendly = mapFriendlyAiError(e, afterFilePick = true)
-            AppErrorLogger.logError("Vertrag-Upload", "Fehler bei „$fileName“: ${friendly.message}", e)
+            AppErrorLogger.logError("Vertrag-Upload", "Vertragsanalyse fehlgeschlagen: ${friendly.message}", e)
             Result.failure(friendly)
         }
     }
@@ -716,9 +770,7 @@ class FinanceAiService(
         lifeProfile: UserLifeProfileEntity
     ): Result<ContractAndInsuranceCheckResult> {
         val directKey = resolveDirectApiKey()
-        if (directKey.isBlank() && !allowFirebaseFallback()) {
-            return Result.failure(MissingGeminiApiKeyException())
-        }
+        accessProblem(directKey)?.let { return Result.failure(it) }
         return try {
             // Expired contracts ("Laufzeit bis" in the past) or ones that only start later are not running costs
             val currentYm = DateUtils.currentYearMonth()
@@ -867,9 +919,7 @@ class FinanceAiService(
         existingCategories: List<String>
     ): Result<List<AiBudgetSuggestion>> {
         val directKey = resolveDirectApiKey()
-        if (directKey.isBlank() && !allowFirebaseFallback()) {
-            return Result.failure(MissingGeminiApiKeyException())
-        }
+        accessProblem(directKey)?.let { return Result.failure(it) }
         return try {
             val prompt = buildString {
                 appendLine("Erstelle 0 bis maximal 4 praxisnahe, realistische Budget- & Sparvorschläge auf Deutsch.")

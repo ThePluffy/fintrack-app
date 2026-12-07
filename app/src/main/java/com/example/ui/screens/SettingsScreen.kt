@@ -157,6 +157,8 @@ fun SettingsScreen(
     onSetSavingsGoalsEnabled: (Boolean) -> Unit,
     onSetGeminiApiKey: (String) -> Unit = {},
     onSetAutoMerchantLookupEnabled: (Boolean) -> Unit = {},
+    onSetAiFeaturesEnabled: (Boolean) -> Unit = {},
+    onSetAiWebSearchEnabled: (Boolean) -> Unit = {},
     onRestartOnboarding: () -> Unit = {},
     onSetLiveCaptureEnabled: (Boolean) -> Unit = {},
     onSetLiveCaptureBankAccount: (String, Long?) -> Unit = { _, _ -> },
@@ -259,6 +261,8 @@ fun SettingsScreen(
                 onSetSavingsGoalsEnabled = onSetSavingsGoalsEnabled,
                 onSetGeminiApiKey = onSetGeminiApiKey,
                 onSetAutoMerchantLookupEnabled = onSetAutoMerchantLookupEnabled,
+                onSetAiFeaturesEnabled = onSetAiFeaturesEnabled,
+                onSetAiWebSearchEnabled = onSetAiWebSearchEnabled,
                 onLoadBudgetSuggestions = onLoadBudgetSuggestions,
                 onAdoptBudgetSuggestionEditable = onAdoptBudgetSuggestionEditable,
                 onRunInsuranceAndTariffCheck = onRunInsuranceAndTariffCheck,
@@ -375,6 +379,8 @@ private fun SettingsMainContent(
     onSetSavingsGoalsEnabled: (Boolean) -> Unit,
     onSetGeminiApiKey: (String) -> Unit,
     onSetAutoMerchantLookupEnabled: (Boolean) -> Unit,
+    onSetAiFeaturesEnabled: (Boolean) -> Unit = {},
+    onSetAiWebSearchEnabled: (Boolean) -> Unit = {},
     onLoadBudgetSuggestions: () -> Unit,
     onAdoptBudgetSuggestionEditable: (AiBudgetSuggestion) -> Unit,
     onRunInsuranceAndTariffCheck: () -> Unit,
@@ -383,6 +389,34 @@ private fun SettingsMainContent(
 ) {
     val ext = LocalFinanceColors.current
     val settings = state.settings
+    val aiOn = settings.aiFeaturesEnabled
+    // Switching the background tariff check on sends contracts and the life profile to Google: explain it first
+    var confirmTariffCheck by remember { mutableStateOf(false) }
+    if (confirmTariffCheck) {
+        AlertDialog(
+            onDismissRequest = { confirmTariffCheck = false },
+            title = { Text("Monatlichen Tarif-Check einschalten?") },
+            text = {
+                Text(
+                    "Einmal im Monat schickt FinTrack im Hintergrund deine Verträge (Anbieter, Beträge, Tarifdetails) " +
+                        "und dein Lebenssituations-Profil an Google Gemini und meldet günstigere Tarife. " +
+                        "Ausschalten kannst du das hier jederzeit."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmTariffCheck = false
+                        onSetTariffCheckEnabled(true)
+                    },
+                    modifier = Modifier.testTag("confirm_tariff_check_btn")
+                ) { Text("Einschalten") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmTariffCheck = false }) { Text("Abbrechen") }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = modifier
@@ -391,8 +425,8 @@ private fun SettingsMainContent(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Collapsible Budget & Saving Suggestions (editable before saving!)
-        item {
+        // 1. Collapsible Budget & Saving Suggestions (editable before saving!) – AI only
+        if (aiOn) item {
             ExpandableSectionCard(
                 title = "Budget- & Sparvorschläge",
                 subtitle = "KI-Empfehlungen – vor Übernahme frei anpassbar",
@@ -594,8 +628,8 @@ private fun SettingsMainContent(
             }
         }
 
-        // 3. Insurance & Tariff Check with Last Updated Timestamp!
-        item {
+        // 3. Insurance & Tariff Check with Last Updated Timestamp! – AI only
+        if (aiOn) item {
             FinanceCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -622,14 +656,15 @@ private fun SettingsMainContent(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Monatlich automatisch prüfen", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "Benachrichtigung bei günstigeren Tarifen",
+                            "Sendet Verträge und Profil monatlich an Google und meldet günstigere Tarife",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Switch(
                         checked = settings.tariffCheckEnabled,
-                        onCheckedChange = onSetTariffCheckEnabled
+                        onCheckedChange = { on -> if (on) confirmTariffCheck = true else onSetTariffCheckEnabled(false) },
+                        modifier = Modifier.testTag("settings_tariff_check_switch")
                     )
                 }
                 Spacer(Modifier.height(8.dp))
@@ -734,6 +769,28 @@ private fun SettingsMainContent(
                     Text("KI-Verbindung (Gemini API Key)", style = MaterialTheme.typography.titleSmall)
                 }
                 Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("KI-Funktionen nutzen", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (aiOn) "Beleg-Scan, Vertragsanalyse, Kategorie erkennen, Budgetvorschläge und Tarif-Check"
+                            else "Aus: Alle KI-Knöpfe sind ausgeblendet, es wird nichts an Google gesendet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = aiOn,
+                        onCheckedChange = onSetAiFeaturesEnabled,
+                        modifier = Modifier.testTag("settings_ai_features_switch")
+                    )
+                }
+                if (aiOn) {
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = when {
                         hasStoredKey ->
@@ -822,21 +879,45 @@ private fun SettingsMainContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Automatische KI-Händlersuche", style = MaterialTheme.typography.bodyMedium)
+                        Text("Online-Suche über Google", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "Sucht unbekannte Händler nach CSV-Import, erstem Bankabruf und bei Live-Buchungen selbst " +
-                                "(mit Google-Suche). Dabei gehen Händlername und Verwendungszweck an Google. " +
-                                "Aus: Du ordnest selbst zu oder tippst im Buchungsdialog auf „Kategorie erkennen“.",
+                            "Die KI darf unbekannte Händler mit der Google-Suche nachschlagen. Aus: Die KI ordnet nur " +
+                                "mit ihrem eigenen Wissen zu.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Switch(
-                        checked = settings.autoMerchantLookupEnabled,
+                        checked = settings.aiWebSearchEnabled,
+                        onCheckedChange = onSetAiWebSearchEnabled,
+                        modifier = Modifier.testTag("settings_ai_web_search_switch")
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Automatische KI-Händlersuche", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Sucht unbekannte Händler nach CSV-Import, erstem Bankabruf und bei Live-Buchungen selbst " +
+                                "(mit Google-Suche). Dabei gehen der Händlername und der Verwendungszweck ohne IBAN, " +
+                                "Referenzen und lange Nummern an Google. Braucht die Online-Suche. " +
+                                "Aus: Du ordnest selbst zu oder tippst im Buchungsdialog auf „Online erkennen“.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.autoMerchantLookupEnabled && settings.aiWebSearchEnabled,
                         onCheckedChange = onSetAutoMerchantLookupEnabled,
+                        enabled = settings.aiWebSearchEnabled,
                         modifier = Modifier.testTag("settings_auto_merchant_lookup_switch")
                     )
                 }
+                } // if (aiOn)
             }
         }
 
@@ -1529,10 +1610,10 @@ private fun DeleteDataSubscreen(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = if (duplicateCount > 0) {
-                    "Es wurden $duplicateCount doppelte Buchung(en) aus mehrfach importierten Auszügen erkannt. Pro Buchung wird der am besten kategorisierte Eintrag behalten."
+                    "Es wurden $duplicateCount Buchung(en) mit derselben Bank-Kennung doppelt gefunden. Pro Buchung wird der am besten kategorisierte Eintrag behalten."
                 } else {
-                    "Aktuell sind keine doppelten Buchungen aus doppelt importierten Auszügen vorhanden."
-                },
+                    "Aktuell sind keine Buchungen mit derselben Bank-Kennung doppelt vorhanden."
+                } + " Buchungen, die nur gleich aussehen (gleicher Tag, Betrag und Händler), fragt die Übersicht unter „Mögliche doppelte Buchungen“ einzeln ab.",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (duplicateCount > 0) ext.warning else MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -2081,8 +2162,9 @@ private val helpSections = listOf(
             "Alle Kernfunktionen laufen ohne KI. Für die KI brauchst du einen kostenlosen eigenen Key: „Kostenlosen Key holen (aistudio.google.com)“ → „Create API key“ → Key unter „Einstellungen → KI-Verbindung (Gemini API Key)“ einfügen → „Key speichern“.",
             "Beleg-Scan: Kassenbon fotografieren oder aus der Galerie wählen.",
             "„Vertrag hochladen (PDF / Foto)“ liest Anbieter, Betrag, Fristen und Tarifdaten aus.",
-            "„Versicherungs- & Tarif-Check“ prüft deine Verträge passend zu deinem Lebenssituations-Profil. „Monatlich automatisch prüfen“ ist standardmäßig an und meldet günstigere Tarife.",
-            "Händlererkennung: „Kategorie erkennen“ im Buchungsdialog. Mit dem Schalter „Automatische KI-Händlersuche“ (standardmäßig aus) sucht FinTrack unbekannte Händler zusätzlich selbst: nach einem CSV-Import, beim ersten Bankabruf und für Live-Buchungen (mit Google-Suche). Gelernte Händler-Regeln haben Vorrang.",
+            "„Versicherungs- & Tarif-Check“ prüft deine Verträge passend zu deinem Lebenssituations-Profil. „Monatlich automatisch prüfen“ ist standardmäßig aus; eingeschaltet gehen einmal im Monat Verträge und Profil an Google, und du wirst über günstigere Tarife benachrichtigt.",
+            "Ob du KI und Online-Suche nutzen willst, fragt der Einrichtungsassistent. „KI-Funktionen nutzen“ unter Einstellungen → KI-Verbindung blendet alle KI-Knöpfe aus, „Online-Suche über Google“ schaltet nur die Google-Suche ab.",
+            "Händlererkennung: „Online erkennen (Google)“ im Buchungsdialog (ohne Online-Suche: „Mit KI erkennen“). Mit dem Schalter „Automatische KI-Händlersuche“ (standardmäßig aus) sucht FinTrack unbekannte Händler zusätzlich selbst: nach einem CSV-Import, beim ersten Bankabruf und für Live-Buchungen (mit Google-Suche). Gelernte Händler-Regeln haben Vorrang.",
             "„Budget- & Sparvorschläge“: KI-Empfehlungen, die du vor der Übernahme frei anpassen kannst."
         )
     ),
@@ -2109,7 +2191,7 @@ private val helpSections = listOf(
         "Datenschutz & lokale Datenspeicherung",
         listOf(
             "Offline-First: Alle Daten liegen nur lokal auf deinem Gerät. Es gibt kein Benutzerkonto, keine eigenen Server und kein Tracking.",
-            "Google Gemini (nur mit deinem Key): beim Beleg-Scan das Foto, beim Vertrags-Upload das Dokument und dein Profil, beim Tarif-Check Vertragsdaten und Profil, bei Budgetvorschlägen eine Zusammenfassung deiner Finanzen. Zur Händlererkennung gehen Händlername und Verwendungszweck an Google – automatisch nach Importen und für Live-Buchungen (dann der Text der Benachrichtigung) nur, wenn du „Automatische KI-Händlersuche“ einschaltest.",
+            "Google Gemini (nur mit deinem Key): beim Beleg-Scan das Foto, beim Vertrags-Upload das Dokument und dein Profil, beim Tarif-Check Vertragsdaten und Profil, bei Budgetvorschlägen eine Zusammenfassung deiner Finanzen. Zur Händlererkennung gehen der Händlername und der Verwendungszweck ohne IBAN, Referenzen und lange Nummern an Google – automatisch nach Importen und für Live-Buchungen (dann der Text der Benachrichtigung) nur, wenn du „Automatische KI-Händlersuche“ einschaltest.",
             "Enable Banking (nur mit deinem Zugang): Umsätze und Kontostand werden über api.enablebanking.com von deiner Bank abgerufen.",
             "Benachrichtigungszugriff: Ausgewertet werden nur Benachrichtigungen der gelisteten Bank-Apps. Alle anderen werden ungelesen verworfen.",
             "Details stehen in der Datenschutzerklärung (PRIVACY.md) im GitHub-Projekt."

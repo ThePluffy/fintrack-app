@@ -53,6 +53,11 @@ object BankNotificationParser {
         val externalHash: String
     )
 
+    /** An amount in another currency: "50,00 USD", "$12.99", "£5", "CHF 20". */
+    private val foreignAmountRegex = Regex(
+        """(?:\d[\d.,]*\s*(?:USD|GBP|CHF|PLN|CZK|SEK|NOK|DKK|HUF|TRY|JPY|\$|£)(?![A-Za-z])|(?:\bUSD|\bGBP|\bCHF|\$|£)\s*\d)"""
+    )
+
     /** "-12,50 €", "€24.99", "12,50 EUR", "EUR -12,50", "−8,00 €" (typographic minus). */
     private val euroAmountRegex = Regex(
         """([+\-−]?\s*(?:(?:€|\bEUR)\s*[+\-−]?\s*\d(?:[\d.,]*\d)?|\d[\d.,]*\s*(?:€|EUR\b)))""",
@@ -223,6 +228,10 @@ object BankNotificationParser {
         // 3. Extract Euro amount (a title like "Kontostand 1.234,56 €" is a balance, not a booking)
         val titleForAmount = cleanTitle.replace(balanceClauseRegex, " ")
         val amountMatch = euroAmountRegex.find(cleanText) ?: euroAmountRegex.find(titleForAmount) ?: return null
+        // A payment in a foreign currency: the first amount is not in euro, a euro amount after it is only a fee
+        // ("50,00 USD … Gebühr 0,50 €"). The euro debit comes with the bank's statement, nothing is booked here.
+        val foreignMatch = foreignAmountRegex.find(cleanText)
+        if (foreignMatch != null && foreignMatch.range.first < amountMatch.range.first) return null
         val rawAmountToken = amountMatch.value
         val amountSign = signOf(rawAmountToken)
         val parsedAbsCents = CurrencyUtils.parseEuroInputToCents(rawAmountToken.replace('−', '-').replace("-", ""))

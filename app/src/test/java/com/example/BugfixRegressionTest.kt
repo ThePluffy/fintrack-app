@@ -138,7 +138,7 @@ class BugfixRegressionTest {
     fun `fixed item only applies between start month and contract end`() {
         val item = FixedItemEntity(
             id = 1L, title = "DSL", amountCents = 3_000L,
-            startYearMonth = "2026-03", contractEndDate = "06.2026", isContract = true
+            startYearMonth = "2026-03", contractEndDate = "06.2026", isContract = true, isCancelled = true
         )
         assertFalse(FinanceCalculator.isFixedItemActiveInMonth(item, "2026-02"))
         assertTrue(FinanceCalculator.isFixedItemActiveInMonth(item, "2026-03"))
@@ -438,8 +438,13 @@ class BugfixRegressionTest {
             )
         )
 
+        // Same hash: removed without asking. Same content from two runs: only offered to the user (Rückfrage)
         val toRemove = CsvBankImporter.findDuplicateTransactionsToRemove(txs).map { it.id }.toSet()
-        assertEquals(setOf(1L, 3L), toRemove)
+        assertEquals(setOf(1L), toRemove)
+        val scan = CsvBankImporter.findDuplicates(txs)
+        assertEquals(listOf(3L to 4L), scan.possible.map { it.duplicate.id to it.keeper.id })
+        // "Beide behalten" is remembered per pair
+        assertTrue(CsvBankImporter.findDuplicates(txs, setOf(scan.possible.single().key)).possible.isEmpty())
     }
 
     @Test

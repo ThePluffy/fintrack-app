@@ -483,10 +483,12 @@ fun TransactionsScreen(
         }
     }
 
-    val searchNetCents = remember(filtered, isSearching, fixedById, state.selectedYearMonth) {
+    val searchNetCents = remember(filtered, isSearching, searchAllMonths, fixedById, state.selectedYearMonth) {
         if (!isSearching) 0L else {
             filtered.sumOf { tx ->
-                val amt = displayedMonthlyAmountCents(tx, state.selectedYearMonth, fixedById, refundShares)
+                // Over all months the real payments count (an annual 600 € payment is 600 €, not its monthly share)
+                val amt = if (searchAllMonths) tx.amountCents
+                else displayedMonthlyAmountCents(tx, state.selectedYearMonth, fixedById, refundShares)
                 when (tx.type) {
                     TransactionType.INCOME, TransactionType.REFUND -> amt
                     TransactionType.EXPENSE -> -amt
@@ -1080,14 +1082,16 @@ fun TransactionsScreen(
                         onAddManualTransaction()
                     }
                 )
-                DropdownMenuItem(
-                    text = { Text("Beleg scannen (KI)") },
-                    leadingIcon = { Icon(Icons.Rounded.DocumentScanner, contentDescription = null) },
-                    onClick = {
-                        showFabMenu = false
-                        onOpenReceiptScan()
-                    }
-                )
+                if (state.settings.aiFeaturesEnabled) {
+                    DropdownMenuItem(
+                        text = { Text("Beleg scannen (KI)") },
+                        leadingIcon = { Icon(Icons.Rounded.DocumentScanner, contentDescription = null) },
+                        onClick = {
+                            showFabMenu = false
+                            onOpenReceiptScan()
+                        }
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("CSV importieren") },
                     leadingIcon = { Icon(Icons.Rounded.UploadFile, contentDescription = null) },

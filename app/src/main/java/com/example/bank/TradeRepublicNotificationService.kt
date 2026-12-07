@@ -77,6 +77,8 @@ class TradeRepublicNotificationService : NotificationListenerService() {
             ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
         val postTime = sbn.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+        // Same notification = same key and same "when": an update or re-post of it is no new booking
+        val identity = "${sbn.key}|${notif.`when`}"
 
         val appCtx = applicationContext
         scope.launch {
@@ -85,7 +87,7 @@ class TradeRepublicNotificationService : NotificationListenerService() {
                 AppErrorLogger.init(appCtx)
                 val prefs = UserPreferencesRepository(appCtx)
                 val repo = FinanceRepository(AppDatabase.getInstance(appCtx).dao())
-                val ai = FinanceAiService { prefs.getSettingsOnce().geminiApiKey }
+                val ai = FinanceAiService.fromPreferences(prefs)
                 val imported = processIncomingNotification(
                     context = appCtx,
                     repository = repo,
@@ -95,7 +97,8 @@ class TradeRepublicNotificationService : NotificationListenerService() {
                     title = title,
                     text = text,
                     subText = subText,
-                    postTimeMillis = postTime
+                    postTimeMillis = postTime,
+                    notificationIdentity = identity
                 )
                 if (imported > 0) {
                     FinanzKompassWidgetProvider.updateAllWidgets(appCtx)
@@ -169,7 +172,13 @@ class TradeRepublicNotificationService : NotificationListenerService() {
             title: String?,
             text: String?,
             subText: String? = null,
-            postTimeMillis: Long = System.currentTimeMillis()
+            postTimeMillis: Long = System.currentTimeMillis(),
+            /**
+             * Notification key + its "when". With it, a second notification with the same content (two coffees at
+             * the same bakery) is booked and offered under "Mögliche doppelte Buchungen" instead of being dropped;
+             * the same notification posted again is skipped silently. Null: content-based check only (older path).
+             */
+            notificationIdentity: String? = null
         ): Int = processLock.withLock {
             val settings = preferences.getSettingsOnce()
             if (!settings.liveCaptureEnabled) return@withLock 0
@@ -185,7 +194,7 @@ class TradeRepublicNotificationService : NotificationListenerService() {
                 ?.let { refId -> allAccounts.firstOrNull { it.id == refId } }
                 ?: allAccounts.firstOrNull { it.id != targetAccount.id && it.accountType == AccountType.CHECKING }
 
-            val parsed = BankNotificationParser.parse(
+            val parsedRaw = BankNotificationParser.parse(
                 title = title,
                 text = text,
                 subText = subText,
@@ -195,12 +204,28 @@ class TradeRepublicNotificationService : NotificationListenerService() {
                 bankName = bank.displayName,
                 detectOwnTransfers = isTradeRepublic
             ) ?: return@withLock 0
+            // With the notification's identity, it alone tells a re-post from a new purchase: two coffees bought
+            // within two minutes are two notifications and two bookings (the user is asked about them afterwards).
+            // Without it (older callers), a two-minute window of equal content stands in for it.
+            val identityKey = notificationIdentity?.let { identityHash(it) }
+            val parsed = if (identityKey == null) parsedRaw
+            else parsedRaw.copy(externalHash = BankNotificationParser.HASH_PREFIX + identityKey)
 
             val existingHashes = repository.getAllExternalHashes()
             if (parsed.externalHash in existingHashes) return@withLock 0
-            if (!preferences.claimLiveCaptureNotificationKey(parsed.dedupWindowKey)) return@withLock 0
+            // Booked before notification identities existed (still in the shade after an app update)
+            if (parsedRaw.externalHash in existingHashes) return@withLock 0
+            if (identityKey != null) {
+                if (!preferences.claimLiveCaptureNotificationKey("nid|$identityKey")) return@withLock 0
+            } else if (!preferences.claimLiveCaptureNotificationKey(parsed.dedupWindowKey)) {
+                return@withLock 0
+            }
 
             val existingTxs = repository.getAllTransactionsOnce()
+            // A new notification is compared with bank rows only: an earlier live capture with the same content is
+            // a separate notification, so a repeat purchase is kept and the user is asked instead
+            val existingForDuplicateCheck = if (notificationIdentity == null) existingTxs
+            else existingTxs.filterNot { it.externalHash?.startsWith(BankNotificationParser.HASH_PREFIX) == true }
 
             // Handle own-account top-ups & payouts immediately as TRANSFER when a reference account is available
             if (referenceAccount != null &&
@@ -230,7 +255,7 @@ class TradeRepublicNotificationService : NotificationListenerService() {
                 allAccounts = allAccounts,
                 categories = categories,
                 rules = rules,
-                existingTransactions = existingTxs,
+                existingTransactions = existingForDuplicateCheck,
                 existingHashes = existingHashes,
                 fixedItems = fixedItems
             )
@@ -242,7 +267,8 @@ class TradeRepublicNotificationService : NotificationListenerService() {
                 previewItem.type != TransactionType.TRANSFER &&
                 aiService != null &&
                 settings.autoMerchantLookupEnabled &&
-                aiService.isAiConfigured()
+                aiService.isAiConfigured() &&
+                aiService.isWebSearchAllowed()
             ) {
                 val compatibleCats = categories.filter {
                     if (previewItem.type == TransactionType.INCOME) it.isIncome else !it.isIncome
@@ -264,7 +290,11 @@ class TradeRepublicNotificationService : NotificationListenerService() {
             }
 
             val committer = ImportCommitter(repository)
-            val result = committer.commit(listOf(previewItem), rememberCategoriesAsRules = false)
+            val result = committer.commit(
+                listOf(previewItem),
+                rememberCategoriesAsRules = false,
+                skipLiveContentDuplicates = identityKey != null
+            )
             if (result.importedCount > 0) {
                 committer.markCertainTransfers()
                 preferences.recordLiveCaptureImport(result.importedCount, postTimeMillis)
@@ -274,6 +304,12 @@ class TradeRepublicNotificationService : NotificationListenerService() {
             }
             result.importedCount
         }
+
+        private fun identityHash(identity: String): String =
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest("tr_live_nid|$identity".toByteArray())
+                .take(10)
+                .joinToString("") { "%02x".format(it) }
 
         private suspend fun bookImmediateOwnTransfer(
             parsed: BankNotificationParser.ParsedNotification,

@@ -25,15 +25,20 @@ data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val budgetAlertsEnabled: Boolean = true,
     val budgetAlertThresholdPercent: Int = 85,
-    val tariffCheckEnabled: Boolean = true,
+    /** Monthly AI tariff check in the background. Off by default: it sends contracts and the life profile to Google. */
+    val tariffCheckEnabled: Boolean = false,
     val contractDeadlineAlertsEnabled: Boolean = true,
     val contractDeadlineLeadDays: Int = 14,
     val financialMonthStartDay: Int = 1,
     val appLockEnabled: Boolean = false,
-    val hideWidgetAmountsWhenLocked: Boolean = false,
+    val hideWidgetAmountsWhenLocked: Boolean = true,
     val savingsGoalsEnabled: Boolean = true,
     val lastInsuranceCheckMillis: Long = 0L,
     val geminiApiKey: String = "",
+    /** Main switch for all AI features (Gemini). Off: the AI buttons are hidden and nothing is sent to Google. */
+    val aiFeaturesEnabled: Boolean = true,
+    /** AI lookups may use Google Search (category lookup, automatic merchant lookup). */
+    val aiWebSearchEnabled: Boolean = true,
     /**
      * Unknown merchants are looked up by the AI (with Google Search) on its own: after a CSV import, the first bank
      * import and for live bookings. Off by default: each lookup sends the merchant name and purpose to Google.
@@ -52,7 +57,9 @@ data class UserSettings(
     /** Buchungen tab hides bookings marked "Jahr" (annual budget / annual income) – kept across app restarts. */
     val hideAnnualTransactions: Boolean = false,
     /** The first-start setup wizard was finished or skipped (set silently for installs that already have data). */
-    val onboardingDone: Boolean = false
+    val onboardingDone: Boolean = false,
+    /** Pairs of bookings the user confirmed as two real ones ("Beide behalten"), see CsvBankImporter.DuplicatePair.key. */
+    val keptDuplicatePairs: Set<String> = emptySet()
 )
 
 class UserPreferencesRepository(
@@ -80,6 +87,8 @@ class UserPreferencesRepository(
         val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
         val GEMINI_API_KEY_ENCRYPTED = stringPreferencesKey("gemini_api_key_encrypted")
         val AUTO_MERCHANT_LOOKUP_ENABLED = booleanPreferencesKey("auto_merchant_lookup_enabled")
+        val AI_FEATURES_ENABLED = booleanPreferencesKey("ai_features_enabled")
+        val AI_WEB_SEARCH_ENABLED = booleanPreferencesKey("ai_web_search_enabled")
         val MERCHANT_NAMES_VERSION = intPreferencesKey("merchant_names_version")
         val LIVE_CAPTURE_REPAIR_VERSION = intPreferencesKey("live_capture_repair_version")
         val NOTIFIED_BUDGET_ALERTS = stringSetPreferencesKey("notified_budget_alerts")
@@ -94,6 +103,7 @@ class UserPreferencesRepository(
         val TX_SORT_MODE = stringPreferencesKey("tx_sort_mode")
         val TX_HIDE_ANNUAL = booleanPreferencesKey("tx_hide_annual")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
+        val KEPT_DUPLICATE_PAIRS = stringSetPreferencesKey("kept_duplicate_pairs")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -103,15 +113,17 @@ class UserPreferencesRepository(
             themeMode = theme,
             budgetAlertsEnabled = prefs[Keys.BUDGET_ALERTS_ENABLED] ?: true,
             budgetAlertThresholdPercent = (prefs[Keys.BUDGET_ALERT_THRESHOLD] ?: 85).coerceIn(50, 100),
-            tariffCheckEnabled = prefs[Keys.TARIFF_CHECK_ENABLED] ?: true,
+            tariffCheckEnabled = prefs[Keys.TARIFF_CHECK_ENABLED] ?: false,
             contractDeadlineAlertsEnabled = prefs[Keys.CONTRACT_DEADLINE_ALERTS_ENABLED] ?: true,
             contractDeadlineLeadDays = (prefs[Keys.CONTRACT_DEADLINE_LEAD_DAYS] ?: 14).coerceIn(3, 60),
             financialMonthStartDay = (prefs[Keys.FINANCIAL_MONTH_START_DAY] ?: 1).coerceIn(1, 28),
             appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
-            hideWidgetAmountsWhenLocked = prefs[Keys.HIDE_WIDGET_AMOUNTS_WHEN_LOCKED] ?: false,
+            hideWidgetAmountsWhenLocked = prefs[Keys.HIDE_WIDGET_AMOUNTS_WHEN_LOCKED] ?: true,
             savingsGoalsEnabled = prefs[Keys.SAVINGS_GOALS_ENABLED] ?: true,
             lastInsuranceCheckMillis = prefs[Keys.LAST_INSURANCE_CHECK_MILLIS] ?: 0L,
             geminiApiKey = readGeminiApiKey(prefs),
+            aiFeaturesEnabled = prefs[Keys.AI_FEATURES_ENABLED] ?: true,
+            aiWebSearchEnabled = prefs[Keys.AI_WEB_SEARCH_ENABLED] ?: true,
             autoMerchantLookupEnabled = prefs[Keys.AUTO_MERCHANT_LOOKUP_ENABLED] ?: false,
             liveCaptureEnabled = prefs[Keys.TR_LIVE_SYNC_ENABLED] ?: false,
             tradeRepublicAccountId = prefs[Keys.TR_ACCOUNT_ID]?.takeIf { it > 0L },
@@ -121,7 +133,8 @@ class UserPreferencesRepository(
             liveCaptureImportedCount = (prefs[Keys.TR_IMPORTED_COUNT] ?: 0).coerceAtLeast(0),
             transactionSortMode = prefs[Keys.TX_SORT_MODE] ?: "DATE_DESC",
             hideAnnualTransactions = prefs[Keys.TX_HIDE_ANNUAL] ?: false,
-            onboardingDone = prefs[Keys.ONBOARDING_DONE] ?: false
+            onboardingDone = prefs[Keys.ONBOARDING_DONE] ?: false,
+            keptDuplicatePairs = prefs[Keys.KEPT_DUPLICATE_PAIRS].orEmpty()
         )
     }
 
@@ -149,6 +162,33 @@ class UserPreferencesRepository(
 
     suspend fun setBudgetAlertThreshold(percent: Int) {
         context.dataStore.edit { it[Keys.BUDGET_ALERT_THRESHOLD] = percent.coerceIn(50, 100) }
+    }
+
+    suspend fun addKeptDuplicatePairs(keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        context.dataStore.edit { it[Keys.KEPT_DUPLICATE_PAIRS] = it[Keys.KEPT_DUPLICATE_PAIRS].orEmpty() + keys }
+    }
+
+    suspend fun removeKeptDuplicatePairs(keys: Collection<String>) {
+        context.dataStore.edit { it[Keys.KEPT_DUPLICATE_PAIRS] = it[Keys.KEPT_DUPLICATE_PAIRS].orEmpty() - keys.toSet() }
+    }
+
+    suspend fun setAiFeaturesEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AI_FEATURES_ENABLED] = enabled }
+    }
+
+    suspend fun setAiWebSearchEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AI_WEB_SEARCH_ENABLED] = enabled }
+    }
+
+    /** Answers of the setup wizard's AI step, stored in one go. */
+    suspend fun setAiChoices(aiEnabled: Boolean, webSearchEnabled: Boolean, tariffCheckEnabled: Boolean) {
+        context.dataStore.edit {
+            it[Keys.AI_FEATURES_ENABLED] = aiEnabled
+            it[Keys.AI_WEB_SEARCH_ENABLED] = aiEnabled && webSearchEnabled
+            it[Keys.AUTO_MERCHANT_LOOKUP_ENABLED] = aiEnabled && webSearchEnabled
+            it[Keys.TARIFF_CHECK_ENABLED] = aiEnabled && tariffCheckEnabled
+        }
     }
 
     suspend fun setTariffCheckEnabled(enabled: Boolean) {

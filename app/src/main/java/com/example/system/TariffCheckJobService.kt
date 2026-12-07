@@ -50,7 +50,7 @@ class TariffCheckJobService : JobService() {
                 }
 
                 // 2. Monthly AI tariff check (throttled to at most once every 30 days)
-                if (!settings.tariffCheckEnabled) {
+                if (!settings.tariffCheckEnabled || !settings.aiFeaturesEnabled) {
                     return@launch // jobFinished() is called exactly once in finally
                 }
                 val nowMillis = System.currentTimeMillis()
@@ -70,7 +70,7 @@ class TariffCheckJobService : JobService() {
                     return@launch // jobFinished() is called exactly once in finally
                 }
 
-                val ai = FinanceAiService { prefs.getSettingsOnce().geminiApiKey }
+                val ai = FinanceAiService.fromPreferences(prefs)
                 if (!ai.isAiConfigured()) {
                     return@launch
                 }
@@ -100,7 +100,11 @@ class TariffCheckJobService : JobService() {
                         NotificationHelper.showTariffSavingsNotification(
                             context = applicationContext,
                             title = "Sparpotenzial bei deinen Verträgen gefunden",
-                            message = "Bis zu ${CurrencyUtils.formatEuro(totalMonthlySave)}/Monat bei ${cheaper.size} Vertrag/Verträgen sparen."
+                            message = if (settings.appLockEnabled) {
+                                "Bei ${cheaper.size} Vertrag/Verträgen gibt es günstigere Tarife. Details siehst du in FinTrack."
+                            } else {
+                                "Bis zu ${CurrencyUtils.formatEuro(totalMonthlySave)}/Monat bei ${cheaper.size} Vertrag/Verträgen sparen."
+                            }
                         )
                     }
                 }.onFailure { err ->
@@ -134,10 +138,15 @@ class TariffCheckJobService : JobService() {
             // Runs daily so local contract cancellation deadlines (14d / 3d) are caught reliably;
             // the AI tariff check inside throttles itself to once every 30 days.
             val pending = scheduler.getPendingJob(TARIFF_JOB_ID)
-            if (pending != null && pending.isPersisted && pending.intervalMillis == ONE_DAY_MILLIS) return
+            @Suppress("DEPRECATION")
+            if (pending != null && pending.isPersisted && pending.intervalMillis == ONE_DAY_MILLIS &&
+                pending.networkType == JobInfo.NETWORK_TYPE_ANY
+            ) return
             val component = ComponentName(context, TariffCheckJobService::class.java)
             val jobInfo = JobInfo.Builder(TARIFF_JOB_ID, component)
                 .setPeriodic(ONE_DAY_MILLIS)
+                // The AI tariff check needs the network; without a connection the run would only fail.
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .apply {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         setRequiresBatteryNotLow(true)

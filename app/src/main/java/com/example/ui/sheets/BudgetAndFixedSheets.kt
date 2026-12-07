@@ -862,6 +862,7 @@ fun FixedItemEditDialog(
         isContract: Boolean,
         providerName: String,
         cancellationDays: Int,
+        cancellationMonths: Int,
         contractEndDate: String,
         startYearMonthInput: String,
         tariffDetails: String,
@@ -901,8 +902,13 @@ fun FixedItemEditDialog(
     var provider by remember(existing, prefillFromContract) {
         mutableStateOf(existing?.providerName ?: prefillFromContract?.providerName.orEmpty())
     }
+    // Notice period in months ("3 Monate zum Laufzeitende") or in days; the same field holds the number
+    var noticeInMonths by remember(existing, prefillFromContract) { mutableStateOf((existing?.cancellationNoticeMonths ?: 0) > 0) }
     var noticeDaysText by remember(existing, prefillFromContract) {
-        mutableStateOf((existing?.cancellationNoticeDays ?: prefillFromContract?.cancellationNoticeDays ?: 30).toString())
+        mutableStateOf(
+            (existing?.cancellationNoticeMonths?.takeIf { it > 0 }
+                ?: existing?.cancellationNoticeDays ?: prefillFromContract?.cancellationNoticeDays ?: 30).toString()
+        )
     }
     var endDate by remember(existing, prefillFromContract) {
         mutableStateOf(existing?.contractEndDate ?: prefillFromContract?.contractEndDate.orEmpty())
@@ -1107,7 +1113,7 @@ fun FixedItemEditDialog(
                             OutlinedTextField(
                                 value = noticeDaysText,
                                 onValueChange = { noticeDaysText = it.filter { ch -> ch.isDigit() } },
-                                label = { Text("Kündigungsfrist (Tage)") },
+                                label = { Text(if (noticeInMonths) "Kündigungsfrist (Monate)" else "Kündigungsfrist (Tage)") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
@@ -1122,11 +1128,25 @@ fun FixedItemEditDialog(
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = !noticeInMonths,
+                                onClick = { noticeInMonths = false },
+                                label = { Text("Frist in Tagen") }
+                            )
+                            FilterChip(
+                                selected = noticeInMonths,
+                                onClick = { noticeInMonths = true },
+                                label = { Text("Frist in Monaten") },
+                                modifier = Modifier.testTag("fixed_notice_months_chip")
+                            )
+                        }
                         Text(
                             text = if (endInvalid) {
                                 "„Laufzeit bis“ nicht als Datum erkannt – wird bei der Planung ignoriert (Format MM.JJJJ)."
                             } else {
-                                "Nach „Laufzeit bis“ wird der Vertrag nicht mehr eingeplant. Verlängert er sich automatisch, Feld leer lassen."
+                                "„Laufzeit bis“ ist das Ende der aktuellen Laufzeit, daraus berechnet der Kündigungswecker die Frist. " +
+                                    "Ohne Kündigung läuft der Vertrag danach weiter und bleibt eingeplant."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (endInvalid) ext.negative else MaterialTheme.colorScheme.onSurfaceVariant
@@ -1192,7 +1212,8 @@ fun FixedItemEditDialog(
                                     accountId,
                                     isContract,
                                     provider,
-                                    noticeDaysText.toIntOrNull() ?: 30,
+                                    if (noticeInMonths) 0 else noticeDaysText.toIntOrNull() ?: 30,
+                                    if (noticeInMonths) (noticeDaysText.toIntOrNull() ?: 0).coerceIn(0, 36) else 0,
                                     // "Laufzeit bis" only applies to contracts
                                     if (type == FixedItemType.EXPENSE && isContract) endDate else "",
                                     startText,

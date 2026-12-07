@@ -1,21 +1,17 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
+# FinTrack R8 rules for the minified release build.
 #
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Nothing else is needed at the moment (R8 reports no missing classes):
+# - Manifest components (MainActivity, JobServices, NotificationListenerService, widget provider,
+#   FileProvider) are kept by AAPT2's generated rules.
+# - Room, DataStore, Compose and Firebase AI ship their own consumer rules (firebase-ai keeps
+#   com.google.firebase.ai.type.** and .common.**); Room keeps the generated AppDatabase_Impl.
+# - org.json is part of the Android framework; all JSON keys are string literals, no reflection.
+# - BiometricLockHelper calls FingerprintManager reflectively, a framework class R8 never renames.
+# - Enum valueOf()/values() (stored settings) are kept by proguard-android-optimize.txt.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Readable stack traces in the in-app error log and in crash reports.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
-
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Error messages shown to the user include exception.javaClass.simpleName; keep those names readable.
+-keepnames class * extends java.lang.Throwable

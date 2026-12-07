@@ -303,7 +303,7 @@ fun ForecastScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Button(
+                        if (state.settings.aiFeaturesEnabled) Button(
                             onClick = onUploadContract,
                             enabled = !aiState.isAnalyzingContract,
                             modifier = Modifier

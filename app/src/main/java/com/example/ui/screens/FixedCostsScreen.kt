@@ -328,7 +328,9 @@ private fun FixedItemCard(
                     } else {
                         append("Monatlich am ${item.dayOfMonth}.")
                     }
-                    if (item.isContract && item.cancellationNoticeDays > 0) {
+                    if (item.isContract && item.cancellationNoticeMonths > 0) {
+                        append(" · Frist ${item.cancellationNoticeMonths} Mon.")
+                    } else if (item.isContract && item.cancellationNoticeDays > 0) {
                         append(" · Frist ${item.cancellationNoticeDays} T.")
                     }
                     if (item.startYearMonth.isNotBlank() && item.startYearMonth > activeYm) {
@@ -336,8 +338,10 @@ private fun FixedItemCard(
                     }
                     if (item.contractEndDate.isNotBlank()) {
                         val endYm = FinanceCalculator.contractEndYearMonth(item)
-                        if (endYm != null && endYm < activeYm) {
-                            append(" · abgelaufen ${item.contractEndDate} – wird nicht mehr eingeplant (verlängert? Laufzeit anpassen)")
+                        if (endYm != null && endYm < activeYm && item.isContract && !item.isCancelled) {
+                            append(" · Laufzeit ${item.contractEndDate} vorbei, läuft ohne Kündigung weiter")
+                        } else if (endYm != null && endYm < activeYm) {
+                            append(" · beendet ${item.contractEndDate} – wird nicht mehr eingeplant")
                         } else {
                             append(" · bis ${item.contractEndDate}")
                         }

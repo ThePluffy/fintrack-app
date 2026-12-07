@@ -253,8 +253,7 @@ class BankSyncManager(
             usable.filter { it.key !in account.seen && it.tx.counterparty.isBlank() && it.tx.purpose.isBlank() }.forEach {
                 AppErrorLogger.logError(
                     "PayPal-Sync (Hinweis)",
-                    "Buchung ohne Text, Typ „${it.tx.typeLabel.ifBlank { "leer" }}“",
-                    details = "Tag ${it.dateKey}, ${it.tx.signedCents} Cent"
+                    "Buchung ohne Text, Typ „${it.tx.typeLabel.ifBlank { "leer" }}“"
                 )
             }
         }
@@ -393,15 +392,15 @@ class BankSyncManager(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            AppErrorLogger.logError("Kontostand (${account.label})", germanMessage(e))
+            AppErrorLogger.logError("Kontostand (Bankverbindung)", germanMessage(e))
             return
         } ?: run {
-            AppErrorLogger.logError("Kontostand (${account.label})", "Die Bank meldet keinen Kontostand")
+            AppErrorLogger.logError("Kontostand (Bankverbindung)", "Die Bank meldet keinen Kontostand")
             return
         }
         if (balance.type !in EnableBankingClient.BOOKED_BALANCE_TYPES) {
             // e.g. PayPal: only an available balance – fine without credit line, but worth knowing when checking
-            AppErrorLogger.logError("Kontostand (${account.label}, Hinweis)", "Kein gebuchter Saldo, verwendet: ${balance.type.ifBlank { "ohne Typ" }}")
+            AppErrorLogger.logError("Kontostand (Bankverbindung, Hinweis)", "Kein gebuchter Saldo, verwendet: ${balance.type.ifBlank { "ohne Typ" }}")
         }
         if (balance.currency.isNotBlank() && account.currency.isNotBlank() && !balance.currency.equals(account.currency, ignoreCase = true)) return
         val fetchedAt = now()
