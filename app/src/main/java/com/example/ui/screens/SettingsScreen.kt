@@ -156,6 +156,7 @@ fun SettingsScreen(
     onSetHideWidgetAmountsWhenLocked: (Boolean) -> Unit = {},
     onSetSavingsGoalsEnabled: (Boolean) -> Unit,
     onSetGeminiApiKey: (String) -> Unit = {},
+    onSetAutoMerchantLookupEnabled: (Boolean) -> Unit = {},
     onRestartOnboarding: () -> Unit = {},
     onSetLiveCaptureEnabled: (Boolean) -> Unit = {},
     onSetLiveCaptureBankAccount: (String, Long?) -> Unit = { _, _ -> },
@@ -185,6 +186,7 @@ fun SettingsScreen(
     onRemoveDuplicateTransactions: () -> Unit = {},
     onDeleteTransactionsOnly: () -> Unit,
     onDeleteEverything: () -> Unit,
+    onResetAppCompletely: () -> Unit = {},
     bankState: BankUiState = BankUiState(),
     bankActions: BankActions = BankActions()
 ) {
@@ -256,6 +258,7 @@ fun SettingsScreen(
                 onSetHideWidgetAmountsWhenLocked = onSetHideWidgetAmountsWhenLocked,
                 onSetSavingsGoalsEnabled = onSetSavingsGoalsEnabled,
                 onSetGeminiApiKey = onSetGeminiApiKey,
+                onSetAutoMerchantLookupEnabled = onSetAutoMerchantLookupEnabled,
                 onLoadBudgetSuggestions = onLoadBudgetSuggestions,
                 onAdoptBudgetSuggestionEditable = onAdoptBudgetSuggestionEditable,
                 onRunInsuranceAndTariffCheck = onRunInsuranceAndTariffCheck,
@@ -339,7 +342,8 @@ fun SettingsScreen(
                     duplicateCount = duplicateCount,
                     onRemoveDuplicateTransactions = onRemoveDuplicateTransactions,
                     onDeleteTransactionsOnly = onDeleteTransactionsOnly,
-                    onDeleteEverything = onDeleteEverything
+                    onDeleteEverything = onDeleteEverything,
+                    onResetAppCompletely = onResetAppCompletely
                 )
             }
 
@@ -370,6 +374,7 @@ private fun SettingsMainContent(
     onSetHideWidgetAmountsWhenLocked: (Boolean) -> Unit = {},
     onSetSavingsGoalsEnabled: (Boolean) -> Unit,
     onSetGeminiApiKey: (String) -> Unit,
+    onSetAutoMerchantLookupEnabled: (Boolean) -> Unit,
     onLoadBudgetSuggestions: () -> Unit,
     onAdoptBudgetSuggestionEditable: (AiBudgetSuggestion) -> Unit,
     onRunInsuranceAndTariffCheck: () -> Unit,
@@ -709,7 +714,8 @@ private fun SettingsMainContent(
         item {
             val keyContext = LocalContext.current
             val envKeyActive = remember { BuildConfig.GEMINI_API_KEY.trim().trim('"').isNotBlank() }
-            val keyFieldState = remember(settings.geminiApiKey) { TextFieldState(settings.geminiApiKey) }
+            // Never pre-filled with the stored key: even hidden, the field's text is readable by accessibility services
+            val keyFieldState = remember { TextFieldState() }
             var showKey by remember { mutableStateOf(false) }
             val hasStoredKey = settings.geminiApiKey.isNotBlank()
             val currentInput = keyFieldState.text.toString()
@@ -735,7 +741,7 @@ private fun SettingsMainContent(
                         envKeyActive ->
                             "Aktiv: Gemini API Key aus lokaler Debug-.env-Konfiguration."
                         else ->
-                            "Erforderlich für KI-Funktionen (Beleg-Scan, Vertrags-Upload, Tarif-Check & KI-Vorschläge): Kostenloser eigener Key von Google AI Studio. Wird ausschließlich lokal auf diesem Gerät gespeichert."
+                            "Erforderlich für KI-Funktionen (Beleg-Scan, Vertrags-Upload, Tarif-Check & KI-Vorschläge): Kostenloser eigener Key von Google AI Studio. Wird nur auf diesem Gerät gespeichert, verschlüsselt mit dem Android Keystore."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (hasStoredKey || envKeyActive) ext.positive else MaterialTheme.colorScheme.onSurfaceVariant
@@ -760,7 +766,9 @@ private fun SettingsMainContent(
                 Spacer(Modifier.height(10.dp))
                 OutlinedSecureTextField(
                     state = keyFieldState,
-                    label = { Text("Gemini API Key (AIza… / AQ.…)") },
+                    label = {
+                        Text(if (hasStoredKey) "Neuen Key eingeben (ersetzt den gespeicherten)" else "Gemini API Key (AIza… / AQ.…)")
+                    },
                     textObfuscationMode = if (showKey) {
                         TextObfuscationMode.Visible
                     } else {
@@ -784,8 +792,11 @@ private fun SettingsMainContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilledTonalButton(
-                        onClick = { onSetGeminiApiKey(currentInput) },
-                        enabled = (currentInput.trim() != settings.geminiApiKey.trim()) && currentInput.isNotBlank(),
+                        onClick = {
+                            onSetGeminiApiKey(currentInput)
+                            keyFieldState.clearText()
+                        },
+                        enabled = currentInput.isNotBlank(),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("settings_save_gemini_key_btn")
@@ -803,6 +814,28 @@ private fun SettingsMainContent(
                             Text("Entfernen")
                         }
                     }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Automatische KI-Händlersuche", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Sucht unbekannte Händler nach CSV-Import, erstem Bankabruf und bei Live-Buchungen selbst " +
+                                "(mit Google-Suche). Dabei gehen Händlername und Verwendungszweck an Google. " +
+                                "Aus: Du ordnest selbst zu oder tippst im Buchungsdialog auf „Kategorie erkennen“.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.autoMerchantLookupEnabled,
+                        onCheckedChange = onSetAutoMerchantLookupEnabled,
+                        modifier = Modifier.testTag("settings_auto_merchant_lookup_switch")
+                    )
                 }
             }
         }
@@ -1059,7 +1092,7 @@ private fun SettingsMainContent(
                 SettingsNavRow(
                     icon = Icons.Rounded.Info,
                     title = "Hilfe, Anleitung & Datenschutz",
-                    subtitle = "Schnellstart, CSV-/Bank-Import, KI-Einrichtung & rechtliche Hinweise",
+                    subtitle = "Alle Tabs erklärt, Bank & Live-Erfassung, KI, Backup & Datenschutz",
                     testTag = "settings_open_help_privacy",
                     onClick = { onNavigateSub(SettingsSubRoute.HELP_AND_PRIVACY) }
                 )
@@ -1478,10 +1511,11 @@ private fun DeleteDataSubscreen(
     duplicateCount: Int,
     onRemoveDuplicateTransactions: () -> Unit,
     onDeleteTransactionsOnly: () -> Unit,
-    onDeleteEverything: () -> Unit
+    onDeleteEverything: () -> Unit,
+    onResetAppCompletely: () -> Unit
 ) {
     val ext = LocalFinanceColors.current
-    var confirmMode by remember { mutableStateOf<String?>(null) } // "TX" or "ALL"
+    var confirmMode by remember { mutableStateOf<String?>(null) } // "TX", "ALL" or "RESET"
 
     Column(
         modifier = modifier
@@ -1541,7 +1575,7 @@ private fun DeleteDataSubscreen(
             Text("Alles löschen & zurücksetzen", style = MaterialTheme.typography.titleMedium, color = ext.negative)
             Spacer(Modifier.height(4.dp))
             Text(
-                "Löscht sämtliche Buchungen, Budgets, Fixkosten, Händler-Regeln, Konten und Profildaten und setzt FinTrack auf den Auslieferungszustand zurück.",
+                "Löscht sämtliche Buchungen, Budgets, Fixkosten, Händler-Regeln, Konten und Profildaten. Einstellungen, Gemini API Key, Bankzugang und Fehler-Protokoll bleiben – dafür gibt es „App komplett zurücksetzen“.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1556,29 +1590,62 @@ private fun DeleteDataSubscreen(
                 Text("Alles vollständig löschen")
             }
         }
+
+        FinanceCard {
+            Text("App komplett zurücksetzen", style = MaterialTheme.typography.titleMedium, color = ext.negative)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Wie neu installiert: löscht alle Daten und zusätzlich alle Einstellungen, den Gemini API Key, den Enable-Banking-Zugang (Bankverbindungen werden beendet) und das Fehler-Protokoll. Nicht rückgängig zu machen – vorher ggf. ein JSON-Backup erstellen.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = { confirmMode = "RESET" },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = ext.negative),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("reset_app_completely_btn")
+            ) {
+                Text("App komplett zurücksetzen")
+            }
+        }
     }
 
     confirmMode?.let { mode ->
         AlertDialog(
             onDismissRequest = { confirmMode = null },
             title = {
-                Text(if (mode == "TX") "Alle Buchungen löschen?" else "Wirklich alles löschen?")
+                Text(
+                    when (mode) {
+                        "TX" -> "Alle Buchungen löschen?"
+                        "RESET" -> "App komplett zurücksetzen?"
+                        else -> "Wirklich alles löschen?"
+                    }
+                )
             },
             text = {
                 Text(
-                    if (mode == "TX") "Alle Buchungen werden entfernt. Du kannst diese Aktion direkt danach über „Rückgängig“ wiederherstellen."
-                    else "Alle deine lokalen Daten werden zurückgesetzt. Über „Rückgängig“ kannst du den Schritt direkt danach noch rückgängig machen."
+                    when (mode) {
+                        "TX" -> "Alle Buchungen werden entfernt. Du kannst diese Aktion direkt danach über „Rückgängig“ wiederherstellen."
+                        "RESET" -> "Alle Daten, Einstellungen, der Gemini API Key, der Bankzugang und das Fehler-Protokoll werden gelöscht. Das kann nicht rückgängig gemacht werden. Den Zugriff auf Benachrichtigungen (Live-Erfassung) entziehst du bei Bedarf in den Android-Einstellungen."
+                        else -> "Alle deine lokalen Daten werden zurückgesetzt. Über „Rückgängig“ kannst du den Schritt direkt danach noch rückgängig machen."
+                    }
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        if (mode == "TX") onDeleteTransactionsOnly() else onDeleteEverything()
+                        when (mode) {
+                            "TX" -> onDeleteTransactionsOnly()
+                            "RESET" -> onResetAppCompletely()
+                            else -> onDeleteEverything()
+                        }
                         confirmMode = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = ext.negative)
                 ) {
-                    Text("Löschen")
+                    Text(if (mode == "RESET") "Zurücksetzen" else "Löschen")
                 }
             },
             dismissButton = {
@@ -1900,6 +1967,162 @@ private fun ErrorLogsSubscreen(
     }
 }
 
+/** One card of the in-app guide: a title and its bullet points (a single entry is shown as a plain paragraph). */
+private data class HelpSection(val title: String, val bullets: List<String>)
+
+private val helpSections = listOf(
+    HelpSection(
+        "Erste Schritte",
+        listOf(
+            "Beim ersten Start führt dich der Einrichtungs-Assistent durch Konten sowie Einkommen & Miete. Über den Button oben startest du ihn jederzeit erneut.",
+            "Konten legst du im Tab „Prognose“ unter „Vermögen & Konten“ (+) mit dem aktuellen Kontostand an: Girokonto, Depot / Tagesgeld, Wallet / PayPal oder Bargeld.",
+            "Buchungen kommen auf fünf Wegen in die App: von Hand („Neue Buchung“), per Beleg-Scan (KI), per CSV-Import, per automatischem Bankabruf oder per Live-Erfassung aus den Benachrichtigungen deiner Bank-App.",
+            "Die Einstellungen öffnest du über das Zahnrad oben rechts. Erscheint daneben der Pfeil „Rückgängig“, machst du damit die letzte Änderung rückgängig.",
+            "Schnellzugriff ohne App-Start: das Homescreen-Widget (verfügbarer Betrag, „+ Buchung“, „Beleg-Scan“) und die App-Shortcuts beim langen Drücken des App-Symbols."
+        )
+    ),
+    HelpSection(
+        "Übersicht",
+        listOf(
+            "Oben steht, was dir in diesem Monat nach Fixkosten und Budgets noch frei bleibt, samt „≈ X / Tag frei“. Gibt es mehrere Monate, wechselst du über die Monatsauswahl.",
+            "„Einnahmen“, „Fixkosten“ und „Gesamtvermögen“ führen per Tippen zum passenden Tab.",
+            "Kündigungswecker: Läuft eine Kündigungsfrist bald ab, erscheint eine Karte mit „Ist gekündigt“ und „Behalten / Verlängert“.",
+            "„Offene Auslagen“ zeigt, wer dir noch Geld schuldet. Einen passenden Zahlungseingang verknüpfst du direkt mit „Verknüpfen“.",
+            "„Monatsverteilung“: Ein Tipp auf ein Segment zeigt die Buchungen dieser Kategorie.",
+            "Prüfkarten fragen nach, wenn FinTrack unsicher ist: „PayPal-Abbuchungen prüfen“, „PayPal-Rückbuchungen prüfen“ und „Versteckte Umbuchungen prüfen“.",
+            "„Vertrags- & Sparhinweise“ zeigen günstigere Tarife. Mit „Mein Tarif ist besser“ hältst du fest, was bei einem Wechsel wegfallen würde.",
+            "Schnellaktionen: „Buchung“, „Beleg-Scan“, „CSV-Import“ und „Planer“."
+        )
+    ),
+    HelpSection(
+        "Budgets & Freies Geld",
+        listOf(
+            "Monatsbudgets steuern laufende Ausgaben (z. B. Lebensmittel), Jahresbudgets größere Posten (z. B. Urlaub). Beim Anlegen kannst du direkt eine neue Kategorie erstellen.",
+            "Die Kopfkarte zeigt, ob deine Budgets das freie Geld über- oder unterplanen.",
+            "„Freies Geld“ ist dein Jahrespool aus Jahres-Einnahmen (z. B. Zinsen) und dem Budget-Guthaben am Monatsende. Mit „Teil umlegen“ verschiebst du Geld auf ein Budget, mit „Monat sparen“ legst du es fest zurück.",
+            "Sparziele erscheinen, sobald du in den Einstellungen „Sparziele anzeigen“ einschaltest.",
+            "Budget-Warnungen melden sich ab einem einstellbaren Verbrauch (60–95 %) und wenn ein Budget überzogen ist."
+        )
+    ),
+    HelpSection(
+        "Fixkosten & Verträge",
+        listOf(
+            "Unter „Einnahmen“ und „Ausgaben & Verträge“ trägst du feste Posten ein: monatlich, vierteljährlich, halbjährlich oder jährlich. Nicht-monatliche Posten werden auf den Monat heruntergerechnet.",
+            "Posten mit „Vertrag / Abo“ bekommen Kündigungsfrist und Laufzeit. Der Kündigungswecker erinnert 7, 14 oder 30 Tage und nochmals 3 Tage vor dem letzten Kündigungstag.",
+            "Verträge kannst du auch per „Vertrag hochladen (PDF / Foto)“ auslesen lassen (KI).",
+            "Mit deinen individuellen Tarifdaten und „Günstigster Tarif für mich“ vermeidest du unpassende Wechselvorschläge.",
+            "Ein Tipp auf einen Posten springt zu seiner letzten Buchung."
+        )
+    ),
+    HelpSection(
+        "Buchungen",
+        listOf(
+            "Filter: „Ungeprüft“, Ausgaben, Einnahmen, Rückzahlungen, Umbuchungen und Fixposten. Dazu kommen Suche, Sortierung sowie Konto- und Kategoriefilter.",
+            "„Ausstehende Buchungen“ sind geplante Fixposten, die von der Bank noch nicht bestätigt wurden.",
+            "Das ⋮-Menü einer Buchung bietet „Auslage / Teilen“, „Als Rückzahlung markieren“, „Kategorie ändern“, „Bearbeiten“, „Verstecken“ und „Löschen“.",
+            "Auslagen: Teile gemeinsame Ausgaben mit „: 2“, „: 3“, „: 4“ oder „100 % Auslage“. Dein Kontostand bleibt auf den Cent genau, dein Budget zählt nur deinen Anteil. Zahlt jemand zurück, verknüpfst du den Eingang oder hakst die Auslage ab.",
+            "Rückzahlungen (Retouren, Erstattungen) werden mit der ursprünglichen Ausgabe verrechnet. Du wählst, in welchem Monat sie zählen.",
+            "Im Bearbeiten-Dialog: „Kategorie für diesen Anbieter merken“, Kosten aufs Jahr oder einen variablen Zeitraum verteilen, „Nachzahlung – auf mehrere Monate verteilen“ für Einnahmen und „Teil einer Buchung ändern / aufteilen“ (z. B. beim Einkauf Bargeld abgehoben).",
+            "Bargeld: Umbuchung „Geld abheben (→ Bargeld)“ oder „Bargeld → Konto“. Das Bargeld-Konto wird bei Bedarf automatisch angelegt.",
+            "Versteckte Buchungen zählen nicht zum Saldo. Du holst sie unter „Einstellungen → Versteckte Buchungen“ zurück."
+        )
+    ),
+    HelpSection(
+        "Prognose & Was-wäre-wenn-Planer",
+        listOf(
+            "„Vermögen & Konten“ zeigt alle Konten und dein Gesamtvermögen.",
+            "„Kontostände übernehmen“ (Symbol neben der Überschrift) gleicht die App-Salden mit dem echten Kontostand ab, von der Bank oder von Hand eingegeben. Spätere Buchungen werden darauf aufgerechnet.",
+            "Beim Löschen eines Kontos verschiebst du seine Buchungen mit „Umbuchen & löschen“ auf ein anderes Konto.",
+            "Trends der letzten 6 Monate, Prognose für den Monat und Jahresübersicht mit Überschuss oder Fehlbetrag.",
+            "„Versicherungscheck & Lebenssituation“: Verträge hochladen, Lebenssituations-Profil pflegen und Verträge als Fixposten übernehmen.",
+            "Der „Was-wäre-wenn-Planer“ simuliert neue Fixkosten, Einnahmen und Budgets (auch geteilt, z. B. : 2) und zeigt den Verlauf über 3 bis 24 Monate. Deine echten Daten bleiben dabei unverändert."
+        )
+    ),
+    HelpSection(
+        "Umbuchungen & PayPal",
+        listOf(
+            "Überweisungen zwischen deinen eigenen Konten werden als Umbuchung zusammengeführt und zählen weder als Ausgabe noch als Einnahme.",
+            "Importierst du Girokonto und PayPal, fragt „PayPal-Abbuchungen prüfen“ nach, ob ein Einkauf schon im PayPal-Konto steht („Umbuchung“) oder als „Ausgabe“ zählt.",
+            "„PayPal-Rückbuchungen prüfen“ und „Versteckte Umbuchungen prüfen“ klären Sonderfälle. Mit „Alle …“ entscheidest du alle Fälle auf einmal."
+        )
+    ),
+    HelpSection(
+        "CSV-Import",
+        listOf(
+            "Über „CSV-Import“ (Übersicht) oder + → „CSV importieren“ (Buchungen) wählst du Zielkonto und Datei. Erkannt werden Commerzbank, PayPal, Trade Republic und allgemeine CSV-Dateien; PDF-Auszüge nicht.",
+            "Doppelte, bereits importierte oder versteckte Buchungen werden übersprungen. Live-Buchungen werden erkannt und mit der Bankbuchung zusammengeführt.",
+            "Unbekannte Händler sucht FinTrack mit KI online (überspringbar). Kategorien und Fixposten-Zuordnungen kannst du als Regeln merken."
+        )
+    ),
+    HelpSection(
+        "Live-Erfassung per Benachrichtigung (optional)",
+        listOf(
+            "Unter „Einstellungen → Bankverbindung & Live-Übertragung“ liest FinTrack auf Wunsch die Push-Benachrichtigungen von 33 Bank-Apps (u. a. Sparkasse, VR Banking, N26, ING, DKB, comdirect, Commerzbank, Trade Republic) und bucht sie sofort.",
+            "Einrichtung: Live-Erfassung einschalten, „Benachrichtigungszugriff in Android freigeben“ und je Bank das Konto wählen. Banken ohne gewähltes Konto bleiben aus. Ist FinTrack in der Android-Liste ausgegraut (ab Android 13), erst „Eingeschränkte Einstellungen zulassen“.",
+            "Gebucht werden Kartenzahlungen, Überweisungen, Zahlungseingänge, Erstattungen, Bargeldabhebungen, Zinsen und Dividenden. Ignoriert werden u. a. abgelehnte und vorgemerkte Zahlungen, TAN- und Sicherheitsmeldungen, reine Kontostandsmeldungen, Wertpapierkäufe und Sparpläne.",
+            "Trade Republic: Eigene Ein- und Auszahlungen werden sofort als Umbuchung zum Referenz-Girokonto gebucht (wählbar, sonst automatisch).",
+            "Kommt dieselbe Buchung später per CSV oder Bankabruf, erkennt FinTrack sie (Bankdatum 1 Tag vor bis 4 Tage nach der Benachrichtigung) und führt beide zusammen.",
+            "TAN-Apps, Wallets und PayPal sind bewusst nicht dabei, damit nichts doppelt gezählt wird."
+        )
+    ),
+    HelpSection(
+        "Automatischer Bankabruf über Enable Banking (optional)",
+        listOf(
+            "Für private Nutzung mit eigenen Konten kostenlos. Die App hat nur Lesezugriff und kann keine Überweisungen auslösen.",
+            "Einrichtung unter „Bankverbindung“ → „Einmalig einrichten“: 1. im Control Panel von Enable Banking anmelden, 2. Anwendung mit Environment „Production“ anlegen und die angezeigte Redirect-URL eintragen, 3. „Activate by linking accounts“ wählen und deine Konten verknüpfen, 4. „Links erlauben“ (ab Android 12), 5. die .pem-Datei mit „Schlüsseldatei wählen“ auswählen und „Zugang prüfen und speichern“.",
+            "Danach „Bank verbinden“ → „Bankliste laden“, Bank suchen und bei der Bank freigeben. Öffnet sich FinTrack danach nicht von selbst, kopiere die Adresse aus dem Browser in „Adresse aus dem Browser“ und tippe „Freigabe abschließen“.",
+            "Je Bankkonto das Konto in der App wählen und „Erste Buchungen prüfen“. Danach ruft FinTrack beim Öffnen und etwa alle 6 Stunden automatisch ab; „Jetzt abrufen“ holt sofort neue Buchungen.",
+            "Die Freigabe gilt je nach Bank bis zu 180 Tage. Danach „Freigabe erneuern“."
+        )
+    ),
+    HelpSection(
+        "KI-Funktionen mit eigenem Gemini API Key (optional)",
+        listOf(
+            "Alle Kernfunktionen laufen ohne KI. Für die KI brauchst du einen kostenlosen eigenen Key: „Kostenlosen Key holen (aistudio.google.com)“ → „Create API key“ → Key unter „Einstellungen → KI-Verbindung (Gemini API Key)“ einfügen → „Key speichern“.",
+            "Beleg-Scan: Kassenbon fotografieren oder aus der Galerie wählen.",
+            "„Vertrag hochladen (PDF / Foto)“ liest Anbieter, Betrag, Fristen und Tarifdaten aus.",
+            "„Versicherungs- & Tarif-Check“ prüft deine Verträge passend zu deinem Lebenssituations-Profil. „Monatlich automatisch prüfen“ ist standardmäßig an und meldet günstigere Tarife.",
+            "Händlererkennung: „Kategorie erkennen“ im Buchungsdialog. Mit dem Schalter „Automatische KI-Händlersuche“ (standardmäßig aus) sucht FinTrack unbekannte Händler zusätzlich selbst: nach einem CSV-Import, beim ersten Bankabruf und für Live-Buchungen (mit Google-Suche). Gelernte Händler-Regeln haben Vorrang.",
+            "„Budget- & Sparvorschläge“: KI-Empfehlungen, die du vor der Übernahme frei anpassen kannst."
+        )
+    ),
+    HelpSection(
+        "Einstellungen, Sicherheit & Widget",
+        listOf(
+            "„Kategorien verwalten“: anlegen, sortieren („Meistbenutzt nach oben“), umziehen & löschen. „Händler-Regeln verwalten“: Regeln anlegen und auf bestehende Buchungen anwenden.",
+            "„Darstellung, Benachrichtigungen & Optionen“: Farbschema, Budget-Warnungen, Kündigungswecker, Starttag für „Tage übrig“ (nur für den Tage-Zähler, z. B. dein Gehaltstag) und Sparziele.",
+            "„App-Sperre (Biometrie / PIN)“ schützt die App beim Öffnen und sperrt nach über 60 Sekunden im Hintergrund erneut. Optional blendet „Widget-Beträge bei App-Sperre ausblenden“ die Beträge im Widget aus.",
+            "„Fehler-Protokoll (Logs)“: Einträge kopieren, z. B. für eine Fehlermeldung auf GitHub, oder bereinigen."
+        )
+    ),
+    HelpSection(
+        "Backup, Gerätewechsel & Löschen",
+        listOf(
+            "„Backup & Export“: „Komplettes Backup sichern (JSON)“, „Backup wiederherstellen (JSON)“ und „Buchungen als CSV exportieren“.",
+            "Es gibt keine Cloud-Synchronisation. Erstelle deshalb vor jedem Handywechsel ein JSON-Backup.",
+            "Das Backup enthält alle Finanzdaten (Konten, Buchungen, Budgets, Fixkosten, Regeln, Sparziele, Profil), aber keine Einstellungen. Gemini Key, Bankzugang (.pem-Datei, Application ID), Live-Erfassung samt Bank-Zuordnungen, App-Sperre und Optionen richtest du auf dem neuen Gerät neu ein.",
+            "„Daten bereinigen & löschen“: doppelte Buchungen streichen, nur Buchungen löschen oder alle Finanzdaten löschen (direkt danach rückgängig machbar; Gemini Key, Einstellungen und Bankzugang bleiben). „App komplett zurücksetzen“ entfernt zusätzlich Einstellungen, Gemini Key, Bankzugang und Fehler-Protokoll – wie neu installiert und nicht rückgängig zu machen.",
+            "Der Gemini Key ist mit dem Android Keystore verschlüsselt. Bei einer Übertragung von Gerät zu Gerät kann das neue Handy ihn nicht lesen, du gibst ihn dort neu ein."
+        )
+    ),
+    HelpSection(
+        "Datenschutz & lokale Datenspeicherung",
+        listOf(
+            "Offline-First: Alle Daten liegen nur lokal auf deinem Gerät. Es gibt kein Benutzerkonto, keine eigenen Server und kein Tracking.",
+            "Google Gemini (nur mit deinem Key): beim Beleg-Scan das Foto, beim Vertrags-Upload das Dokument und dein Profil, beim Tarif-Check Vertragsdaten und Profil, bei Budgetvorschlägen eine Zusammenfassung deiner Finanzen. Zur Händlererkennung gehen Händlername und Verwendungszweck an Google – automatisch nach Importen und für Live-Buchungen (dann der Text der Benachrichtigung) nur, wenn du „Automatische KI-Händlersuche“ einschaltest.",
+            "Enable Banking (nur mit deinem Zugang): Umsätze und Kontostand werden über api.enablebanking.com von deiner Bank abgerufen.",
+            "Benachrichtigungszugriff: Ausgewertet werden nur Benachrichtigungen der gelisteten Bank-Apps. Alle anderen werden ungelesen verworfen.",
+            "Details stehen in der Datenschutzerklärung (PRIVACY.md) im GitHub-Projekt."
+        )
+    ),
+    HelpSection(
+        "Haftungsausschluss (Keine Beratung)",
+        listOf(
+            "FinTrack dient ausschließlich der unverbindlichen privaten Finanzübersicht. Sämtliche Berechnungen, Prognosen sowie KI-gestützten Vertrags-, Tarif-, Budget- und Versicherungseinschätzungen erfolgen ohne Gewähr und können Fehler enthalten. Sie stellen ausdrücklich keine Finanz-, Anlage-, Steuer-, Rechts- oder Versicherungsberatung dar. Prüfe vor Vertragsabschlüssen, Kündigungen oder Tarifwechseln stets alle Originalunterlagen und Tarifbedingungen eigenverantwortlich."
+        )
+    )
+)
+
 @Composable
 private fun HelpAndPrivacySubscreen(modifier: Modifier, onRestartOnboarding: () -> Unit) {
     LazyColumn(
@@ -1918,87 +2141,18 @@ private fun HelpAndPrivacySubscreen(modifier: Modifier, onRestartOnboarding: () 
             ) { Text("Einrichtungs-Assistent erneut starten") }
         }
 
-        item {
-            FinanceCard {
-                Text("1. Schnellstart & Buchungen erfassen", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "• Konten & Fixkosten: Lege im Tab „Prognose“ deine Konten mit aktuellem Startsaldo und unter „Fixkosten“ wiederkehrende Einnahmen/Ausgaben (Miete, Gehalt, Abos, Versicherungen) an.\n" +
-                        "• Buchungen hinzufügen: Erfasse Ausgaben manuell, per Kassenbon-Foto (Beleg-Scan) oder importiere Kontoauszüge als CSV-Datei.\n" +
-                        "• Trade Republic Live-Übertragung & CSV: Unter „Bankverbindung & Live-Übertragung“ kannst du Trade-Republic-Benachrichtigungen für Zahlungen, Überweisungen, Zinsen & Dividenden live lokal erfassen (Wertpapierkäufe/Sparpläne werden ignoriert). Spätere CSV-Importe erkennen Live-Buchungen auch bei ±4 Tagen Valuta-Differenz duplikatfrei.\n" +
-                        "• Budgets & Jahrespool: Monatsbudgets steuern laufende Ausgaben (z. B. Lebensmittel), Jahresbudgets größere Posten wie Urlaub. Im „Was-wäre-wenn-Planer“ (Tab Übersicht/Prognose) kannst du Szenarien risikofrei durchspielen.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        item {
-            FinanceCard {
-                Text("2. Umbuchungen, PayPal & Rückerstattungen", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "• Eigene Überweisungen: Umbuchungen zwischen deinen eigenen Konten werden erkannt und nicht doppelt als Ausgabe/Einnahme gezählt.\n" +
-                        "• PayPal-Abgleich: Importierst du sowohl dein Girokonto als auch PayPal, fragt FinTrack auf der Übersicht bei offenen PayPal-Lastschriften nach, ob der Einkauf bereits im PayPal-Konto gebucht ist („Umbuchung“ vs. „Ausgabe“).\n" +
-                        "• Rückerstattungen: Retouren kannst du im Buchungs-Menü als „Rückerstattung“ markieren und direkt mit der ursprünglichen Ausgabe verrechnen.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        item {
-            FinanceCard {
-                Text("3. Kostenlose KI-Funktionen einrichten (Optional)", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Alle Kernfunktionen laufen komplett ohne KI. Wenn du Beleg-Scan, Vertrags-PDF-Analyse, KI-Händlererkennung oder Tarif- & Budgetvorschläge nutzen möchtest:\n" +
-                        "1. Öffne aistudio.google.com/apikey mit deinem Google-Konto.\n" +
-                        "2. Tippe auf „Create API key“ (im kostenlosen Tarif verfügbar).\n" +
-                        "3. Kopiere den Schlüssel unter „Einstellungen → KI-Verbindung (Gemini API Key)“ in die App und speichere ihn.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        item {
-            FinanceCard {
-                Text("4. Automatischer Bankabruf (Optional)", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Über „Einstellungen → Bankverbindung“ kannst du Umsätze direkt über Enable Banking abrufen (für private Nutzung mit eigenen Konten kostenlos). Die App besitzt ausschließlich Lesezugriff und kann niemals Überweisungen auslösen. Dein privater .pem-Schlüssel liegt verschlüsselt nur auf diesem Gerät und wird aus Sicherheitsgründen nicht in JSON-Backups exportiert.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        item {
-            FinanceCard {
-                Text("5. Datenschutz & Lokale Datenspeicherung", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "• Offline-First: Deine Konten, Buchungen, Budgets, Kategorien und Profildaten werden ausschließlich lokal auf deinem Gerät gespeichert. Es gibt kein Benutzerkonto, keine eigenen Entwickler-Server und kein Tracking.\n" +
-                        "• Optionale Drittanbieter-Verbindungen: Daten verlassen dein Gerät nur, wenn du aktiv eine optionale Schnittstelle nutzt:\n" +
-                        "  – Google Gemini API (mit deinem eigenen API Key): Überträgt beim Kassenbon-Scan das Foto, beim Vertrags-Upload das Dokument, bei Händlererkennung Name/Verwendungszweck und beim Tarif-/Budget-Check eine Zusammenfassung deiner Verträge/Budgets bzw. Lebenssituation an Google.\n" +
-                        "  – Enable Banking (mit deinem eigenen Zugang): Ruft Kontoumsätze über api.enablebanking.com von deiner Bank ab.\n" +
-                        "• Wichtig für Gerätewechsel: Da keine Cloud-Synchronisation existiert, erstelle vor einem Handywechsel unter „Backup & Export“ ein JSON-Komplettbackup (enthält deine Finanzdaten, jedoch keine API-/Bank-Schlüssel).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        item {
-            FinanceCard {
-                Text("6. Haftungsausschluss (Keine Beratung)", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "FinTrack dient ausschließlich der unverbindlichen privaten Finanzübersicht. Sämtliche Berechnungen, Prognosen sowie KI-gestützten Vertrags-, Tarif-, Budget- und Versicherungseinschätzungen erfolgen ohne Gewähr und können Fehler enthalten. Sie stellen ausdrücklich keine Finanz-, Anlage-, Steuer-, Rechts- oder Versicherungsberatung dar. Prüfe vor Vertragsabschlüssen, Kündigungen oder Tarifwechseln stets alle Originalunterlagen und Tarifbedingungen eigenverantwortlich.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        helpSections.forEachIndexed { index, section ->
+            item {
+                FinanceCard {
+                    Text("${index + 1}. ${section.title}", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = section.bullets.singleOrNull()
+                            ?: section.bullets.joinToString("\n") { "• $it" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }

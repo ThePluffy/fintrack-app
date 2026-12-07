@@ -660,6 +660,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                         onSetHideWidgetAmountsWhenLocked = viewModel::setHideWidgetAmountsWhenLocked,
                         onSetSavingsGoalsEnabled = viewModel::setSavingsGoalsEnabled,
                         onSetGeminiApiKey = viewModel::setGeminiApiKey,
+                        onSetAutoMerchantLookupEnabled = viewModel::setAutoMerchantLookupEnabled,
                         onRestartOnboarding = {
                             settingsInitialSubRoute = SettingsSubRoute.MAIN
                             overlayScreen = ActiveOverlayScreen.NONE
@@ -703,6 +704,11 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                         onRemoveDuplicateTransactions = viewModel::removeDuplicateTransactions,
                         onDeleteTransactionsOnly = viewModel::deleteAllTransactionsOnly,
                         onDeleteEverything = viewModel::deleteEverythingAndReset,
+                        onResetAppCompletely = {
+                            viewModel.resetAppCompletely()
+                            settingsInitialSubRoute = SettingsSubRoute.MAIN
+                            overlayScreen = ActiveOverlayScreen.NONE
+                        },
                         bankState = bankState,
                         bankActions = BankActions(
                             onConfigure = viewModel::configureBankAccess,

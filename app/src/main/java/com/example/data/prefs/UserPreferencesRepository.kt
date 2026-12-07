@@ -1,6 +1,7 @@
 package com.example.data.prefs
 
 import android.content.Context
+import android.util.Base64
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -10,6 +11,9 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.bank.AndroidKeystoreBox
+import com.example.bank.SecretBox
+import com.example.system.AppErrorLogger
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -30,6 +34,11 @@ data class UserSettings(
     val savingsGoalsEnabled: Boolean = true,
     val lastInsuranceCheckMillis: Long = 0L,
     val geminiApiKey: String = "",
+    /**
+     * Unknown merchants are looked up by the AI (with Google Search) on its own: after a CSV import, the first bank
+     * import and for live bookings. Off by default: each lookup sends the merchant name and purpose to Google.
+     */
+    val autoMerchantLookupEnabled: Boolean = false,
     /** Live capture of bank push notifications (all banks; the key predates the multi-bank support). */
     val liveCaptureEnabled: Boolean = false,
     val tradeRepublicAccountId: Long? = null,
@@ -46,7 +55,14 @@ data class UserSettings(
     val onboardingDone: Boolean = false
 )
 
-class UserPreferencesRepository(private val context: Context) {
+class UserPreferencesRepository(
+    private val context: Context,
+    private val secretBox: SecretBox = GeminiKeyBox
+) {
+
+    /** Last decrypted key, so that every settings update doesn't run the Keystore again. */
+    @Volatile
+    private var decryptedKeyCache: Pair<String, String>? = null
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -60,7 +76,10 @@ class UserPreferencesRepository(private val context: Context) {
         val HIDE_WIDGET_AMOUNTS_WHEN_LOCKED = booleanPreferencesKey("hide_widget_amounts_when_locked")
         val SAVINGS_GOALS_ENABLED = booleanPreferencesKey("savings_goals_enabled")
         val LAST_INSURANCE_CHECK_MILLIS = longPreferencesKey("last_insurance_check_millis")
+        /** Plain key of older versions; only read for the migration to [GEMINI_API_KEY_ENCRYPTED]. */
         val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
+        val GEMINI_API_KEY_ENCRYPTED = stringPreferencesKey("gemini_api_key_encrypted")
+        val AUTO_MERCHANT_LOOKUP_ENABLED = booleanPreferencesKey("auto_merchant_lookup_enabled")
         val MERCHANT_NAMES_VERSION = intPreferencesKey("merchant_names_version")
         val LIVE_CAPTURE_REPAIR_VERSION = intPreferencesKey("live_capture_repair_version")
         val NOTIFIED_BUDGET_ALERTS = stringSetPreferencesKey("notified_budget_alerts")
@@ -92,7 +111,8 @@ class UserPreferencesRepository(private val context: Context) {
             hideWidgetAmountsWhenLocked = prefs[Keys.HIDE_WIDGET_AMOUNTS_WHEN_LOCKED] ?: false,
             savingsGoalsEnabled = prefs[Keys.SAVINGS_GOALS_ENABLED] ?: true,
             lastInsuranceCheckMillis = prefs[Keys.LAST_INSURANCE_CHECK_MILLIS] ?: 0L,
-            geminiApiKey = prefs[Keys.GEMINI_API_KEY].orEmpty(),
+            geminiApiKey = readGeminiApiKey(prefs),
+            autoMerchantLookupEnabled = prefs[Keys.AUTO_MERCHANT_LOOKUP_ENABLED] ?: false,
             liveCaptureEnabled = prefs[Keys.TR_LIVE_SYNC_ENABLED] ?: false,
             tradeRepublicAccountId = prefs[Keys.TR_ACCOUNT_ID]?.takeIf { it > 0L },
             tradeRepublicReferenceAccountId = prefs[Keys.TR_REFERENCE_ACCOUNT_ID]?.takeIf { it > 0L },
@@ -163,15 +183,65 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.LAST_INSURANCE_CHECK_MILLIS] = millis }
     }
 
+    /** Stores the key encrypted with the Android Keystore; throws if the Keystore can't encrypt. */
     suspend fun setGeminiApiKey(apiKey: String) {
         val cleaned = apiKey.trim()
+        val encrypted = if (cleaned.isEmpty()) null else encryptSecret(secretBox, cleaned)
         context.dataStore.edit { prefs ->
-            if (cleaned.isEmpty()) {
-                prefs.remove(Keys.GEMINI_API_KEY)
+            prefs.remove(Keys.GEMINI_API_KEY)
+            if (encrypted == null) {
+                prefs.remove(Keys.GEMINI_API_KEY_ENCRYPTED)
             } else {
-                prefs[Keys.GEMINI_API_KEY] = cleaned
+                prefs[Keys.GEMINI_API_KEY_ENCRYPTED] = encrypted
             }
         }
+    }
+
+    /**
+     * Run once at app start: encrypts a plain key stored by an older version (until that works, the plain key keeps
+     * being used) and removes an encrypted key this device can't read – e.g. after a device-to-device transfer the
+     * Keystore key stays on the old phone, so the key has to be entered again.
+     */
+    suspend fun prepareGeminiApiKey() {
+        val prefs = context.dataStore.data.first()
+        val encrypted = prefs[Keys.GEMINI_API_KEY_ENCRYPTED]
+        val plain = prefs[Keys.GEMINI_API_KEY]?.trim()
+        try {
+            if (encrypted != null) {
+                runCatching { decryptSecret(secretBox, encrypted) }.onFailure { e ->
+                    context.dataStore.edit { it.remove(Keys.GEMINI_API_KEY_ENCRYPTED) }
+                    AppErrorLogger.logError(
+                        "Einstellungen",
+                        "Gespeicherter Gemini API Key ist auf diesem Gerät nicht lesbar und wurde entfernt, bitte neu eingeben.",
+                        e
+                    )
+                }
+            } else if (plain != null) {
+                setGeminiApiKey(plain)
+            }
+        } catch (e: Exception) {
+            AppErrorLogger.logError("Einstellungen", "Gemini API Key konnte nicht verschlüsselt werden.", e)
+        }
+    }
+
+    private fun readGeminiApiKey(prefs: Preferences): String {
+        val encrypted = prefs[Keys.GEMINI_API_KEY_ENCRYPTED]
+            ?: return prefs[Keys.GEMINI_API_KEY].orEmpty().trim()
+        decryptedKeyCache?.let { (cachedEncrypted, plain) -> if (cachedEncrypted == encrypted) return plain }
+        // Unreadable (see prepareGeminiApiKey): counts as "no key" instead of breaking the settings
+        val plain = runCatching { decryptSecret(secretBox, encrypted) }.getOrDefault("")
+        decryptedKeyCache = encrypted to plain
+        return plain
+    }
+
+    suspend fun setAutoMerchantLookupEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_MERCHANT_LOOKUP_ENABLED] = enabled }
+    }
+
+    /** Removes every setting including the Gemini API Key, as after a fresh install. */
+    suspend fun clearAll() {
+        context.dataStore.edit { it.clear() }
+        decryptedKeyCache = null
     }
 
     suspend fun setLiveCaptureEnabled(enabled: Boolean) {
@@ -290,6 +360,14 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     companion object {
+        private val GeminiKeyBox: SecretBox by lazy { AndroidKeystoreBox("gemini_api_key") }
+
+        internal fun encryptSecret(box: SecretBox, plain: String): String =
+            Base64.encodeToString(box.encrypt(plain.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+
+        internal fun decryptSecret(box: SecretBox, encrypted: String): String =
+            box.decrypt(Base64.decode(encrypted, Base64.NO_WRAP)).toString(Charsets.UTF_8)
+
         /** "n26=5;revolut=7" ↔ map; bank ids never contain '=' or ';'. */
         internal fun decodeBankAccounts(raw: String?): Map<String, Long> =
             raw.orEmpty().split(';').mapNotNull { entry ->

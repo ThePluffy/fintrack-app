@@ -76,17 +76,13 @@ interface SecretBox {
 }
 
 /** AES key inside the Android Keystore: it can't be read out, not even with access to the app's files. */
-object KeystoreSecretBox : SecretBox {
-    private const val ALIAS = "enable_banking_store"
-    private const val TRANSFORMATION = "AES/GCM/NoPadding"
-    private const val IV_LENGTH = 12
-
+class AndroidKeystoreBox(private val alias: String) : SecretBox {
     private fun key(): SecretKey {
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (keyStore.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        (keyStore.getKey(alias, null) as? SecretKey)?.let { return it }
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
             init(
-                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .setKeySize(256)
@@ -106,7 +102,15 @@ object KeystoreSecretBox : SecretBox {
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, encrypted, 0, IV_LENGTH))
         return cipher.doFinal(encrypted, IV_LENGTH, encrypted.size - IV_LENGTH)
     }
+
+    private companion object {
+        const val TRANSFORMATION = "AES/GCM/NoPadding"
+        const val IV_LENGTH = 12
+    }
 }
+
+/** Keystore key of the Enable Banking access data. */
+object KeystoreSecretBox : SecretBox by AndroidKeystoreBox("enable_banking_store")
 
 /** Encrypted file with the access data. It is in no backup (neither Google nor JSON export). */
 class BankStore(private val file: File, private val box: SecretBox = KeystoreSecretBox) {
