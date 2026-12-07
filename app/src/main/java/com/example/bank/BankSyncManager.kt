@@ -202,6 +202,9 @@ class BankSyncManager(
         store.replace(snapshot)
     }
 
+    /** Runs [block] while no sync or first import (also from the background job) can run. */
+    suspend fun <T> exclusive(block: suspend () -> T): T = syncLock.withLock { block() }
+
     // --- Import ---
 
     private class Fetched(

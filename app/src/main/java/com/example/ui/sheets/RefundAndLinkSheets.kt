@@ -75,6 +75,22 @@ import com.example.ui.components.SafeAppDialog
 import com.example.ui.theme.LocalFinanceColors
 import kotlin.math.abs
 
+/**
+ * Month a refund counts in after its linked expense changed (picked, switched or removed): a month taken over
+ * automatically from the previous expense follows the new one, a month the user picked stays.
+ * Returns the month and whether it was set automatically.
+ */
+internal fun refundTargetAfterLinkChange(
+    current: String?,
+    autoSet: Boolean,
+    candidate: ExpenseLinkCandidate?,
+    bookingYearMonth: String
+): Pair<String?, Boolean> {
+    if (current != null && !autoSet) return current to false
+    val next = candidate?.takeIf { it.spread == null && it.yearMonth != bookingYearMonth }?.yearMonth
+    return next to (next != null)
+}
+
 data class ExpenseLinkCandidate(
     val key: String,
     val txId: Long? = null,
@@ -775,6 +791,8 @@ fun MarkAsRefundDialog(
     }
     var linkedRefundTxId by remember(transaction.id) { mutableStateOf(transaction.linkedRefundTxId) }
     var refundTargetYearMonth by remember(transaction.id) { mutableStateOf(transaction.refundTargetYearMonth) }
+    // True while the month was only taken over from the linked expense (it then follows a changed link)
+    var refundTargetAutoSet by remember(transaction.id) { mutableStateOf(false) }
     var showCategoryPicker by remember { mutableStateOf(false) }
     var showExpensePicker by remember { mutableStateOf(false) }
 
@@ -884,14 +902,21 @@ fun MarkAsRefundDialog(
                     ExpenseLinkSelectorRow(
                         linkedCandidate = linkedCandidate,
                         onOpenPicker = { showExpensePicker = true },
-                        onClear = { linkedRefundTxId = null }
+                        onClear = {
+                            linkedRefundTxId = null
+                            refundTargetAfterLinkChange(refundTargetYearMonth, refundTargetAutoSet, null, transaction.yearMonth)
+                                .let { (month, auto) -> refundTargetYearMonth = month; refundTargetAutoSet = auto }
+                        }
                     )
 
                     RefundAttributionSection(
                         bookingYearMonth = transaction.yearMonth,
                         linkedCandidate = linkedCandidate,
                         selectedTargetYearMonth = refundTargetYearMonth,
-                        onSelectTargetYearMonth = { refundTargetYearMonth = it }
+                        onSelectTargetYearMonth = {
+                            refundTargetYearMonth = it
+                            refundTargetAutoSet = false
+                        }
                     )
                     Spacer(Modifier.height(28.dp))
                 }
@@ -945,10 +970,9 @@ fun MarkAsRefundDialog(
                     if (cand.categoryId != null) {
                         selectedCategoryId = cand.categoryId
                     }
-                    if (cand.spread == null && cand.yearMonth != transaction.yearMonth && refundTargetYearMonth == null) {
-                        refundTargetYearMonth = cand.yearMonth
-                    }
                 }
+                refundTargetAfterLinkChange(refundTargetYearMonth, refundTargetAutoSet, cand, transaction.yearMonth)
+                    .let { (month, auto) -> refundTargetYearMonth = month; refundTargetAutoSet = auto }
                 showExpensePicker = false
             },
             onDismiss = { showExpensePicker = false }

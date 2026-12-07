@@ -217,6 +217,13 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
     // Biometric App Lock state (Option A - only active if user toggled it ON in Settings!)
     // rememberSaveable: rotating the device must not lock the app again
     var isAppUnlocked by rememberSaveable { mutableStateOf(false) }
+    // ...but not a restart after Android ended the process in the background: the saved "unlocked" then belongs to an
+    // earlier process and the app has to be unlocked again
+    var unlockProcessToken by rememberSaveable { mutableStateOf(APP_PROCESS_TOKEN) }
+    if (unlockProcessToken != APP_PROCESS_TOKEN) {
+        isAppUnlocked = false
+        unlockProcessToken = APP_PROCESS_TOKEN
+    }
     var lockError by remember { mutableStateOf<String?>(null) }
 
     // Dialog / Sheet states
@@ -1520,6 +1527,9 @@ private fun AppLockGateScreen(
 
 /** App re-locks if it was in the background longer than this (file picker / camera trips are shorter). */
 private const val APP_RELOCK_GRACE_MILLIS = 60_000L
+
+/** New for every app process; a saved unlock from an earlier process doesn't match it. */
+private val APP_PROCESS_TOKEN: String = java.util.UUID.randomUUID().toString()
 
 private tailrec fun android.content.Context.findActivity(): Activity? = when (this) {
     is Activity -> this

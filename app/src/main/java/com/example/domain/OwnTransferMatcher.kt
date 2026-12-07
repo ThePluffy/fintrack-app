@@ -77,6 +77,16 @@ object OwnTransferMatcher {
      * money would be missing on one account. Returned as the plain income or expense it was, not matched again.
      */
     fun releasedPartner(tx: TransactionEntity, transactions: List<TransactionEntity>): TransactionEntity? {
+        val partner = partnerOf(tx, transactions) ?: return null
+        return if (tx.isTransferCounterpart) {
+            partner.copy(type = TransactionType.EXPENSE, transferAccountId = null, isTransferReviewed = true)
+        } else {
+            partner.copy(type = TransactionType.INCOME, isTransferReviewed = true)
+        }
+    }
+
+    /** The other side of the transfer [tx] as it is stored (same amount, close date), or null. */
+    fun partnerOf(tx: TransactionEntity, transactions: List<TransactionEntity>): TransactionEntity? {
         if (tx.type != TransactionType.TRANSFER) return null
         val partners = transactions.filter {
             it.id != tx.id && it.type == TransactionType.TRANSFER && !it.isHidden && it.amountCents == tx.amountCents &&
@@ -84,10 +94,8 @@ object OwnTransferMatcher {
         }
         return if (tx.isTransferCounterpart) {
             partners.filter { it.transferAccountId == tx.accountId }.minByOrNull { daysBetween(it, tx) }
-                ?.copy(type = TransactionType.EXPENSE, transferAccountId = null, isTransferReviewed = true)
         } else {
             partners.filter { it.isTransferCounterpart && it.accountId == tx.transferAccountId }.minByOrNull { daysBetween(it, tx) }
-                ?.copy(type = TransactionType.INCOME, isTransferReviewed = true)
         }
     }
 
