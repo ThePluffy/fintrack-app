@@ -139,8 +139,7 @@ class FinanceRepository(private val dao: FinanzKompassDao) {
     suspend fun deleteIouSharesForExpense(expenseTxId: Long) = dao.deleteIouSharesForExpense(expenseTxId)
 
     suspend fun clearTransactionsOnly() {
-        dao.clearIouShares()
-        dao.clearTransactions()
+        dao.clearTransactionsAndIouShares()
     }
 
     suspend fun clearAllAndReseed() {

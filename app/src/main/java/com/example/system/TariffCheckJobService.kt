@@ -16,6 +16,7 @@ import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.repository.FinanceRepository
 import com.example.domain.CurrencyUtils
 import com.example.domain.IndividualTariff
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -105,8 +106,12 @@ class TariffCheckJobService : JobService() {
                 }.onFailure { err ->
                     Log.e(TAG, "Monthly background tariff check failed", err)
                 }
+            } catch (e: CancellationException) {
+                throw e // the system stopped the job (onStopJob): not an error worth logging
             } catch (e: Exception) {
                 Log.e(TAG, "TariffCheckJobService error", e)
+                // Logcat alone is invisible to the user; the AI errors themselves are logged by FinanceAiService
+                AppErrorLogger.logError("Tarif-Check (Hintergrund)", e.javaClass.simpleName, e)
             } finally {
                 jobFinished(params, false)
             }

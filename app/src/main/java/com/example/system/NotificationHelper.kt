@@ -63,6 +63,13 @@ object NotificationHelper {
         }
     }
 
+    /**
+     * Whether a notification would actually be shown: the runtime permission (API 33+) and the app's notification
+     * switch in the system settings. Below API 33 only the switch can turn them off.
+     */
+    fun canPost(context: Context): Boolean =
+        hasNotificationPermission(context) && NotificationManagerCompat.from(context).areNotificationsEnabled()
+
     fun showBudgetAlert(
         context: Context,
         progress: BudgetProgress,

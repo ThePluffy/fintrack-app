@@ -207,7 +207,11 @@ class UserPreferencesRepository(
         val encrypted = prefs[Keys.GEMINI_API_KEY_ENCRYPTED]
         val plain = prefs[Keys.GEMINI_API_KEY]?.trim()
         try {
-            if (encrypted != null) {
+            if (plain != null) {
+                // Only older versions write the plain key, so next to an encrypted one (after a downgrade and a new
+                // upgrade) it is the newer value. Encrypting it replaces the old key and removes the plain copy.
+                setGeminiApiKey(plain)
+            } else if (encrypted != null) {
                 runCatching { decryptSecret(secretBox, encrypted) }.onFailure { e ->
                     context.dataStore.edit { it.remove(Keys.GEMINI_API_KEY_ENCRYPTED) }
                     AppErrorLogger.logError(
@@ -216,13 +220,19 @@ class UserPreferencesRepository(
                         e
                     )
                 }
-            } else if (plain != null) {
-                setGeminiApiKey(plain)
             }
         } catch (e: Exception) {
             AppErrorLogger.logError("Einstellungen", "Gemini API Key konnte nicht verschlüsselt werden.", e)
         }
     }
+
+    /** Test hook: stores [apiKey] in plain text the way versions before the encryption did. */
+    internal suspend fun putLegacyPlainKeyForTest(apiKey: String) {
+        context.dataStore.edit { it[Keys.GEMINI_API_KEY] = apiKey }
+    }
+
+    /** Test hook: the plain key of older versions, if one is still stored. */
+    internal suspend fun legacyPlainKeyForTest(): String? = context.dataStore.data.first()[Keys.GEMINI_API_KEY]
 
     private fun readGeminiApiKey(prefs: Preferences): String {
         val encrypted = prefs[Keys.GEMINI_API_KEY_ENCRYPTED]
@@ -339,6 +349,17 @@ class UserPreferencesRepository(
 
     suspend fun clearNotifiedBudgetKeys() {
         context.dataStore.edit { it.remove(Keys.NOTIFIED_BUDGET_ALERTS) }
+    }
+
+    suspend fun getNotifiedBudgetKeys(): Set<String> =
+        context.dataStore.data.first()[Keys.NOTIFIED_BUDGET_ALERTS].orEmpty()
+
+    /** Adds [keys] back (undo of a delete); keys claimed meanwhile stay. */
+    suspend fun restoreNotifiedBudgetKeys(keys: Set<String>) {
+        if (keys.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            prefs[Keys.NOTIFIED_BUDGET_ALERTS] = prefs[Keys.NOTIFIED_BUDGET_ALERTS].orEmpty() + keys
+        }
     }
 
     suspend fun claimContractDeadlineKey(key: String): Boolean {

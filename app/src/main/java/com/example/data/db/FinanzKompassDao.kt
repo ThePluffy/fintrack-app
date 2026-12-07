@@ -299,6 +299,13 @@ interface FinanzKompassDao {
     @Query("DELETE FROM iou_shares")
     suspend fun clearIouShares()
 
+    /** One transaction: an abort in between must not leave the bookings without their IOU shares. */
+    @Transaction
+    suspend fun clearTransactionsAndIouShares() {
+        clearIouShares()
+        clearTransactions()
+    }
+
     @Transaction
     suspend fun clearAllTablesData() {
         clearIouShares()
