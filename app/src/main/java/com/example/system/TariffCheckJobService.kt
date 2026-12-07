@@ -138,10 +138,15 @@ class TariffCheckJobService : JobService() {
             // Runs daily so local contract cancellation deadlines (14d / 3d) are caught reliably;
             // the AI tariff check inside throttles itself to once every 30 days.
             val pending = scheduler.getPendingJob(TARIFF_JOB_ID)
-            if (pending != null && pending.isPersisted && pending.intervalMillis == ONE_DAY_MILLIS) return
+            @Suppress("DEPRECATION")
+            if (pending != null && pending.isPersisted && pending.intervalMillis == ONE_DAY_MILLIS &&
+                pending.networkType == JobInfo.NETWORK_TYPE_ANY
+            ) return
             val component = ComponentName(context, TariffCheckJobService::class.java)
             val jobInfo = JobInfo.Builder(TARIFF_JOB_ID, component)
                 .setPeriodic(ONE_DAY_MILLIS)
+                // The AI tariff check needs the network; without a connection the run would only fail.
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .apply {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         setRequiresBatteryNotLow(true)
