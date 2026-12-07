@@ -162,4 +162,51 @@ class AuditSuggestionsTest {
         val balance = FinanceCalculator.computeAccountBalances(repo.getAccountsOnce(), repo.getAllTransactionsOnce()).single().balanceCents
         assertEquals(123_45L, balance)
     }
+
+    // --- Phase 2: privacy on the device --------------------------------------------------------------------------
+
+    @Test
+    fun `budget warning shows no amounts while the app lock is on`() {
+        val progress = com.example.domain.BudgetProgress(
+            budget = com.example.data.model.BudgetEntity(id = 3, name = "Lebensmittel", categoryId = 1, limitCents = 30_000),
+            category = null, baseLimitCents = 30_000, extraAllocatedCents = 0, effectiveLimitCents = 30_000,
+            spentCents = 34_567, refundedCents = 0
+        )
+        val (lockedTitle, lockedBody) = com.example.system.NotificationHelper.budgetAlertTexts(progress, isOverdrawn = true, hideAmounts = true)
+        assertTrue(lockedTitle.contains("Lebensmittel"))
+        listOf(lockedTitle, lockedBody).forEach { assertFalse(it, it.contains("€") || it.contains("45,67") || it.contains("300")) }
+        val (_, openBody) = com.example.system.NotificationHelper.budgetAlertTexts(progress, isOverdrawn = true, hideAmounts = false)
+        assertTrue(openBody, openBody.contains("€"))
+    }
+
+    @Test
+    fun `backup of a newer version or without ids is refused`() {
+        val payload = com.example.domain.BackupSerializer.parseFullJson(
+            """{"version":1,"accounts":[{"id":1,"name":"Giro"}],"categories":[],"transactions":[]}"""
+        )
+        assertEquals("Giro", payload.accounts.single().name)
+
+        fun refused(json: String): String = try {
+            com.example.domain.BackupSerializer.parseFullJson(json)
+            throw AssertionError("not refused: $json")
+        } catch (e: com.example.domain.BackupFormatException) {
+            e.message.orEmpty()
+        }
+        assertTrue(refused("""{"version":99,"accounts":[]}""").contains("neueren"))
+        assertTrue(refused("""{"accounts":[{"id":1,"name":"Giro"}]}""").contains("kein FinTrack-Backup"))
+        assertTrue(refused("""{"version":1,"accounts":[{"name":"Giro"}]}""").contains("ohne ID"))
+    }
+
+    @Test
+    fun `full reset removes firebase settings and keeps the app usable`() = withVm { vm, repo, _ ->
+        app.getSharedPreferences("com.google.firebase.appcheck.debug.store.TEST", android.content.Context.MODE_PRIVATE)
+            .edit().putString("com.google.firebase.appcheck.debug.DEBUG_SECRET", "x").commit()
+        repo.upsertAccount(AccountEntity(name = "Giro"))
+        vm.resetAppCompletelyNow()
+        val prefsDir = java.io.File(app.applicationInfo.dataDir, "shared_prefs")
+        assertFalse(prefsDir.listFiles().orEmpty().any { it.name.startsWith("com.google.firebase.appcheck") })
+        // The database still works after VACUUM
+        repo.upsertAccount(AccountEntity(name = "Neu"))
+        assertTrue(repo.getAccountsOnce().any { it.name == "Neu" })
+    }
 }

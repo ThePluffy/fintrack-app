@@ -85,7 +85,7 @@ object BackupSerializer {
 
     fun exportFullJson(payload: FullBackupPayload): String {
         val root = JSONObject()
-        root.put("version", 1)
+        root.put("version", BACKUP_FORMAT_VERSION)
         root.put("exportedAt", System.currentTimeMillis())
 
         root.put("accounts", JSONArray().apply {
@@ -258,8 +258,12 @@ object BackupSerializer {
         return root.toString(2)
     }
 
+    /** Version of the JSON backup this app writes; files of a newer version are refused instead of half read. */
+    const val BACKUP_FORMAT_VERSION = 1
+
     fun parseFullJson(jsonText: String): FullBackupPayload {
         val root = JSONObject(jsonText)
+        checkFormat(root)
         // Timestamps are missing in older backups. The duplicate search tells import runs apart by them.
         val now = System.currentTimeMillis()
 
@@ -539,5 +543,35 @@ object BackupSerializer {
             insuranceChecks = insurances,
             lifeProfile = profile
         )
+    }
+}
+
+/** A JSON file that is no usable FinTrack backup; the message is meant for the user. */
+class BackupFormatException(message: String) : IllegalArgumentException(message)
+
+/**
+ * Refuses files that would be restored only partly: no FinTrack backup (no version), a newer format than this app
+ * knows, or rows without their id – bookings, budgets and Fixposten refer to accounts and categories by id, so a
+ * new id would silently cut those links.
+ */
+internal fun checkFormat(root: JSONObject) {
+    if (!root.has("version") || root.isNull("version")) {
+        throw BackupFormatException("Die Datei ist kein FinTrack-Backup (Versionsangabe fehlt).")
+    }
+    val version = root.optInt("version", -1)
+    if (version < 1) throw BackupFormatException("Die Datei ist kein FinTrack-Backup (unbekannte Version).")
+    if (version > BackupSerializer.BACKUP_FORMAT_VERSION) {
+        throw BackupFormatException(
+            "Das Backup stammt aus einer neueren FinTrack-Version (Format $version). Bitte aktualisiere die App und versuche es erneut."
+        )
+    }
+    for (section in listOf("accounts", "categories", "fixedItems", "transactions", "budgets")) {
+        val arr = root.optJSONArray(section) ?: continue
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: throw BackupFormatException("Das Backup ist beschädigt (Eintrag ohne Inhalt).")
+            if (!o.has("id") || o.optLong("id", 0L) <= 0L) {
+                throw BackupFormatException("Das Backup ist unvollständig: Einträge ohne ID können nicht sicher wiederhergestellt werden.")
+            }
+        }
     }
 }

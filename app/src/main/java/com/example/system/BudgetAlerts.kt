@@ -56,12 +56,12 @@ object BudgetAlerts {
             val overdrawnKey = "${bp.budget.id}_${periodKey}_100"
             if (pct >= 100) {
                 if (preferences.claimBudgetKey(overdrawnKey)) {
-                    NotificationHelper.showBudgetAlert(context, bp, isOverdrawn = true)
+                    NotificationHelper.showBudgetAlert(context, bp, isOverdrawn = true, hideAmounts = settings.appLockEnabled)
                 }
             } else if (pct >= settings.budgetAlertThresholdPercent && !preferences.hasNotifiedBudgetKey(overdrawnKey)) {
                 // Independent of the threshold: moving the slider doesn't repeat the warning
                 if (preferences.claimBudgetKey("${bp.budget.id}_${periodKey}_warn")) {
-                    NotificationHelper.showBudgetAlert(context, bp, isOverdrawn = false)
+                    NotificationHelper.showBudgetAlert(context, bp, isOverdrawn = false, hideAmounts = settings.appLockEnabled)
                 }
             }
         }
@@ -100,7 +100,9 @@ object BudgetAlerts {
                 } else {
                     "Kündigungswecker: „${w.item.title}“"
                 }
-                val body = "Letzter Kündigungstag $daysLabel · ${CurrencyUtils.formatEuro(w.item.monthlyEquivalentCents())}/Monat."
+                // With the app lock on, the lock screen shows no amounts
+                val body = if (settings.appLockEnabled) "Letzter Kündigungstag $daysLabel."
+                else "Letzter Kündigungstag $daysLabel · ${CurrencyUtils.formatEuro(w.item.monthlyEquivalentCents())}/Monat."
                 NotificationHelper.showContractDeadlineNotification(
                     context = context,
                     title = title,

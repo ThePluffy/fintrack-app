@@ -70,14 +70,16 @@ object NotificationHelper {
     fun canPost(context: Context): Boolean =
         hasNotificationPermission(context) && NotificationManagerCompat.from(context).areNotificationsEnabled()
 
-    fun showBudgetAlert(
-        context: Context,
-        progress: BudgetProgress,
-        isOverdrawn: Boolean
-    ) {
-        if (!hasNotificationPermission(context)) return
-        ensureChannels(context)
-
+    /**
+     * Texts of a budget warning. With [hideAmounts] (app lock on) they name only the budget: the text is readable on
+     * the lock screen when Android shows notification contents there.
+     */
+    internal fun budgetAlertTexts(progress: BudgetProgress, isOverdrawn: Boolean, hideAmounts: Boolean): Pair<String, String> {
+        if (hideAmounts) {
+            val title = if (isOverdrawn) "Budget „${progress.budget.name}“ überzogen"
+            else "Budget „${progress.budget.name}“ fast aufgebraucht"
+            return title to "Details siehst du in FinTrack."
+        }
         val title = if (isOverdrawn) {
             "Budget „${progress.budget.name}“ überzogen"
         } else {
@@ -88,6 +90,27 @@ object NotificationHelper {
         } else {
             "Noch ${CurrencyUtils.formatEuro(progress.remainingCents.coerceAtLeast(0L))} von ${CurrencyUtils.formatEuro(progress.effectiveLimitCents)} übrig."
         }
+        return title to body
+    }
+
+    /** Shown instead of the notification on a lock screen that hides sensitive contents. */
+    private fun neutralPublicVersion(context: Context, channelId: String): Notification =
+        NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_stat_notify)
+            .setContentTitle("FinTrack")
+            .setContentText("Neue Meldung – zum Ansehen entsperren")
+            .build()
+
+    fun showBudgetAlert(
+        context: Context,
+        progress: BudgetProgress,
+        isOverdrawn: Boolean,
+        hideAmounts: Boolean = false
+    ) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+
+        val (title, body) = budgetAlertTexts(progress, isOverdrawn, hideAmounts)
 
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -104,6 +127,8 @@ object NotificationHelper {
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(neutralPublicVersion(context, CHANNEL_BUDGET_ALERTS))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pi)
@@ -140,6 +165,8 @@ object NotificationHelper {
             .setContentTitle(title)
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(neutralPublicVersion(context, CHANNEL_TARIFF_CHECKS))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setContentIntent(pi)
@@ -172,6 +199,8 @@ object NotificationHelper {
             .setContentTitle(title)
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(neutralPublicVersion(context, CHANNEL_CONTRACT_DEADLINES))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pi)

@@ -100,7 +100,11 @@ class TariffCheckJobService : JobService() {
                         NotificationHelper.showTariffSavingsNotification(
                             context = applicationContext,
                             title = "Sparpotenzial bei deinen Verträgen gefunden",
-                            message = "Bis zu ${CurrencyUtils.formatEuro(totalMonthlySave)}/Monat bei ${cheaper.size} Vertrag/Verträgen sparen."
+                            message = if (settings.appLockEnabled) {
+                                "Bei ${cheaper.size} Vertrag/Verträgen gibt es günstigere Tarife. Details siehst du in FinTrack."
+                            } else {
+                                "Bis zu ${CurrencyUtils.formatEuro(totalMonthlySave)}/Monat bei ${cheaper.size} Vertrag/Verträgen sparen."
+                            }
                         )
                     }
                 }.onFailure { err ->

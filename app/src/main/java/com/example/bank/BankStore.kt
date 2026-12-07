@@ -103,9 +103,20 @@ class AndroidKeystoreBox(private val alias: String) : SecretBox {
         return cipher.doFinal(encrypted, IV_LENGTH, encrypted.size - IV_LENGTH)
     }
 
-    private companion object {
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
-        const val IV_LENGTH = 12
+    companion object {
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val IV_LENGTH = 12
+
+        /** Keystore aliases of the app: the Gemini key and the Enable Banking access data. */
+        val APP_ALIASES = listOf("gemini_api_key", "enable_banking_store")
+
+        /** Deletes the Keystore keys of the app ("App komplett zurücksetzen"); a new one is made on next use. */
+        fun deleteAppKeys() {
+            runCatching {
+                val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                APP_ALIASES.forEach { alias -> if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias) }
+            }
+        }
     }
 }
 

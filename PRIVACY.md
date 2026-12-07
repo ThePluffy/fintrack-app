@@ -13,6 +13,9 @@
 
 Der Herausgeber dieser App betreibt **keine eigenen Backend-Server**, verlangt **keine Registrierung**, erhebt **keine Nutzungsstatistiken / Analytics** und hat zu keinem Zeitpunkt Zugriff auf deine Finanzdaten.
 
+### Benachrichtigungen und Widget bei aktiver App-Sperre
+Ist die App-Sperre an, zeigen Budget-, Kündigungs- und Tarif-Benachrichtigungen keine Beträge, und das Widget blendet Beträge standardmäßig aus. Auf einem Sperrbildschirm, der sensible Inhalte ausblendet, erscheint nur „FinTrack – Neue Meldung“.
+
 ---
 
 ## 2. Optionale Drittanbieter-Verbindungen (auf eigene Veranlassung)
@@ -60,7 +63,7 @@ Wenn du unter *Einstellungen → Bankverbindung & Live-Übertragung* deinen eige
 
 - **Backups:** Unter *Einstellungen → Backup & Export* kannst du jederzeit ein lokales JSON-Backup oder einen CSV-Export am Speicherort deiner Wahl ablegen. Das JSON-Backup enthält deine Finanzdaten, aber keine App-Einstellungen: Weder dein Gemini API Key noch dein Enable-Banking-Zugang (privater Schlüssel, Application ID, Verbindungen) noch die Live-Erfassungs-Einstellungen sind enthalten.
 - **Android-Systembackup:** Die Cloud-Sicherung von Android (Google-Backup) schließt Datenbank, Dateien und Einstellungen der App vollständig aus. Bei einer direkten Übertragung von Gerät zu Gerät (ab Android 12) können Finanzdaten und App-Einstellungen auf das neue Gerät übernommen werden. Ein hinterlegter Gemini API Key reist dabei nur verschlüsselt mit und ist auf dem neuen Gerät nicht lesbar (er wird beim ersten Start entfernt und muss neu eingegeben werden); der Enable-Banking-Zugang wird nie übertragen.
-- **Löschung:** Unter *Einstellungen → Daten bereinigen & löschen* entfernst du doppelte Buchungen, nur die Buchungen oder alle Finanzdaten (direkt danach rückgängig machbar; Gemini API Key, App-Einstellungen, Enable-Banking-Zugang und Fehler-Protokoll bleiben dabei erhalten). **App komplett zurücksetzen** löscht zusätzlich alle App-Einstellungen, den Gemini API Key, den Enable-Banking-Zugang (bestehende Bankverbindungen werden dabei nach Möglichkeit bei Enable Banking beendet), das Fehler-Protokoll und den App-Cache – nicht rückgängig zu machen. Einzeln entfernst du diese über *KI-Verbindung → Entfernen*, *Bankverbindung → Zugang löschen* bzw. *Fehler-Protokoll → Log bereinigen*. Den Benachrichtigungszugriff entziehst du in den Android-Einstellungen. Durch Deinstallation der App werden sämtliche lokal gespeicherten Daten vollständig von deinem Gerät entfernt.
+- **Löschung:** Unter *Einstellungen → Daten bereinigen & löschen* entfernst du doppelte Buchungen, nur die Buchungen oder alle Finanzdaten (direkt danach rückgängig machbar; Gemini API Key, App-Einstellungen, Enable-Banking-Zugang und Fehler-Protokoll bleiben dabei erhalten). **App komplett zurücksetzen** löscht zusätzlich alle App-Einstellungen, den Gemini API Key, den Enable-Banking-Zugang (bestehende Bankverbindungen werden dabei nach Möglichkeit bei Enable Banking beendet), das Fehler-Protokoll, den App-Cache, die Schlüssel der App im Android Keystore und lokale Firebase-Einstellungen; gelöschte Datenbankinhalte werden dabei auch aus freien Speicherbereichen der Datenbank entfernt – nicht rückgängig zu machen. Einzeln entfernst du diese über *KI-Verbindung → Entfernen*, *Bankverbindung → Zugang löschen* bzw. *Fehler-Protokoll → Log bereinigen*. Den Benachrichtigungszugriff entziehst du in den Android-Einstellungen. Durch Deinstallation der App werden sämtliche lokal gespeicherten Daten vollständig von deinem Gerät entfernt.
 
 ---
 

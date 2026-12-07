@@ -605,8 +605,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         if (merges.isEmpty()) return
         AppErrorLogger.logError(
             "Reparatur (Hinweis)",
-            "${merges.size} doppelte Live-Buchung(en) zusammengeführt",
-            details = merges.joinToString("\n") { "${it.merged.merchantName} ${it.merged.amountCents} Cent am ${it.merged.dateKey}" }
+            "${merges.size} doppelte Live-Buchung(en) zusammengeführt"
         )
         pushUndo("${merges.size} doppelte Buchung(en) zusammengeführt (Push + CSV)") {
             merges.forEach { merge ->
@@ -806,7 +805,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         val last = taken ?: return
         val result = runCatching { last.revert() }
         result.exceptionOrNull()?.let { err ->
-            AppErrorLogger.logError("Rückgängig", "Rückgängig fehlgeschlagen: ${last.label}", err)
+            AppErrorLogger.logError("Rückgängig", "Rückgängig fehlgeschlagen (${err.javaClass.simpleName})")
         }
         val msg = if (result.isSuccess) "Rückgängig gemacht: ${last.label}" else "Rückgängig fehlgeschlagen: ${last.label}"
         _snackbarEvents.tryEmit(SnackbarEvent(msg, canUndo = false))
@@ -3049,7 +3048,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 val csvContent = readCsvUriText(uri)
                 if (csvContent == null) {
                     val msg = "Die ausgewählte CSV-Datei konnte nicht gelesen werden. Bitte wähle die Datei erneut aus."
-                    AppErrorLogger.logError("CSV-Import", msg, details = "URI=$uri")
+                    AppErrorLogger.logError("CSV-Import", msg)
                     _aiState.update {
                         it.copy(
                             isParsingCsv = false,
@@ -3094,7 +3093,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 throw e
             } catch (e: Exception) {
                 val msg = "CSV-Import fehlgeschlagen: ${e.localizedMessage ?: "Unbekannter Fehler"}"
-                AppErrorLogger.logError("CSV-Import", "Unerwarteter Fehler beim CSV-Import: ${e.localizedMessage}", e)
+                AppErrorLogger.logError("CSV-Import", "Unerwarteter Fehler beim CSV-Import (${e.javaClass.simpleName})")
                 _aiState.update {
                     it.copy(
                         isParsingCsv = false,
@@ -3135,7 +3134,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 throw e
             } catch (e: Exception) {
                 val msg = "CSV-Import fehlgeschlagen: ${e.localizedMessage ?: "Unbekannter Fehler"}"
-                AppErrorLogger.logError("CSV-Import", "Unerwarteter Fehler beim CSV-Parsing: ${e.localizedMessage}", e)
+                AppErrorLogger.logError("CSV-Import", "Unerwarteter Fehler beim CSV-Parsing (${e.javaClass.simpleName})")
                 _aiState.update {
                     it.copy(
                         isParsingCsv = false,
@@ -3180,7 +3179,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         )
         if (parsed.errorMessage != null) {
             AppErrorLogger.logError(
-                source = "CSV-Import (${targetAccount.name})",
+                source = "CSV-Import",
                 message = parsed.errorMessage,
                 details = "Dateilänge: ${csvContent.length} Zeichen"
             )
@@ -4063,12 +4062,14 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                             )
                         )
                     }
-                    if (cheaper.isNotEmpty() && preferences.getSettingsOnce().tariffCheckEnabled) {
+                    val notifySettings = preferences.getSettingsOnce()
+                    if (cheaper.isNotEmpty() && notifySettings.tariffCheckEnabled) {
                         val totalSave = cheaper.sumOf { it.monthlySavingsCents }
                         NotificationHelper.showTariffSavingsNotification(
                             context = getApplication(),
                             title = "Günstigere Vertragstarife gefunden",
-                            message = "Geschätztes Sparpotenzial: ca. ${CurrencyUtils.formatEuro(totalSave)}/Monat."
+                            message = if (notifySettings.appLockEnabled) "Details siehst du in FinTrack."
+                            else "Geschätztes Sparpotenzial: ca. ${CurrencyUtils.formatEuro(totalSave)}/Monat."
                         )
                     }
                 }
@@ -4470,6 +4471,11 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     internal suspend fun restoreFromJsonBackupNow(jsonText: String) {
         val payload = try {
             BackupSerializer.parseFullJson(jsonText)
+        } catch (e: com.example.domain.BackupFormatException) {
+            // Own texts without file content
+            AppErrorLogger.logError("Backup-Wiederherstellung", e.message.orEmpty())
+            emitMessage("Backup-Import fehlgeschlagen: ${e.message}")
+            return
         } catch (e: Exception) {
             // org.json puts the input into its messages ("… at character N of <whole file>"), i.e. every booking of
             // the backup: only the exception class may go into the log, the snackbar and the stack trace.
@@ -4502,7 +4508,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            AppErrorLogger.logError("Backup-Wiederherstellung", e.localizedMessage ?: "Ungültiges Backup-Format", e)
+            AppErrorLogger.logError("Backup-Wiederherstellung", "Wiederherstellung fehlgeschlagen (${e.javaClass.simpleName})")
             emitMessage("Backup-Import fehlgeschlagen: ${e.localizedMessage ?: "Ungültiges Format"}")
         }
     }
@@ -4614,6 +4620,16 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                     resetBankImports(keepAssignments = false)
                     AppErrorLogger.clearAll()
                     getApplication<Application>().cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+                    // "Wie neu installiert": no Keystore keys, no App Check debug settings, no deleted rows left
+                    // in free database pages or the write-ahead log
+                    com.example.bank.AndroidKeystoreBox.deleteAppKeys()
+                    deleteFirebaseLocalSettings(getApplication())
+                    runCatching {
+                        val sqlDb = db.openHelper.writableDatabase
+                        sqlDb.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+                        sqlDb.execSQL("VACUUM")
+                        sqlDb.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+                    }.onFailure { AppErrorLogger.logError("Zurücksetzen", "Datenbank konnte nicht verdichtet werden (${it.javaClass.simpleName})") }
                     TariffCheckJobService.scheduleMonthlyCheck(getApplication(), UserSettings().let {
                         it.tariffCheckEnabled || it.contractDeadlineAlertsEnabled
                     })
@@ -4828,4 +4844,12 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         val todayDateKey: Int,
         val undoStack: List<UndoEntry>
     )
+}
+
+/** Removes the SharedPreferences Firebase keeps for App Check (debug token) and its own state. */
+internal fun deleteFirebaseLocalSettings(context: android.content.Context) {
+    val dir = java.io.File(context.applicationInfo.dataDir, "shared_prefs")
+    dir.listFiles()
+        ?.filter { it.name.startsWith("com.google.firebase") && it.name.endsWith(".xml") }
+        ?.forEach { file -> runCatching { context.deleteSharedPreferences(file.name.removeSuffix(".xml")) } }
 }

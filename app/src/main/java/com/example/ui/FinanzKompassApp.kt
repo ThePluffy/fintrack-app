@@ -286,7 +286,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                     activityLifecycleOwner.lifecycle.withResumed { }
                     viewModel.scanReceiptBitmap(bmp)
                 } else if (success) {
-                    AppErrorLogger.logError("Beleg-Scan", "Kamerafoto konnte nicht dekodiert werden", details = "URI=$uri")
+                    AppErrorLogger.logError("Beleg-Scan", "Kamerafoto konnte nicht dekodiert werden")
                     viewModel.emitMessage("Foto konnte nicht geladen werden.")
                 }
             }
@@ -327,7 +327,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                     activityLifecycleOwner.lifecycle.withResumed { }
                     viewModel.scanReceiptBitmap(bmp)
                 } else {
-                    AppErrorLogger.logError("Beleg-Import", "Bild konnte nicht dekodiert werden", details = "URI=$uri")
+                    AppErrorLogger.logError("Beleg-Import", "Bild konnte nicht dekodiert werden")
                     viewModel.emitMessage("Bild konnte nicht geladen werden.")
                 }
             }
@@ -354,7 +354,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                     activityLifecycleOwner.lifecycle.withResumed { }
                     viewModel.analyzeUploadedContract(payload.first, payload.second, payload.third)
                 } else {
-                    AppErrorLogger.logError("Vertrags-Upload", "Vertragsdatei konnte nicht gelesen werden", details = "URI=$uri")
+                    AppErrorLogger.logError("Vertrags-Upload", "Vertragsdatei konnte nicht gelesen werden")
                     viewModel.emitMessage("Vertragsdatei konnte nicht gelesen werden.")
                 }
             }
@@ -373,7 +373,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                 val csv = viewModel.buildCsvExportString()
                 val ok = withContext(Dispatchers.IO) { writeTextToUri(context, uri, csv) }
                 if (!ok) {
-                    AppErrorLogger.logError("CSV-Export", "CSV-Export konnte nicht geschrieben werden", details = "URI=$uri")
+                    AppErrorLogger.logError("CSV-Export", "CSV-Export konnte nicht geschrieben werden")
                 }
                 viewModel.emitMessage(if (ok) "CSV-Export gespeichert" else "CSV-Export fehlgeschlagen")
             }
@@ -388,7 +388,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                 val json = viewModel.buildFullJsonBackupString()
                 val ok = withContext(Dispatchers.IO) { writeTextToUri(context, uri, json) }
                 if (!ok) {
-                    AppErrorLogger.logError("Backup-Export", "JSON-Backup konnte nicht geschrieben werden", details = "URI=$uri")
+                    AppErrorLogger.logError("Backup-Export", "JSON-Backup konnte nicht geschrieben werden")
                 }
                 viewModel.emitMessage(if (ok) "Komplett-Backup gespeichert" else "Backup fehlgeschlagen")
             }
@@ -404,7 +404,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                 if (json != null) {
                     viewModel.restoreFromJsonBackup(json)
                 } else {
-                    AppErrorLogger.logError("Backup-Wiederherstellung", "Backup-Datei konnte nicht gelesen werden", details = "URI=$uri")
+                    AppErrorLogger.logError("Backup-Wiederherstellung", "Backup-Datei konnte nicht gelesen werden")
                     viewModel.emitMessage("Backup-Datei konnte nicht gelesen werden.")
                 }
             }
@@ -719,7 +719,13 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                         onCopyErrorLogs = {
                             val formatted = viewModel.formatErrorLogsForClipboard()
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            clipboard?.setPrimaryClip(ClipData.newPlainText("FinTrack Fehler-Protokoll", formatted))
+                            val clip = ClipData.newPlainText("FinTrack Fehler-Protokoll", formatted).apply {
+                                // Keeps the text out of the clipboard preview and keyboard suggestions
+                                description.extras = android.os.PersistableBundle().apply {
+                                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                }
+                            }
+                            clipboard?.setPrimaryClip(clip)
                             viewModel.emitMessage("Fehler-Protokoll in Zwischenablage kopiert")
                         },
                         onRemoveErrorLog = viewModel::removeErrorLogEntry,
