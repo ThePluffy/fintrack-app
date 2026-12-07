@@ -467,15 +467,17 @@ fun OverviewScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Buchung", maxLines = 1)
                         }
-                        FilledTonalButton(
-                            onClick = onOpenReceiptScan,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("overview_quick_scan")
-                        ) {
-                            Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Beleg-Scan", maxLines = 1)
+                        if (state.settings.aiFeaturesEnabled) {
+                            FilledTonalButton(
+                                onClick = onOpenReceiptScan,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("overview_quick_scan")
+                            ) {
+                                Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Beleg-Scan", maxLines = 1)
+                            }
                         }
                     }
                     Row(

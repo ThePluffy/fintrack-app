@@ -13,22 +13,28 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -63,8 +69,23 @@ fun shouldStartOnboarding(onboardingDone: Boolean, accountCount: Int, transactio
 private const val STEP_WELCOME = 0
 private const val STEP_ACCOUNTS = 1
 private const val STEP_FIXED = 2
-private const val STEP_DONE = 3
-private const val STEP_COUNT = 4
+private const val STEP_AI = 3
+private const val STEP_DONE = 4
+private const val STEP_COUNT = 5
+
+/** Answers of the AI step. "Überspringen" keeps the AI available but sends nothing on its own (no search, no tariff check). */
+data class OnboardingAiChoices(
+    val aiEnabled: Boolean = true,
+    val webSearchEnabled: Boolean = false,
+    val tariffCheckEnabled: Boolean = false
+) {
+    companion object {
+        val Saver: Saver<OnboardingAiChoices, Any> = listSaver(
+            save = { listOf(it.aiEnabled, it.webSearchEnabled, it.tariffCheckEnabled) },
+            restore = { OnboardingAiChoices(it[0], it[1], it[2]) }
+        )
+    }
+}
 
 /**
  * Inputs of the income/rent step. Held by [OnboardingScreen] and not inside the step: the step leaves the composition
@@ -94,10 +115,25 @@ fun OnboardingScreen(
     categories: List<CategoryEntity>,
     onAddAccount: (name: String, accountType: String, balanceCents: Long) -> Unit,
     onAddMonthlyFixedItem: (title: String, type: String, amountCents: Long, dayOfMonth: Int, categoryId: Long?) -> Unit,
+    onApplyAiChoices: (aiEnabled: Boolean, webSearchEnabled: Boolean, tariffCheckEnabled: Boolean, apiKey: String) -> Unit = { _, _, _, _ -> },
+    /** The current AI settings when the wizard is restarted from the settings; null on the first start. */
+    initialAiChoices: OnboardingAiChoices? = null,
     onFinish: (openSettings: SettingsSubRoute?) -> Unit
 ) {
     var step by rememberSaveable { mutableIntStateOf(STEP_WELCOME) }
     var fixedDraft by rememberSaveable(stateSaver = OnboardingFixedDraft.Saver) { mutableStateOf(OnboardingFixedDraft()) }
+    var aiChoices by rememberSaveable(stateSaver = OnboardingAiChoices.Saver) {
+        mutableStateOf(initialAiChoices ?: OnboardingAiChoices())
+    }
+    // Not saveable on purpose: the key must not end up in the saved instance state
+    val apiKeyState = remember { TextFieldState() }
+    // Stored once when the AI step is left forward, and on "Überspringen" (then with the defaults above)
+    var aiChoicesApplied by rememberSaveable { mutableStateOf(false) }
+    fun applyAiChoices() {
+        onApplyAiChoices(aiChoices.aiEnabled, aiChoices.webSearchEnabled, aiChoices.tariffCheckEnabled, apiKeyState.text.toString())
+        apiKeyState.edit { replace(0, length, "") }
+        aiChoicesApplied = true
+    }
     BackHandler(enabled = step > STEP_WELCOME) { step -= 1 }
 
     Surface(modifier = Modifier.fillMaxSize().testTag("onboarding_screen"), color = MaterialTheme.colorScheme.background) {
@@ -115,7 +151,11 @@ fun OnboardingScreen(
                 )
                 if (step != STEP_DONE) {
                     TextButton(
-                        onClick = { onFinish(null) },
+                        onClick = {
+                            // A restarted wizard keeps the existing AI settings unless the AI step was answered
+                            if (!aiChoicesApplied && (initialAiChoices == null || step == STEP_AI)) applyAiChoices()
+                            onFinish(null)
+                        },
                         modifier = Modifier.testTag("onboarding_skip")
                     ) { Text("Überspringen") }
                 }
@@ -136,7 +176,12 @@ fun OnboardingScreen(
                         onDraftChange = { fixedDraft = it },
                         onAddMonthlyFixedItem = onAddMonthlyFixedItem
                     )
-                    else -> DoneStep(onFinish = onFinish)
+                    STEP_AI -> AiStep(
+                        choices = aiChoices,
+                        onChoicesChange = { aiChoices = it },
+                        apiKeyState = apiKeyState
+                    )
+                    else -> DoneStep(aiEnabled = aiChoices.aiEnabled, onFinish = onFinish)
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -145,7 +190,10 @@ fun OnboardingScreen(
                     OutlinedButton(onClick = { step -= 1 }, modifier = Modifier.weight(1f)) { Text("Zurück") }
                 }
                 Button(
-                    onClick = { if (step == STEP_DONE) onFinish(null) else step += 1 },
+                    onClick = {
+                        if (step == STEP_AI) applyAiChoices()
+                        if (step == STEP_DONE) onFinish(null) else step += 1
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("onboarding_next")
@@ -154,7 +202,7 @@ fun OnboardingScreen(
                         when (step) {
                             STEP_WELCOME -> "Einrichtung starten"
                             STEP_ACCOUNTS -> if (accounts.isEmpty()) "Später anlegen" else "Weiter"
-                            STEP_FIXED -> "Weiter"
+                            STEP_FIXED, STEP_AI -> "Weiter"
                             else -> "Los geht's"
                         }
                     )
@@ -361,18 +409,105 @@ private fun MonthlyAmountCard(
 }
 
 @Composable
-private fun DoneStep(onFinish: (openSettings: SettingsSubRoute?) -> Unit) {
+private fun AiStep(
+    choices: OnboardingAiChoices,
+    onChoicesChange: (OnboardingAiChoices) -> Unit,
+    apiKeyState: TextFieldState
+) {
+    var showKey by remember { mutableStateOf(false) }
+    Text("KI und Online-Suche", style = MaterialTheme.typography.headlineSmall)
+    Text(
+        "FinTrack funktioniert komplett ohne KI. Wenn du magst, hilft Google Gemini beim Beleg-Scan, bei Verträgen, " +
+            "beim Erkennen von Händlern und mit Budgetvorschlägen. Du kannst alles später in den Einstellungen ändern.",
+        style = MaterialTheme.typography.bodyMedium
+    )
+    OnboardingSwitchCard(
+        title = "KI-Funktionen nutzen",
+        text = "Nur wenn du eine Funktion startest, geht das Nötige an Google Gemini (z. B. das Belegfoto). " +
+            "Aus: Die KI-Knöpfe werden ausgeblendet, es wird nichts an Google gesendet.",
+        checked = choices.aiEnabled,
+        testTag = "onboarding_ai_switch",
+        onCheckedChange = { on ->
+            onChoicesChange(
+                if (on) choices.copy(aiEnabled = true)
+                else OnboardingAiChoices(aiEnabled = false, webSearchEnabled = false, tariffCheckEnabled = false)
+            )
+        }
+    )
+    if (choices.aiEnabled) {
+        OnboardingSwitchCard(
+            title = "Online-Suche über Google",
+            text = "Unbekannte Händler werden mit der Google-Suche nachgeschlagen, auch automatisch nach einem Import. " +
+                "Dabei gehen der Händlername und der Verwendungszweck ohne IBAN und Referenznummern an Google.",
+            checked = choices.webSearchEnabled,
+            testTag = "onboarding_web_search_switch",
+            onCheckedChange = { onChoicesChange(choices.copy(webSearchEnabled = it)) }
+        )
+        OnboardingSwitchCard(
+            title = "Monatlicher Tarif-Check",
+            text = "Einmal im Monat gehen deine Verträge und dein Lebenssituations-Profil an Google Gemini. " +
+                "Du wirst benachrichtigt, wenn es günstigere Tarife gibt.",
+            checked = choices.tariffCheckEnabled,
+            testTag = "onboarding_tariff_switch",
+            onCheckedChange = { onChoicesChange(choices.copy(tariffCheckEnabled = it)) }
+        )
+        FinanceCard {
+            Text("Gemini API Key (optional)", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Kostenlos unter aistudio.google.com/apikey. Der Key wird verschlüsselt nur auf diesem Gerät gespeichert. " +
+                    "Du kannst ihn auch später unter Einstellungen → KI-Verbindung eintragen.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedSecureTextField(
+                state = apiKeyState,
+                label = { Text("Gemini API Key (AIza… / AQ.…)") },
+                textObfuscationMode = if (showKey) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+                    .testTag("onboarding_ai_key")
+            )
+            TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Key verbergen" else "Key anzeigen") }
+        }
+    }
+}
+
+@Composable
+private fun OnboardingSwitchCard(
+    title: String,
+    text: String,
+    checked: Boolean,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    FinanceCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(8.dp))
+            Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = Modifier.testTag(testTag))
+        }
+    }
+}
+
+@Composable
+private fun DoneStep(aiEnabled: Boolean, onFinish: (openSettings: SettingsSubRoute?) -> Unit) {
     Text("Fertig eingerichtet", style = MaterialTheme.typography.headlineSmall)
     Text(
-        "Erfasse Ausgaben manuell, per Beleg-Foto oder importiere Kontoauszüge als CSV-Datei (Tab „Buchungen“). " +
+        (if (aiEnabled) "Erfasse Ausgaben manuell, per Beleg-Foto oder importiere Kontoauszüge als CSV-Datei (Tab „Buchungen“). "
+        else "Erfasse Ausgaben manuell oder importiere Kontoauszüge als CSV-Datei (Tab „Buchungen“). ") +
             "Budgets für Lebensmittel, Freizeit & Co. legst du im Tab „Budgets“ an.",
         style = MaterialTheme.typography.bodyMedium
     )
     FinanceCard {
-        Text("Optional: KI-Funktionen", style = MaterialTheme.typography.titleSmall)
+        Text(if (aiEnabled) "KI-Funktionen" else "KI-Funktionen sind aus", style = MaterialTheme.typography.titleSmall)
         Text(
-            "Beleg-Scan, Vertragsanalyse und Tarif-Check nutzen deinen eigenen, kostenlosen Gemini API Key " +
-                "(aistudio.google.com/apikey) – einzutragen unter Einstellungen → KI-Verbindung.",
+            if (aiEnabled) "Ohne eingetragenen Gemini API Key bleiben die KI-Knöpfe ohne Wirkung. Key, Online-Suche und " +
+                "Tarif-Check änderst du unter Einstellungen → KI-Verbindung."
+            else "Einschalten kannst du sie jederzeit unter Einstellungen → KI-Verbindung.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

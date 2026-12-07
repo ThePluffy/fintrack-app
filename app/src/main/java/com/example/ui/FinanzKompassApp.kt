@@ -125,6 +125,7 @@ import com.example.ui.components.KeyboardAwareBackHandler
 import com.example.ui.screens.BudgetsScreen
 import com.example.ui.screens.FixedCostsScreen
 import com.example.ui.screens.ForecastScreen
+import com.example.ui.screens.OnboardingAiChoices
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.OverviewScreen
 import com.example.ui.screens.defaultAccountStyle
@@ -579,7 +580,20 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                 categories = state.categories,
                 onAddAccount = { name, accountType, balanceCents ->
                     val (iconKey, colorHex) = defaultAccountStyle(accountType)
-                    viewModel.saveAccount(null, name, accountType, balanceCents, iconKey, colorHex)
+                    // The typed balance is today's real balance: auto-bookings of Fixposten due up to today are part of it
+                    viewModel.saveAccount(null, name, accountType, balanceCents, iconKey, colorHex, anchorNewBalance = true)
+                },
+                initialAiChoices = if (state.settings.onboardingDone) {
+                    OnboardingAiChoices(
+                        aiEnabled = state.settings.aiFeaturesEnabled,
+                        webSearchEnabled = state.settings.aiWebSearchEnabled && state.settings.autoMerchantLookupEnabled,
+                        tariffCheckEnabled = state.settings.tariffCheckEnabled
+                    )
+                } else {
+                    null
+                },
+                onApplyAiChoices = { aiEnabled, webSearch, tariffCheck, apiKey ->
+                    viewModel.applyOnboardingAiChoices(aiEnabled, webSearch, tariffCheck, apiKey)
                 },
                 onAddMonthlyFixedItem = { title, type, amountCents, dayOfMonth, categoryId ->
                     viewModel.saveFixedItem(
@@ -669,6 +683,8 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                         onSetSavingsGoalsEnabled = viewModel::setSavingsGoalsEnabled,
                         onSetGeminiApiKey = viewModel::setGeminiApiKey,
                         onSetAutoMerchantLookupEnabled = viewModel::setAutoMerchantLookupEnabled,
+                        onSetAiFeaturesEnabled = { viewModel.setAiFeaturesEnabled(it) },
+                        onSetAiWebSearchEnabled = { viewModel.setAiWebSearchEnabled(it) },
                         onRestartOnboarding = {
                             settingsInitialSubRoute = SettingsSubRoute.MAIN
                             overlayScreen = ActiveOverlayScreen.NONE
@@ -1026,6 +1042,8 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                     aiState = aiState,
                     onAutoCategorize = viewModel::categorizeMerchantWithAi,
                     onClearAiSuggestion = viewModel::clearMerchantAiSuggestion,
+                    aiEnabled = state.settings.aiFeaturesEnabled,
+                    webSearchEnabled = state.settings.aiWebSearchEnabled,
                     onOpenQuickAddCategory = { isInc -> quickCategoryIsIncome = isInc },
                     newlyCreatedCategoryId = pendingNewCategoryId,
                     onConsumeNewlyCreatedCategory = { pendingNewCategoryId = null },

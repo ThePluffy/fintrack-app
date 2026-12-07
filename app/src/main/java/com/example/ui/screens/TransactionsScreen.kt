@@ -1080,14 +1080,16 @@ fun TransactionsScreen(
                         onAddManualTransaction()
                     }
                 )
-                DropdownMenuItem(
-                    text = { Text("Beleg scannen (KI)") },
-                    leadingIcon = { Icon(Icons.Rounded.DocumentScanner, contentDescription = null) },
-                    onClick = {
-                        showFabMenu = false
-                        onOpenReceiptScan()
-                    }
-                )
+                if (state.settings.aiFeaturesEnabled) {
+                    DropdownMenuItem(
+                        text = { Text("Beleg scannen (KI)") },
+                        leadingIcon = { Icon(Icons.Rounded.DocumentScanner, contentDescription = null) },
+                        onClick = {
+                            showFabMenu = false
+                            onOpenReceiptScan()
+                        }
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("CSV importieren") },
                     leadingIcon = { Icon(Icons.Rounded.UploadFile, contentDescription = null) },

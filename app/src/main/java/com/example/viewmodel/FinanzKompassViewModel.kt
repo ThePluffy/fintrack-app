@@ -279,7 +279,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     private val repository = FinanceRepository(db.dao())
     private val importCommitter = ImportCommitter(repository)
     val preferences = UserPreferencesRepository(application)
-    private val aiService = FinanceAiService { preferences.getSettingsOnce().geminiApiKey }
+    private val aiService = FinanceAiService.fromPreferences(preferences)
 
     val errorLogs: StateFlow<List<ErrorLogEntry>> = AppErrorLogger.logs
 
@@ -2644,7 +2644,12 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         accountType: String,
         targetCurrentBalanceCents: Long?,
         iconKey: String,
-        colorHex: String
+        colorHex: String,
+        /**
+         * The typed balance of a new account is its real balance of today (setup wizard): Fixposten placeholders due
+         * up to today, e.g. salary and rent on the 1st, are already part of it and don't shift it again.
+         */
+        anchorNewBalance: Boolean = false
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val base = existing ?: AccountEntity(
@@ -2654,7 +2659,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             )
             // A typed balance of an existing account becomes its real balance from now on: later bookings are added
             // to it, older ones imported afterwards no longer shift it.
-            val anchored = if (existing != null && targetCurrentBalanceCents != null) {
+            val anchored = if (targetCurrentBalanceCents != null && (existing != null || anchorNewBalance)) {
                 base.copy(
                     balanceAnchorCents = targetCurrentBalanceCents,
                     balanceAnchorDateKey = _todayDateKey.value,
@@ -3257,7 +3262,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         csvWebLookupJob = viewModelScope.launch(Dispatchers.IO) {
             // Switched off in the settings: unknown merchants stay open for the user, nothing is sent to Google
             if (!preferences.getSettingsOnce().autoMerchantLookupEnabled) return@launch
-            if (!aiService.isAiConfigured()) return@launch
+            if (!aiService.isAiConfigured() || !aiService.isWebSearchAllowed()) return@launch
             val catNames = categories.map { it.name }
             var completed = 0
             var skipped = 0
@@ -4321,6 +4326,33 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 
     fun setAutoMerchantLookupEnabled(enabled: Boolean) =
         viewModelScope.launch { preferences.setAutoMerchantLookupEnabled(enabled) }
+
+    fun setAiFeaturesEnabled(enabled: Boolean) = viewModelScope.launch {
+        preferences.setAiFeaturesEnabled(enabled)
+        emitMessage(if (enabled) "KI-Funktionen eingeschaltet" else "KI-Funktionen ausgeschaltet – es wird nichts mehr an Google gesendet")
+    }
+
+    fun setAiWebSearchEnabled(enabled: Boolean) = viewModelScope.launch {
+        preferences.setAiWebSearchEnabled(enabled)
+        if (!enabled) preferences.setAutoMerchantLookupEnabled(false)
+    }
+
+    /** Answers of the setup wizard's AI step; an entered key is stored encrypted like in the settings. */
+    fun applyOnboardingAiChoices(aiEnabled: Boolean, webSearchEnabled: Boolean, tariffCheckEnabled: Boolean, apiKey: String) {
+        viewModelScope.launch {
+            preferences.setAiChoices(aiEnabled, webSearchEnabled, tariffCheckEnabled)
+            val s = preferences.getSettingsOnce()
+            TariffCheckJobService.scheduleMonthlyCheck(getApplication(), s.tariffCheckEnabled || s.contractDeadlineAlertsEnabled)
+            if (aiEnabled && apiKey.isNotBlank()) {
+                try {
+                    preferences.setGeminiApiKey(apiKey.trim())
+                } catch (e: Exception) {
+                    AppErrorLogger.logError("Einrichtung", "Gemini API Key konnte nicht verschlüsselt werden.", e)
+                    emitMessage("Gemini API Key konnte nicht sicher gespeichert werden (Android Keystore).")
+                }
+            }
+        }
+    }
 
     fun setTariffCheckEnabled(enabled: Boolean) {
         viewModelScope.launch {

@@ -50,7 +50,7 @@ class TariffCheckJobService : JobService() {
                 }
 
                 // 2. Monthly AI tariff check (throttled to at most once every 30 days)
-                if (!settings.tariffCheckEnabled) {
+                if (!settings.tariffCheckEnabled || !settings.aiFeaturesEnabled) {
                     return@launch // jobFinished() is called exactly once in finally
                 }
                 val nowMillis = System.currentTimeMillis()
@@ -70,7 +70,7 @@ class TariffCheckJobService : JobService() {
                     return@launch // jobFinished() is called exactly once in finally
                 }
 
-                val ai = FinanceAiService { prefs.getSettingsOnce().geminiApiKey }
+                val ai = FinanceAiService.fromPreferences(prefs)
                 if (!ai.isAiConfigured()) {
                     return@launch
                 }

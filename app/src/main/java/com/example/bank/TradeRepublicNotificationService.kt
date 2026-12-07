@@ -85,7 +85,7 @@ class TradeRepublicNotificationService : NotificationListenerService() {
                 AppErrorLogger.init(appCtx)
                 val prefs = UserPreferencesRepository(appCtx)
                 val repo = FinanceRepository(AppDatabase.getInstance(appCtx).dao())
-                val ai = FinanceAiService { prefs.getSettingsOnce().geminiApiKey }
+                val ai = FinanceAiService.fromPreferences(prefs)
                 val imported = processIncomingNotification(
                     context = appCtx,
                     repository = repo,
@@ -242,7 +242,8 @@ class TradeRepublicNotificationService : NotificationListenerService() {
                 previewItem.type != TransactionType.TRANSFER &&
                 aiService != null &&
                 settings.autoMerchantLookupEnabled &&
-                aiService.isAiConfigured()
+                aiService.isAiConfigured() &&
+                aiService.isWebSearchAllowed()
             ) {
                 val compatibleCats = categories.filter {
                     if (previewItem.type == TransactionType.INCOME) it.isIncome else !it.isIncome

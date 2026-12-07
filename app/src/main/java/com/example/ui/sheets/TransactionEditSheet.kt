@@ -108,6 +108,10 @@ fun TransactionEditDialog(
     aiState: AiAuxiliaryState,
     onAutoCategorize: (merchant: String, rawPurpose: String) -> Unit,
     onClearAiSuggestion: () -> Unit,
+    /** KI-Hauptschalter: off hides the lookup button. */
+    aiEnabled: Boolean = true,
+    /** The lookup may use Google Search: the button says so. */
+    webSearchEnabled: Boolean = true,
     onOpenQuickAddCategory: (isIncome: Boolean) -> Unit,
     newlyCreatedCategoryId: Long? = null,
     onConsumeNewlyCreatedCategory: () -> Unit = {},
@@ -711,7 +715,7 @@ fun TransactionEditDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            OutlinedButton(
+                            if (aiEnabled) OutlinedButton(
                                 onClick = { onAutoCategorize(merchant, rawPurpose) },
                                 enabled = (merchant.isNotBlank() || rawPurpose.isNotBlank()) && !aiState.isCategorizingMerchant,
                                 modifier = Modifier.testTag("tx_ai_categorize_btn")
@@ -719,11 +723,11 @@ fun TransactionEditDialog(
                                 if (aiState.isCategorizingMerchant) {
                                     CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Suche online…")
+                                    Text(if (webSearchEnabled) "Suche online…" else "KI prüft…")
                                 } else {
                                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Kategorie erkennen")
+                                    Text(if (webSearchEnabled) "Online erkennen (Google)" else "Mit KI erkennen")
                                 }
                             }
                             TextButton(
