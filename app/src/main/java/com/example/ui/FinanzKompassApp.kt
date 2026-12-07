@@ -115,6 +115,7 @@ import com.example.data.model.TransactionEntity
 import com.example.bank.SyncTrigger
 import com.example.domain.CashDepositMatcher
 import com.example.domain.DateUtils
+import com.example.domain.FinanceCalculator
 import com.example.domain.IouMatcher
 import com.example.domain.OpenIouItem
 import com.example.system.AppErrorLogger
@@ -1159,14 +1160,9 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                 val existingForSuggestion = if (editingBudget == null && sug != null && matchedCat != null) {
                     allExistingBudgets.firstOrNull { it.categoryId == matchedCat.id && it.period == targetPeriod }
                 } else null
-                val activeYear = DateUtils.yearOf(state.selectedYearMonth)
                 val targetBudgetForAllocations = editingBudget ?: existingForSuggestion
                 val activeBudgetAllocations = targetBudgetForAllocations?.let { b ->
-                    state.budgetAllocations.filter { alloc ->
-                        alloc.budgetId == b.id &&
-                            alloc.year == activeYear &&
-                            (b.period == BudgetPeriod.ANNUAL || alloc.targetYearMonth.isBlank() || alloc.targetYearMonth == state.selectedYearMonth)
-                    }
+                    state.budgetAllocations.filter { FinanceCalculator.allocationAppliesTo(it, b, state.selectedYearMonth) }
                 }.orEmpty()
                 BudgetEditDialog(
                     existing = editingBudget,

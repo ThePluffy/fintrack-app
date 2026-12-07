@@ -81,10 +81,13 @@ class DoubleCountingTest {
         val txs = listOf(feePayment, share(2, 20260901), share(3, 20261001))
         assertEquals(0L, fixedExpenses("2026-06", txs))
         assertEquals(0L, overview("2026-06", txs).unbudgetedVariableExpensesCents)
-        for (m in listOf("2026-09", "2026-10", "2026-11", "2026-12", "2027-01", "2027-02")) {
-            assertEquals(m, 6_117L, fixedExpenses(m, txs))
+        // 367 € over 6 months: the 4 cents that don't divide go to the first months, so the months add up to 367 €
+        val expected = listOf(6_117L, 6_117L, 6_117L, 6_117L, 6_116L, 6_116L)
+        for ((m, cents) in listOf("2026-09", "2026-10", "2026-11", "2026-12", "2027-01", "2027-02").zip(expected)) {
+            assertEquals(m, cents, fixedExpenses(m, txs))
             assertEquals(m, 0L, overview(m, txs).unbudgetedVariableExpensesCents)
         }
+        assertEquals(36_700L, expected.sum())
         assertEquals(100_000L - 36_700L, FinanceCalculator.computeAccountBalances(listOf(bank), txs).single().balanceCents)
     }
 
