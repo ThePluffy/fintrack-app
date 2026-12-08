@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,7 +19,6 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -44,6 +42,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.ChoiceDropdown
+import com.example.ui.components.DropdownOption
 import com.example.data.model.AccountType
 import com.example.data.model.CategoryEntity
 import com.example.data.model.FixedItemType
@@ -270,18 +270,17 @@ private fun AccountsStep(
     FinanceCard {
         Text(if (accounts.isEmpty()) "Erstes Konto" else "Weiteres Konto", style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(8.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(AccountType.CHECKING, AccountType.SAVINGS_DEPOT, AccountType.WALLET, AccountType.CASH).forEach { type ->
-                FilterChip(
-                    selected = accountType == type,
-                    onClick = {
-                        accountType = type
-                        if (type == AccountType.CASH && name.isBlank()) name = "Bargeld"
-                    },
-                    label = { Text(AccountType.labelGerman(type)) }
-                )
-            }
-        }
+        ChoiceDropdown(
+            label = "Kontoart",
+            options = listOf(AccountType.CHECKING, AccountType.SAVINGS_DEPOT, AccountType.WALLET, AccountType.CASH)
+                .map { type -> DropdownOption(type, AccountType.labelGerman(type)) },
+            selected = accountType,
+            onSelect = { type ->
+                accountType = type
+                if (type == AccountType.CASH && name.isBlank()) name = "Bargeld"
+            },
+            fieldTestTag = "onboarding_account_type_dropdown"
+        )
         OutlinedTextField(
             value = name,
             onValueChange = { name = it },

@@ -997,8 +997,6 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                                             onQuickAssignCategory = viewModel::quickAssignTransactionCategory,
                                             onQuickConvertToRefund = viewModel::quickConvertToRefund,
                                             onOpenIouSplit = { tx -> iouSplitTx = tx },
-                                            onHideTransaction = viewModel::hideTransaction,
-                                            onDeleteTransaction = viewModel::deleteTransaction,
                                             onTopBarActionsChange = { actions ->
                                                 txTopBarActions = actions
                                                 if (actions != null) lastTxTopBarActions = actions
@@ -1090,7 +1088,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                         showNewTransactionDialog = false
                         pendingNewCategoryId = null
                     },
-                    onSave = { merchant, rawPurpose, cents, type, ym, day, accId, catId, allocMode, spreadCount, incScope, fixId, remRule, fixAdj, newFixTitle, linkedRefundTxId, refundTargetYm, applyFixedRuleToAll, spreadStartYm, savingsGoalId, transferAccountId, isManualCashDeposit, splitSpec ->
+                    onSave = { merchant, rawPurpose, cents, type, ym, day, accId, catId, allocMode, spreadCount, incScope, fixId, remRule, fixAdj, newFixTitle, linkedRefundTxId, refundTargetYm, applyFixedRuleToAll, spreadStartYm, savingsGoalId, transferAccountId, isManualCashDeposit, splitSpec, linkedCostExpenseIds ->
                         viewModel.saveTransaction(
                             existing = editingTransaction,
                             merchantInput = merchant,
@@ -1115,7 +1113,8 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                             savingsGoalId = savingsGoalId,
                             transferAccountId = transferAccountId,
                             isManualCashDeposit = isManualCashDeposit,
-                            splitSpec = splitSpec
+                            splitSpec = splitSpec,
+                            linkedCostExpenseIds = linkedCostExpenseIds
                         )
                         showNewTransactionDialog = false
                         editingTransactionId = null

@@ -12,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -44,6 +44,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -83,6 +84,8 @@ import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.PayPalTransferMatcher
 import com.example.ui.components.CategoryIconBadge
+import com.example.ui.components.ChoiceDropdown
+import com.example.ui.components.DropdownOption
 import com.example.ui.components.SafeAppDialog
 import com.example.ui.theme.LocalFinanceColors
 import com.example.viewmodel.AiAuxiliaryState
@@ -148,7 +151,9 @@ fun TransactionEditDialog(
         savingsGoalId: Long?,
         transferAccountId: Long?,
         isManualCashDeposit: Boolean,
-        splitSpec: TransactionSplitSpec?
+        splitSpec: TransactionSplitSpec?,
+        /** Expenses that are costs of this income ("Versand"); null = unchanged */
+        linkedCostExpenseIds: List<Long>?
     ) -> Unit
 ) {
     val ext = LocalFinanceColors.current
@@ -318,6 +323,32 @@ fun TransactionEditDialog(
             else -> IncomeAllocationScope.MONTHLY
         }
         mutableStateOf(initialScope)
+    }
+
+    // Costs of a variable income ("Versand für Verkauf"): they are paid out of it, so it counts net
+    var linkedCostIds by rememberSaveable(existing) {
+        mutableStateOf(
+            existing?.id?.let { id ->
+                allTransactions.filter { it.costOfIncomeTxId == id && it.type == TransactionType.EXPENSE }.map { it.id }
+            }.orEmpty()
+        )
+    }
+    var costLinksChanged by rememberSaveable(existing) { mutableStateOf(false) }
+    var showCostPicker by remember { mutableStateOf(false) }
+    val txById = remember(allTransactions) { allTransactions.associateBy { it.id } }
+
+    // "Weitere Optionen" opens by itself when one of its functions is already in use for this booking
+    var showMoreOptions by rememberSaveable(existing) {
+        mutableStateOf(
+            existing != null && (
+                (existing.fixedItemId != null && existing.allocationMode != ExpenseAllocationMode.ANNUAL_SPREAD) ||
+                    (existing.type == TransactionType.INCOME && existing.allocationMode == ExpenseAllocationMode.CUSTOM_RANGE) ||
+                    allTransactions.any {
+                        (it.type == TransactionType.REFUND && it.linkedRefundTxId == existing.id && !it.isHidden) ||
+                            (it.type == TransactionType.EXPENSE && it.costOfIncomeTxId == existing.id)
+                    }
+                )
+        )
     }
 
     val compatibleFixedItems = remember(txType, fixedExpenseItems, fixedIncomeItems) {
@@ -503,7 +534,8 @@ fun TransactionEditDialog(
             finalSavingsGoalId,
             finalTransferTargetId,
             finalManualCashDeposit,
-            finalSplitSpec
+            finalSplitSpec,
+            linkedCostIds.takeIf { costLinksChanged && txType == TransactionType.INCOME && finalFixedId == null }
         )
     }
 
@@ -534,93 +566,80 @@ fun TransactionEditDialog(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // Primary Types: Ausgabe | Einnahme | Rückzahlung
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FilterChip(
-                            selected = txType == TransactionType.EXPENSE,
-                            onClick = {
-                                txType = TransactionType.EXPENSE
-                                if (selectedFixedId != null && fixedExpenseItems.none { it.id == selectedFixedId }) {
+                    ChoiceDropdown(
+                        label = "Art der Buchung",
+                        options = listOf(
+                            DropdownOption(TransactionType.EXPENSE, "Ausgabe", "tx_type_expense"),
+                            DropdownOption(TransactionType.INCOME, "Einnahme", "tx_type_income"),
+                            DropdownOption(TransactionType.REFUND, "Rückzahlung", "tx_type_refund"),
+                            DropdownOption(TransactionType.TRANSFER, "Umbuchung", "tx_type_transfer")
+                        ),
+                        selected = txType,
+                        onSelect = { newType ->
+                            txType = newType
+                            when (newType) {
+                                TransactionType.EXPENSE -> {
+                                    if (selectedFixedId != null && fixedExpenseItems.none { it.id == selectedFixedId }) {
+                                        selectedFixedId = null
+                                    }
+                                }
+                                TransactionType.INCOME -> {
+                                    if (selectedFixedId != null && fixedIncomeItems.none { it.id == selectedFixedId }) {
+                                        selectedFixedId = null
+                                    }
+                                    syncIncomeScopeForCategory(categoryId, TransactionType.INCOME)
+                                }
+                                TransactionType.REFUND -> {
                                     selectedFixedId = null
+                                    val currentCat = categories.firstOrNull { it.id == categoryId }
+                                    if (currentCat != null && currentCat.isIncome) {
+                                        categoryId = refundCandidates.firstOrNull {
+                                            it.merchantName.equals(merchant.trim(), ignoreCase = true)
+                                        }?.categoryId
+                                    }
                                 }
-                            },
-                            label = { Text("Ausgabe") },
-                            modifier = Modifier.testTag("tx_type_expense")
-                        )
-                        FilterChip(
-                            selected = txType == TransactionType.INCOME,
-                            onClick = {
-                                txType = TransactionType.INCOME
-                                if (selectedFixedId != null && fixedIncomeItems.none { it.id == selectedFixedId }) {
+                                else -> {
                                     selectedFixedId = null
+                                    if (transferAccountId == null && !(existing?.isTransferCounterpart == true && existing.accountId == accountId)) {
+                                        transferAccountId = defaultTransferTargetFor(accountId)
+                                    }
                                 }
-                                syncIncomeScopeForCategory(categoryId, TransactionType.INCOME)
-                            },
-                            label = { Text("Einnahme") },
-                            modifier = Modifier.testTag("tx_type_income")
-                        )
-                        FilterChip(
-                            selected = txType == TransactionType.REFUND,
-                            onClick = {
-                                txType = TransactionType.REFUND
-                                selectedFixedId = null
-                                val currentCat = categories.firstOrNull { it.id == categoryId }
-                                if (currentCat != null && currentCat.isIncome) {
-                                    categoryId = refundCandidates.firstOrNull {
-                                        it.merchantName.equals(merchant.trim(), ignoreCase = true)
-                                    }?.categoryId
-                                }
-                            },
-                            label = { Text("Rückzahlung") },
-                            modifier = Modifier.testTag("tx_type_refund")
-                        )
-                        FilterChip(
-                            selected = txType == TransactionType.TRANSFER,
-                            onClick = {
-                                txType = TransactionType.TRANSFER
-                                selectedFixedId = null
-                                if (transferAccountId == null && !(existing?.isTransferCounterpart == true && existing.accountId == accountId)) {
-                                    transferAccountId = defaultTransferTargetFor(accountId)
-                                }
-                            },
-                            label = { Text("Umbuchung") },
-                            modifier = Modifier.testTag("tx_type_transfer")
-                        )
-                    }
+                            }
+                        },
+                        fieldTestTag = "tx_type_dropdown"
+                    )
 
                     if (txType == TransactionType.TRANSFER) {
                         val firstNonCashId = accounts.firstOrNull { !CashDepositMatcher.isCashAccount(it) }?.id
                             ?: accounts.firstOrNull()?.id ?: accountId
                         val isCashWithdrawalPreset = !isCashOption(accountId) && isCashOption(transferAccountId)
                         val isCashToAccountPreset = isCashOption(accountId) && transferAccountId != null && !isCashOption(transferAccountId)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            FilterChip(
-                                selected = isCashWithdrawalPreset,
-                                onClick = {
+                        ChoiceDropdown(
+                            label = "Vorlage (optional)",
+                            placeholder = "Keine Vorlage",
+                            options = listOf(
+                                DropdownOption("CASH_WITHDRAWAL", "Geld abheben (→ Bargeld)", "tx_preset_cash_withdrawal"),
+                                DropdownOption("CASH_TO_ACCOUNT", "Bargeld → Konto", "tx_preset_cash_to_account")
+                            ),
+                            selected = when {
+                                isCashWithdrawalPreset -> "CASH_WITHDRAWAL"
+                                isCashToAccountPreset -> "CASH_TO_ACCOUNT"
+                                else -> null
+                            },
+                            onSelect = { preset ->
+                                if (preset == "CASH_WITHDRAWAL") {
                                     if (isCashOption(accountId)) {
                                         accountId = firstNonCashId
                                     }
                                     transferAccountId = cashOptionId
-                                },
-                                label = { Text("Geld abheben (→ Bargeld)") },
-                                modifier = Modifier.testTag("tx_preset_cash_withdrawal")
-                            )
-                            FilterChip(
-                                selected = isCashToAccountPreset,
-                                onClick = {
+                                } else {
                                     val targetBank = if (!isCashOption(accountId)) accountId else firstNonCashId
                                     accountId = cashOptionId
                                     transferAccountId = targetBank.takeIf { it != cashOptionId } ?: defaultTransferTargetFor(cashOptionId)
-                                },
-                                label = { Text("Bargeld → Konto") },
-                                modifier = Modifier.testTag("tx_preset_cash_to_account")
-                            )
-                        }
+                                }
+                            },
+                            fieldTestTag = "tx_preset_dropdown"
+                        )
                     }
 
                     // Merchant & Amount
@@ -918,63 +937,24 @@ fun TransactionEditDialog(
                             )
                         }
 
-                        // Refunds of this purchase + shortcut to record a new one
-                        if (existing != null && existing.type == TransactionType.EXPENSE &&
-                            txType == TransactionType.EXPENSE && onCreateRefundFor != null
-                        ) {
-                            val linkedRefunds = allTransactions
-                                .filter { it.type == TransactionType.REFUND && it.linkedRefundTxId == existing.id && !it.isHidden }
-                                .sortedBy { it.dateKey }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Text("Rückzahlungen", style = MaterialTheme.typography.labelLarge)
-                            if (linkedRefunds.isEmpty()) {
-                                Text(
-                                    text = "Noch keine Rückzahlung mit dieser Ausgabe verknüpft.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else {
-                                linkedRefunds.forEach { refund ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "${refund.merchantName} · ${DateUtils.formatDateGerman(refund.dateKey)}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = "+${CurrencyUtils.formatEuro(refund.amountCents)}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = ext.positive
-                                        )
-                                    }
-                                }
-                                val refundedSum = linkedRefunds.sumOf { it.amountCents }
-                                Text(
-                                    text = "${CurrencyUtils.formatEuro(minOf(refundedSum, existing.amountCents))} von ${CurrencyUtils.formatEuro(existing.amountCents)} erstattet" +
-                                        if (refundedSum > existing.amountCents) {
-                                            " · ${CurrencyUtils.formatEuro(refundedSum - existing.amountCents)} darüber zählen als Einnahme"
-                                        } else "",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    onClearAiSuggestion()
-                                    onCreateRefundFor(existing)
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("tx_create_refund_btn")
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Rückzahlung erfassen")
-                            }
-                        }
+                    }
+
+                    // This expense is a cost of an income: only shown here, linked and released in the income's dialog
+                    val costOfIncome = existing
+                        ?.takeIf { txType == TransactionType.EXPENSE && it.type == TransactionType.EXPENSE }
+                        ?.costOfIncomeTxId
+                        ?.let { txById[it] }
+                        ?.takeIf { it.type == TransactionType.INCOME }
+                    if (costOfIncome != null) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = "Kosten von: ${costOfIncome.merchantName} (${CurrencyUtils.formatEuro(costOfIncome.amountCents)}, " +
+                                "${DateUtils.formatDateGerman(costOfIncome.dateKey)}) – wird von dieser Einnahme abgezogen und zählt " +
+                                "nicht als eigene Ausgabe. Lösen kannst du das in der Einnahme.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.accentText,
+                            modifier = Modifier.testTag("tx_cost_of_income_info")
+                        )
                     }
 
                     // Account selection (single account vs. Transfer source -> target)
@@ -985,41 +965,33 @@ fun TransactionEditDialog(
                                 add(CashDepositMatcher.AUTO_CREATE_CASH_ACCOUNT_ID to cashOptionLabel)
                             }
                         }
-                        Text("Von Konto", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            allSourceOptions.forEach { (optId, optName) ->
-                                FilterChip(
-                                    selected = accountId == optId,
-                                    onClick = {
-                                        accountId = optId
-                                        if (transferAccountId == optId || transferAccountId == null) {
-                                            transferAccountId = defaultTransferTargetFor(optId)
-                                        }
-                                    },
-                                    label = { Text(optName) },
-                                    modifier = Modifier.testTag("tx_source_account_$optId")
-                                )
-                            }
-                        }
+                        ChoiceDropdown(
+                            label = "Von Konto",
+                            placeholder = "Konto wählen",
+                            options = allSourceOptions.map { (optId, optName) ->
+                                DropdownOption(optId, optName, "tx_source_account_$optId")
+                            },
+                            selected = accountId,
+                            onSelect = { optId ->
+                                accountId = optId
+                                if (transferAccountId == optId || transferAccountId == null) {
+                                    transferAccountId = defaultTransferTargetFor(optId)
+                                }
+                            },
+                            fieldTestTag = "tx_source_account_dropdown"
+                        )
 
                         val targetOptions = allSourceOptions.filter { it.first != accountId }
-                        Text("Auf Zielkonto", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            targetOptions.forEach { (optId, optName) ->
-                                FilterChip(
-                                    selected = transferAccountId == optId,
-                                    onClick = { transferAccountId = optId },
-                                    label = { Text(optName) },
-                                    modifier = Modifier.testTag("tx_target_account_$optId")
-                                )
-                            }
-                        }
+                        ChoiceDropdown(
+                            label = "Auf Zielkonto",
+                            placeholder = "Zielkonto wählen",
+                            options = targetOptions.map { (optId, optName) ->
+                                DropdownOption(optId, optName, "tx_target_account_$optId")
+                            },
+                            selected = transferAccountId,
+                            onSelect = { optId -> transferAccountId = optId },
+                            fieldTestTag = "tx_target_account_dropdown"
+                        )
                         if (existing?.isTransferCounterpart == true && transferAccountId == null) {
                             Text(
                                 text = "Eingangsseite einer Umbuchung auf diesem Konto (wähle nur dann ein Zielkonto, wenn du die Richtung ändern möchtest).",
@@ -1034,24 +1006,19 @@ fun TransactionEditDialog(
                             )
                         }
                     } else {
-                        Text(
-                            "Konto",
-                            style = MaterialTheme.typography.labelLarge
+                        ChoiceDropdown(
+                            label = "Konto",
+                            placeholder = "Konto wählen",
+                            options = accounts.map { acc -> DropdownOption(acc.id, acc.name, "tx_account_${acc.id}") },
+                            selected = accountId,
+                            onSelect = { accId ->
+                                accountId = accId
+                                if (splitTransferTargetId == accId) {
+                                    splitTransferTargetId = defaultTransferTargetFor(accId)
+                                }
+                            },
+                            fieldTestTag = "tx_account_dropdown"
                         )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            accounts.forEach { acc ->
-                                FilterChip(
-                                    selected = accountId == acc.id,
-                                    onClick = {
-                                        accountId = acc.id
-                                        if (splitTransferTargetId == acc.id) {
-                                            splitTransferTargetId = defaultTransferTargetFor(acc.id)
-                                        }
-                                    },
-                                    label = { Text(acc.name) }
-                                )
-                            }
-                        }
 
                         if (txType == TransactionType.INCOME &&
                             existing?.externalHash.isNullOrBlank() &&
@@ -1083,205 +1050,21 @@ fun TransactionEditDialog(
                         }
                     }
 
-                    // Partial booking split section ("Teil einer Buchung ändern / aufteilen")
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showSplitSection = !showSplitSection }
-                            .padding(vertical = 4.dp)
-                            .testTag("tx_split_toggle_btn"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Teil einer Buchung ändern / aufteilen",
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                            Text(
-                                text = "z. B. Bargeld beim Einkauf abgehoben oder zweite Kategorie abtrennen",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Icon(
-                            if (showSplitSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    AnimatedVisibility(visible = showSplitSection) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                if (txType == TransactionType.EXPENSE && !isCashOption(accountId)) {
-                                    FilterChip(
-                                        selected = splitType == TransactionType.TRANSFER && isCashOption(splitTransferTargetId),
-                                        onClick = {
-                                            splitType = TransactionType.TRANSFER
-                                            splitTransferTargetId = cashOptionId
-                                        },
-                                        label = { Text("Davon Bargeld abgehoben (→ Bargeld)") },
-                                        modifier = Modifier.testTag("tx_split_preset_cash_withdrawal")
-                                    )
-                                }
-
-                                OutlinedTextField(
-                                    value = splitAmountText,
-                                    onValueChange = { splitAmountText = it },
-                                    label = { Text("Teilbetrag (€)") },
-                                    isError = showValidationErrors && splitAmountInvalid,
-                                    supportingText = when {
-                                        splitAmountInvalid && parsedAmountCents > 0L -> {
-                                            { Text("Teilbetrag muss größer 0 € und kleiner als ${CurrencyUtils.formatEuro(parsedAmountCents)} sein") }
-                                        }
-                                        parsedAmountCents > 0L && parsedSplitCents in 1L until parsedAmountCents -> {
-                                            {
-                                                Text(
-                                                    "Hauptbuchung neu: ${CurrencyUtils.formatEuro(parsedAmountCents - parsedSplitCents)} · " +
-                                                        "Abgetrennt: ${CurrencyUtils.formatEuro(parsedSplitCents)}"
-                                                )
-                                            }
-                                        }
-                                        else -> {
-                                            { Text("Leer lassen, wenn nichts abgetrennt werden soll") }
-                                        }
-                                    },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    singleLine = true,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("tx_split_amount_input")
-                                )
-
-                                Text("Typ des Teilbetrags", style = MaterialTheme.typography.labelMedium)
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    listOf(
-                                        TransactionType.TRANSFER to "Umbuchung",
-                                        TransactionType.EXPENSE to "Ausgabe",
-                                        TransactionType.INCOME to "Einnahme",
-                                        TransactionType.REFUND to "Rückzahlung"
-                                    ).forEach { (typeVal, typeLabel) ->
-                                        FilterChip(
-                                            selected = splitType == typeVal,
-                                            onClick = {
-                                                splitType = typeVal
-                                                if (typeVal == TransactionType.TRANSFER &&
-                                                    (splitTransferTargetId == null || splitTransferTargetId == accountId)
-                                                ) {
-                                                    splitTransferTargetId = defaultTransferTargetFor(accountId)
-                                                }
-                                            },
-                                            label = { Text(typeLabel) },
-                                            modifier = Modifier.testTag("tx_split_type_${typeVal.lowercase()}")
-                                        )
-                                    }
-                                }
-
-                                if (splitType == TransactionType.TRANSFER) {
-                                    val splitAccountOptions = buildList {
-                                        accounts.filter { it.id != accountId }.forEach { add(it.id to it.name) }
-                                        if (existingCashAccount == null && accountId != CashDepositMatcher.AUTO_CREATE_CASH_ACCOUNT_ID) {
-                                            add(CashDepositMatcher.AUTO_CREATE_CASH_ACCOUNT_ID to cashOptionLabel)
-                                        }
-                                    }
-                                    val isIncomingMain = txType == TransactionType.INCOME || txType == TransactionType.REFUND
-                                    Text(
-                                        text = if (isIncomingMain) "Teilbetrag stammt von Konto" else "Zielkonto des Teilbetrags",
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        splitAccountOptions.forEach { (optId, optName) ->
-                                            FilterChip(
-                                                selected = splitTransferTargetId == optId,
-                                                onClick = { splitTransferTargetId = optId },
-                                                label = { Text(optName) },
-                                                modifier = Modifier.testTag("tx_split_target_account_$optId")
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    val splitCatObj = categories.firstOrNull { it.id == splitCategoryId }
-                                    Text("Kategorie des Teilbetrags", style = MaterialTheme.typography.labelMedium)
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { showSplitCategoryPicker = true }
-                                            .testTag("tx_split_category_btn")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = splitCatObj?.name ?: "Kategorie auswählen",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Icon(
-                                                Icons.Rounded.KeyboardArrowDown,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-
-                                OutlinedTextField(
-                                    value = splitMerchant,
-                                    onValueChange = { splitMerchant = it },
-                                    label = { Text("Bezeichnung des Teilbetrags (optional)") },
-                                    placeholder = { Text("Leer = automatisch (z. B. Geld abheben)") },
-                                    singleLine = true,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("tx_split_merchant_input")
-                                )
-                            }
-                        }
-                    }
 
                     // Expense distribution: Month / Year (with or without Fixposten!) / Variable Period
                     if (txType == TransactionType.EXPENSE) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Text("Kostenverteilung (jederzeit änderbar)", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = allocationMode == ExpenseAllocationMode.SINGLE_MONTH,
-                                onClick = { allocationMode = ExpenseAllocationMode.SINGLE_MONTH },
-                                label = { Text("Diesen Monat") }
-                            )
-                            FilterChip(
-                                selected = allocationMode == ExpenseAllocationMode.ANNUAL_SPREAD,
-                                onClick = { allocationMode = ExpenseAllocationMode.ANNUAL_SPREAD },
-                                label = { Text("Aufs Jahr") }
-                            )
-                            FilterChip(
-                                selected = allocationMode == ExpenseAllocationMode.CUSTOM_RANGE,
-                                onClick = { allocationMode = ExpenseAllocationMode.CUSTOM_RANGE },
-                                label = { Text("Variabler Zeitraum") }
-                            )
-                        }
+                        ChoiceDropdown(
+                            label = "Kostenverteilung (jederzeit änderbar)",
+                            options = listOf(
+                                DropdownOption(ExpenseAllocationMode.SINGLE_MONTH, "Diesen Monat"),
+                                DropdownOption(ExpenseAllocationMode.ANNUAL_SPREAD, "Aufs Jahr"),
+                                DropdownOption(ExpenseAllocationMode.CUSTOM_RANGE, "Variabler Zeitraum")
+                            ),
+                            selected = allocationMode,
+                            onSelect = { allocationMode = it },
+                            fieldTestTag = "tx_allocation_dropdown"
+                        )
 
                         if (allocationMode == ExpenseAllocationMode.CUSTOM_RANGE) {
                             OutlinedTextField(
@@ -1299,31 +1082,24 @@ fun TransactionEditDialog(
                         }
 
                         if (allocationMode == ExpenseAllocationMode.ANNUAL_SPREAD) {
-                            Text("Jahresumlage:", style = MaterialTheme.typography.labelMedium)
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FilterChip(
-                                    selected = annualFixOption == AnnualFixOption.WITHOUT_FIXED,
-                                    onClick = { annualFixOption = AnnualFixOption.WITHOUT_FIXED },
-                                    label = { Text("Nur aufs Jahr umlegen (ohne Fixposten, z. B. Urlaub)") }
-                                )
-                                if (fixedExpenseItems.isNotEmpty()) {
-                                    FilterChip(
-                                        selected = annualFixOption == AnnualFixOption.EXISTING_FIXED,
-                                        onClick = {
-                                            annualFixOption = AnnualFixOption.EXISTING_FIXED
-                                            if (selectedFixedId == null) {
-                                                selectedFixedId = fixedExpenseItems.firstOrNull()?.id
-                                            }
-                                        },
-                                        label = { Text("Bestehenden Fixposten auswählen") }
-                                    )
-                                }
-                                FilterChip(
-                                    selected = annualFixOption == AnnualFixOption.NEW_FIXED,
-                                    onClick = { annualFixOption = AnnualFixOption.NEW_FIXED },
-                                    label = { Text("Neuen Jahres-Fixposten erstellen") }
-                                )
-                            }
+                            ChoiceDropdown(
+                                label = "Jahresumlage",
+                                options = buildList {
+                                    add(DropdownOption(AnnualFixOption.WITHOUT_FIXED, "Nur aufs Jahr umlegen (ohne Fixposten, z. B. Urlaub)"))
+                                    if (fixedExpenseItems.isNotEmpty()) {
+                                        add(DropdownOption(AnnualFixOption.EXISTING_FIXED, "Bestehenden Fixposten auswählen"))
+                                    }
+                                    add(DropdownOption(AnnualFixOption.NEW_FIXED, "Neuen Jahres-Fixposten erstellen"))
+                                },
+                                selected = annualFixOption,
+                                onSelect = { option ->
+                                    annualFixOption = option
+                                    if (option == AnnualFixOption.EXISTING_FIXED && selectedFixedId == null) {
+                                        selectedFixedId = fixedExpenseItems.firstOrNull()?.id
+                                    }
+                                },
+                                fieldTestTag = "tx_annual_option_dropdown"
+                            )
 
                             if (annualFixOption == AnnualFixOption.EXISTING_FIXED && fixedExpenseItems.isNotEmpty()) {
                                 FixedItemDropdown(
@@ -1366,88 +1142,6 @@ fun TransactionEditDialog(
                         }
                     }
 
-                    // Universal Fixposten linking for BOTH fixed incomes & normal fixed expenses
-                    val showDirectFixedSection = compatibleFixedItems.isNotEmpty() && (
-                        txType == TransactionType.INCOME ||
-                            (txType == TransactionType.EXPENSE && allocationMode != ExpenseAllocationMode.ANNUAL_SPREAD)
-                        )
-                    if (showDirectFixedSection) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Text(
-                            text = if (txType == TransactionType.INCOME) {
-                                "Mit fester Einnahme verknüpfen (optional)"
-                            } else {
-                                "Mit Fixkosten verknüpfen (optional)"
-                            },
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                        FixedItemDropdown(
-                            items = compatibleFixedItems,
-                            selected = activeSelectedFixed,
-                            allowNone = true,
-                            onSelect = { fix ->
-                                selectedFixedId = fix?.id
-                                if (fix != null) {
-                                    if (categoryId == null && fix.categoryId != null) {
-                                        categoryId = fix.categoryId
-                                    }
-                                    if (merchant.isBlank()) {
-                                        merchant = fix.providerName.ifBlank { fix.title }
-                                    }
-                                }
-                            },
-                            fieldTestTag = "tx_fixed_link_dropdown"
-                        )
-
-                        if (activeSelectedFixed != null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { applyFixedRuleToAll = !applyFixedRuleToAll }
-                            ) {
-                                Checkbox(
-                                    checked = applyFixedRuleToAll,
-                                    onCheckedChange = { applyFixedRuleToAll = it },
-                                    modifier = Modifier.testTag("tx_apply_fixed_rule_checkbox")
-                                )
-                                Text(
-                                    text = "Für alle regelmäßigen Buchungen dieses Anbieters übernehmen",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-
-                            val amountDiffers = parsedAmountCents > 0L && parsedAmountCents != activeSelectedFixed.amountCents
-                            val dayDiffers = selectedDayOfMonth != activeSelectedFixed.dayOfMonth
-                            if (amountDiffers || dayDiffers) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        if (amountDiffers) {
-                                            Text(
-                                                text = "Für ${DateUtils.formatMonthYearGerman(selectedYearMonth)} zählt dein tatsächlicher Betrag (${CurrencyUtils.formatEuro(parsedAmountCents)}) statt des Planwerts (${CurrencyUtils.formatEuro(activeSelectedFixed.amountCents)}).",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                                            )
-                                        }
-                                        if (dayDiffers) {
-                                            Text(
-                                                text = "Plantag von „${activeSelectedFixed.title}“ wird automatisch vom ${activeSelectedFixed.dayOfMonth}. auf den ${selectedDayOfMonth}. aktualisiert.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
 
                     // First month of the spread – the payment month isn't always the first month it is meant for
                     val isSpreadByFixed = allocationMode == ExpenseAllocationMode.SINGLE_MONTH &&
@@ -1484,154 +1178,54 @@ fun TransactionEditDialog(
                         )
                     }
 
-                    // Back payment: income meant for several (past) months, e.g. BAföG paid later for Sep + Oct
-                    val savingsGoalChosen = activeSelectedFixed == null && incomeScope == IncomeAllocationScope.SAVINGS_GOAL
-                    if (txType == TransactionType.INCOME && !savingsGoalChosen) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { incomeBackPay = !incomeBackPay }
-                                .testTag("tx_income_backpay_toggle")
-                        ) {
-                            Checkbox(checked = incomeBackPay, onCheckedChange = { incomeBackPay = it })
-                            Column {
-                                Text("Nachzahlung – auf mehrere Monate verteilen", style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    "Zählt anteilig in den Monaten, für die sie gilt (auch rückwirkend).",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        if (incomeBackPay) {
-                            val backPayCount = if (isValidBackPayMonths(customSpreadMonths)) {
-                                customSpreadMonths.toInt().coerceAtMost(60)
-                            } else {
-                                0
-                            }
-                            val backPayStart = spreadStartOverride ?: selectedYearMonth
-                            OutlinedTextField(
-                                value = customSpreadMonths,
-                                onValueChange = { customSpreadMonths = it.filter { ch -> ch.isDigit() }.take(2) },
-                                label = { Text("Für wie viele Monate?") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
-                                isError = backPayCount <= 0,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("tx_income_backpay_months")
-                            )
-                            Text("Erster Monat", style = MaterialTheme.typography.labelLarge)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                OutlinedButton(
-                                    onClick = {
-                                        spreadStartOverride = DateUtils.addMonths(backPayStart, -1).takeIf { it != selectedYearMonth }
-                                    },
-                                    modifier = Modifier.testTag("tx_income_backpay_start_prev")
-                                ) { Text("−") }
-                                Text(
-                                    text = DateUtils.formatMonthYearGerman(backPayStart),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    modifier = Modifier
-                                        .padding(horizontal = 12.dp)
-                                        .testTag("tx_income_backpay_start_label")
-                                )
-                                OutlinedButton(
-                                    onClick = {
-                                        spreadStartOverride = DateUtils.addMonths(backPayStart, 1).takeIf { it != selectedYearMonth }
-                                    },
-                                    modifier = Modifier.testTag("tx_income_backpay_start_next")
-                                ) { Text("+") }
-                            }
-                            if (backPayCount > 0 && parsedAmountCents > 0L) {
-                                val lastYm = DateUtils.addMonths(backPayStart, backPayCount - 1)
-                                val perMonth = parsedAmountCents / backPayCount
-                                Text(
-                                    text = "Je ${CurrencyUtils.formatEuro(perMonth)} in " +
-                                        if (backPayCount == 1) DateUtils.formatMonthYearGerman(backPayStart)
-                                        else "${DateUtils.formatMonthYearGerman(backPayStart)} – ${DateUtils.formatMonthYearGerman(lastYm)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = ext.accentText
-                                )
-                            }
-                            if (activeSelectedFixed != null) {
-                                Text(
-                                    text = "Ersetzt in diesen Monaten den geplanten Wert von „${activeSelectedFixed.title}“ (${CurrencyUtils.formatEuro(activeSelectedFixed.amountCents)}).",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Text(
-                                "Der Kontostand ändert sich am Buchungsdatum.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
 
                     // Variable Income allocation scope (Month vs Year vs Savings Goal) – hidden when linked to a fixed income
                     if (txType == TransactionType.INCOME && activeSelectedFixed == null) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Text("Einkommen zuordnen auf:", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            FilterChip(
-                                selected = incomeScope == IncomeAllocationScope.MONTHLY,
-                                onClick = {
-                                    incomeScope = IncomeAllocationScope.MONTHLY
-                                    selectedSavingsGoalId = null
-                                },
-                                label = { Text("Monatsbudget") }
-                            )
-                            FilterChip(
-                                selected = incomeScope == IncomeAllocationScope.ANNUAL,
-                                onClick = {
-                                    incomeScope = IncomeAllocationScope.ANNUAL
-                                    selectedSavingsGoalId = null
-                                },
-                                label = { Text("Jahresbudget (Freies Geld)") }
-                            )
-                            if (savingsGoals.isNotEmpty()) {
-                                FilterChip(
-                                    selected = incomeScope == IncomeAllocationScope.SAVINGS_GOAL,
-                                    onClick = {
-                                        incomeScope = IncomeAllocationScope.SAVINGS_GOAL
-                                        if (selectedSavingsGoalId == null) {
-                                            selectedSavingsGoalId = savingsGoals.first().id
-                                        }
-                                    },
-                                    label = { Text("Sparziel") },
-                                    modifier = Modifier.testTag("tx_income_scope_savings_goal")
-                                )
-                            }
-                        }
-                        if (incomeScope == IncomeAllocationScope.SAVINGS_GOAL && savingsGoals.isNotEmpty()) {
-                            Text("Ziel-Sparziel wählen:", style = MaterialTheme.typography.labelMedium)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                savingsGoals.forEach { goal ->
-                                    FilterChip(
-                                        selected = selectedSavingsGoalId == goal.id,
-                                        onClick = { selectedSavingsGoalId = goal.id },
-                                        label = {
-                                            Text("${goal.name} (${CurrencyUtils.formatEuroCompact(goal.currentCents)} / ${CurrencyUtils.formatEuroCompact(goal.targetCents)})")
-                                        },
-                                        modifier = Modifier.testTag("tx_savings_goal_chip_${goal.id}")
-                                    )
+                        ChoiceDropdown(
+                            label = "Einkommen zuordnen auf",
+                            options = buildList {
+                                add(DropdownOption(IncomeAllocationScope.MONTHLY, "Monatsbudget", "tx_income_scope_monthly"))
+                                add(DropdownOption(IncomeAllocationScope.ANNUAL, "Jahresbudget (Freies Geld)", "tx_income_scope_annual"))
+                                if (savingsGoals.isNotEmpty()) {
+                                    add(DropdownOption(IncomeAllocationScope.SAVINGS_GOAL, "Sparziel", "tx_income_scope_savings_goal"))
                                 }
-                            }
+                            },
+                            selected = incomeScope,
+                            onSelect = { scope ->
+                                incomeScope = scope
+                                if (scope == IncomeAllocationScope.SAVINGS_GOAL) {
+                                    if (selectedSavingsGoalId == null) {
+                                        selectedSavingsGoalId = savingsGoals.first().id
+                                    }
+                                } else {
+                                    selectedSavingsGoalId = null
+                                }
+                            },
+                            fieldTestTag = "tx_income_scope_dropdown"
+                        )
+                        if (incomeScope == IncomeAllocationScope.SAVINGS_GOAL && savingsGoals.isNotEmpty()) {
+                            ChoiceDropdown(
+                                label = "Ziel-Sparziel",
+                                placeholder = "Sparziel wählen",
+                                options = savingsGoals.map { goal ->
+                                    DropdownOption(
+                                        goal.id,
+                                        "${goal.name} (${CurrencyUtils.formatEuroCompact(goal.currentCents)} / ${CurrencyUtils.formatEuroCompact(goal.targetCents)})",
+                                        "tx_savings_goal_chip_${goal.id}"
+                                    )
+                                },
+                                selected = selectedSavingsGoalId,
+                                onSelect = { selectedSavingsGoalId = it },
+                                fieldTestTag = "tx_savings_goal_dropdown"
+                            )
                             Text(
                                 text = "Erhöht direkt dein gewähltes Sparziel und den Kontostand, fließt aber nicht ins freie Ausgabebudget.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = ext.accentText
                             )
                         }
+
                     }
 
                     // Expandable Original Bank Purpose Text (hidden by default to keep UI clean!)
@@ -1670,37 +1264,604 @@ fun TransactionEditDialog(
                         }
                     }
 
+                    val savingsGoalChosen = activeSelectedFixed == null && incomeScope == IncomeAllocationScope.SAVINGS_GOAL
+                    // Rarely used functions sit behind one toggle to keep the dialog short
+                    val linkedRefundCount = existing
+                        ?.takeIf { it.type == TransactionType.EXPENSE && txType == TransactionType.EXPENSE }
+                        ?.let { exp ->
+                            allTransactions.count {
+                                it.type == TransactionType.REFUND && it.linkedRefundTxId == exp.id && !it.isHidden
+                            }
+                        } ?: 0
+                    val fixedLinkAvailable = compatibleFixedItems.isNotEmpty() && (
+                        txType == TransactionType.INCOME ||
+                            (txType == TransactionType.EXPENSE && allocationMode != ExpenseAllocationMode.ANNUAL_SPREAD)
+                        )
+                    val moreOptionsContent = buildList {
+                        if (existing != null && existing.type == TransactionType.EXPENSE &&
+                            txType == TransactionType.EXPENSE && onCreateRefundFor != null
+                        ) add("Rückzahlungen")
+                        if (fixedLinkAvailable) add(if (txType == TransactionType.INCOME) "Feste Einnahme" else "Fixkosten")
+                        if (txType == TransactionType.INCOME && !savingsGoalChosen) add("Nachzahlung")
+                        if (txType == TransactionType.INCOME && activeSelectedFixed == null) add("Kosten abziehen")
+                        add("Aufteilen")
+                    }
+                    val moreOptionsActive = buildList {
+                        if (linkedRefundCount > 0) add(if (linkedRefundCount == 1) "1 Rückzahlung" else "$linkedRefundCount Rückzahlungen")
+                        if (fixedLinkAvailable && activeSelectedFixed != null) {
+                            add(if (txType == TransactionType.INCOME) "feste Einnahme verknüpft" else "Fixkosten verknüpft")
+                        }
+                        if (txType == TransactionType.INCOME && !savingsGoalChosen && incomeBackPay) add("Nachzahlung")
+                        if (txType == TransactionType.INCOME && activeSelectedFixed == null && linkedCostIds.isNotEmpty()) {
+                            add("Kosten abgezogen")
+                        }
+                        if (hasSplitInput) add("Aufteilung")
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showMoreOptions = !showMoreOptions }
+                            .padding(vertical = 4.dp)
+                            .testTag("tx_more_options_toggle"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Weitere Optionen",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Text(
+                                text = if (moreOptionsActive.isNotEmpty()) {
+                                    "Aktiv: " + moreOptionsActive.joinToString(", ")
+                                } else {
+                                    moreOptionsContent.joinToString(" · ")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (moreOptionsActive.isNotEmpty()) ext.accentText else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            if (showMoreOptions) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    AnimatedVisibility(visible = showMoreOptions) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            // Refunds of this purchase + shortcut to record a new one
+                            if (existing != null && existing.type == TransactionType.EXPENSE &&
+                                txType == TransactionType.EXPENSE && onCreateRefundFor != null
+                            ) {
+                                val linkedRefunds = allTransactions
+                                    .filter { it.type == TransactionType.REFUND && it.linkedRefundTxId == existing.id && !it.isHidden }
+                                    .sortedBy { it.dateKey }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Text("Rückzahlungen", style = MaterialTheme.typography.labelLarge)
+                                if (linkedRefunds.isEmpty()) {
+                                    Text(
+                                        text = "Noch keine Rückzahlung mit dieser Ausgabe verknüpft.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    linkedRefunds.forEach { refund ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${refund.merchantName} · ${DateUtils.formatDateGerman(refund.dateKey)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = "+${CurrencyUtils.formatEuro(refund.amountCents)}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = ext.positive
+                                            )
+                                        }
+                                    }
+                                    val refundedSum = linkedRefunds.sumOf { it.amountCents }
+                                    Text(
+                                        text = "${CurrencyUtils.formatEuro(minOf(refundedSum, existing.amountCents))} von ${CurrencyUtils.formatEuro(existing.amountCents)} erstattet" +
+                                            if (refundedSum > existing.amountCents) {
+                                                " · ${CurrencyUtils.formatEuro(refundedSum - existing.amountCents)} darüber zählen als Einnahme"
+                                            } else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        onClearAiSuggestion()
+                                        onCreateRefundFor(existing)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("tx_create_refund_btn")
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Rückzahlung erfassen")
+                                }
+                            }
+
+                            // Universal Fixposten linking for BOTH fixed incomes & normal fixed expenses
+                            val showDirectFixedSection = compatibleFixedItems.isNotEmpty() && (
+                                txType == TransactionType.INCOME ||
+                                    (txType == TransactionType.EXPENSE && allocationMode != ExpenseAllocationMode.ANNUAL_SPREAD)
+                                )
+                            if (showDirectFixedSection) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Text(
+                                    text = if (txType == TransactionType.INCOME) {
+                                        "Mit fester Einnahme verknüpfen (optional)"
+                                    } else {
+                                        "Mit Fixkosten verknüpfen (optional)"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                FixedItemDropdown(
+                                    items = compatibleFixedItems,
+                                    selected = activeSelectedFixed,
+                                    allowNone = true,
+                                    onSelect = { fix ->
+                                        selectedFixedId = fix?.id
+                                        if (fix != null) {
+                                            if (categoryId == null && fix.categoryId != null) {
+                                                categoryId = fix.categoryId
+                                            }
+                                            if (merchant.isBlank()) {
+                                                merchant = fix.providerName.ifBlank { fix.title }
+                                            }
+                                        }
+                                    },
+                                    fieldTestTag = "tx_fixed_link_dropdown"
+                                )
+
+                                if (activeSelectedFixed != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { applyFixedRuleToAll = !applyFixedRuleToAll }
+                                    ) {
+                                        Checkbox(
+                                            checked = applyFixedRuleToAll,
+                                            onCheckedChange = { applyFixedRuleToAll = it },
+                                            modifier = Modifier.testTag("tx_apply_fixed_rule_checkbox")
+                                        )
+                                        Text(
+                                            text = "Für alle regelmäßigen Buchungen dieses Anbieters übernehmen",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+
+                                    val amountDiffers = parsedAmountCents > 0L && parsedAmountCents != activeSelectedFixed.amountCents
+                                    val dayDiffers = selectedDayOfMonth != activeSelectedFixed.dayOfMonth
+                                    if (amountDiffers || dayDiffers) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                if (amountDiffers) {
+                                                    Text(
+                                                        text = "Für ${DateUtils.formatMonthYearGerman(selectedYearMonth)} zählt dein tatsächlicher Betrag (${CurrencyUtils.formatEuro(parsedAmountCents)}) statt des Planwerts (${CurrencyUtils.formatEuro(activeSelectedFixed.amountCents)}).",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                    )
+                                                }
+                                                if (dayDiffers) {
+                                                    Text(
+                                                        text = "Plantag von „${activeSelectedFixed.title}“ wird automatisch vom ${activeSelectedFixed.dayOfMonth}. auf den ${selectedDayOfMonth}. aktualisiert.",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Back payment: income meant for several (past) months, e.g. BAföG paid later for Sep + Oct
+                            if (txType == TransactionType.INCOME && !savingsGoalChosen) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { incomeBackPay = !incomeBackPay }
+                                        .testTag("tx_income_backpay_toggle")
+                                ) {
+                                    Checkbox(checked = incomeBackPay, onCheckedChange = { incomeBackPay = it })
+                                    Column {
+                                        Text("Nachzahlung – auf mehrere Monate verteilen", style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            "Zählt anteilig in den Monaten, für die sie gilt (auch rückwirkend).",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (incomeBackPay) {
+                                    val backPayCount = if (isValidBackPayMonths(customSpreadMonths)) {
+                                        customSpreadMonths.toInt().coerceAtMost(60)
+                                    } else {
+                                        0
+                                    }
+                                    val backPayStart = spreadStartOverride ?: selectedYearMonth
+                                    OutlinedTextField(
+                                        value = customSpreadMonths,
+                                        onValueChange = { customSpreadMonths = it.filter { ch -> ch.isDigit() }.take(2) },
+                                        label = { Text("Für wie viele Monate?") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        isError = backPayCount <= 0,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("tx_income_backpay_months")
+                                    )
+                                    Text("Erster Monat", style = MaterialTheme.typography.labelLarge)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                spreadStartOverride = DateUtils.addMonths(backPayStart, -1).takeIf { it != selectedYearMonth }
+                                            },
+                                            modifier = Modifier.testTag("tx_income_backpay_start_prev")
+                                        ) { Text("−") }
+                                        Text(
+                                            text = DateUtils.formatMonthYearGerman(backPayStart),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            modifier = Modifier
+                                                .padding(horizontal = 12.dp)
+                                                .testTag("tx_income_backpay_start_label")
+                                        )
+                                        OutlinedButton(
+                                            onClick = {
+                                                spreadStartOverride = DateUtils.addMonths(backPayStart, 1).takeIf { it != selectedYearMonth }
+                                            },
+                                            modifier = Modifier.testTag("tx_income_backpay_start_next")
+                                        ) { Text("+") }
+                                    }
+                                    if (backPayCount > 0 && parsedAmountCents > 0L) {
+                                        val lastYm = DateUtils.addMonths(backPayStart, backPayCount - 1)
+                                        val perMonth = parsedAmountCents / backPayCount
+                                        Text(
+                                            text = "Je ${CurrencyUtils.formatEuro(perMonth)} in " +
+                                                if (backPayCount == 1) DateUtils.formatMonthYearGerman(backPayStart)
+                                                else "${DateUtils.formatMonthYearGerman(backPayStart)} – ${DateUtils.formatMonthYearGerman(lastYm)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = ext.accentText
+                                        )
+                                    }
+                                    if (activeSelectedFixed != null) {
+                                        Text(
+                                            text = "Ersetzt in diesen Monaten den geplanten Wert von „${activeSelectedFixed.title}“ (${CurrencyUtils.formatEuro(activeSelectedFixed.amountCents)}).",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(
+                                        "Der Kontostand ändert sich am Buchungsdatum.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            if (txType == TransactionType.INCOME && activeSelectedFixed == null) {
+                                // Costs paid out of this income (shipping for a sale): it counts net, they not as own spending
+                                val incomeCents = CurrencyUtils.parseEuroInputToCents(amountText) ?: 0L
+                                val costTxs = linkedCostIds.mapNotNull { txById[it] }
+                                val costSum = costTxs.sumOf { it.amountCents }
+                                val goesToGoal = incomeScope == IncomeAllocationScope.SAVINGS_GOAL && selectedSavingsGoalId != null
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Text("Kosten abziehen (z. B. Versand)", style = MaterialTheme.typography.labelLarge)
+                                costTxs.forEach { cost ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${cost.merchantName} · ${DateUtils.formatDateGerman(cost.dateKey)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = "−${CurrencyUtils.formatEuro(cost.amountCents)}",
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                linkedCostIds = linkedCostIds - cost.id
+                                                costLinksChanged = true
+                                            },
+                                            modifier = Modifier.testTag("tx_income_cost_remove_${cost.id}")
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Verknüpfung lösen", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                                if (costTxs.isEmpty()) {
+                                    Text(
+                                        text = if (goesToGoal) {
+                                            "Verknüpfte Ausgaben werden abgezogen: ins Sparziel geht nur der Rest, und sie zählen nicht als eigene Ausgabe."
+                                        } else {
+                                            "Verknüpfte Ausgaben werden abgezogen: die Einnahme zählt nur netto, und sie zählen nicht als eigene Ausgabe."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    val net = (incomeCents - costSum).coerceAtLeast(0L)
+                                    Text(
+                                        text = "${CurrencyUtils.formatEuro(incomeCents)} − ${CurrencyUtils.formatEuro(costSum)} Kosten = " +
+                                            "${CurrencyUtils.formatEuro(net)} " + if (goesToGoal) "gehen ins Sparziel" else "zählen als Einnahme",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ext.accentText,
+                                        modifier = Modifier.testTag("tx_income_cost_net")
+                                    )
+                                    if (costSum > incomeCents) {
+                                        Text(
+                                            text = "Die Kosten sind höher als die Einnahme – was darüber liegt, zählt als normale Ausgabe.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { showCostPicker = true },
+                                    enabled = incomeCents > costSum,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("tx_income_cost_add_btn")
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Ausgabe verknüpfen")
+                                }
+                            }
+
+                            // Partial booking split section ("Teil einer Buchung ändern / aufteilen")
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showSplitSection = !showSplitSection }
+                                    .padding(vertical = 4.dp)
+                                    .testTag("tx_split_toggle_btn"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Teil einer Buchung ändern / aufteilen",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                    Text(
+                                        text = "z. B. Bargeld beim Einkauf abgehoben oder zweite Kategorie abtrennen",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(
+                                    if (showSplitSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            AnimatedVisibility(visible = showSplitSection) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        if (txType == TransactionType.EXPENSE && !isCashOption(accountId)) {
+                                            FilterChip(
+                                                selected = splitType == TransactionType.TRANSFER && isCashOption(splitTransferTargetId),
+                                                onClick = {
+                                                    splitType = TransactionType.TRANSFER
+                                                    splitTransferTargetId = cashOptionId
+                                                },
+                                                label = { Text("Davon Bargeld abgehoben (→ Bargeld)") },
+                                                modifier = Modifier.testTag("tx_split_preset_cash_withdrawal")
+                                            )
+                                        }
+
+                                        OutlinedTextField(
+                                            value = splitAmountText,
+                                            onValueChange = { splitAmountText = it },
+                                            label = { Text("Teilbetrag (€)") },
+                                            isError = showValidationErrors && splitAmountInvalid,
+                                            supportingText = when {
+                                                splitAmountInvalid && parsedAmountCents > 0L -> {
+                                                    { Text("Teilbetrag muss größer 0 € und kleiner als ${CurrencyUtils.formatEuro(parsedAmountCents)} sein") }
+                                                }
+                                                parsedAmountCents > 0L && parsedSplitCents in 1L until parsedAmountCents -> {
+                                                    {
+                                                        Text(
+                                                            "Hauptbuchung neu: ${CurrencyUtils.formatEuro(parsedAmountCents - parsedSplitCents)} · " +
+                                                                "Abgetrennt: ${CurrencyUtils.formatEuro(parsedSplitCents)}"
+                                                        )
+                                                    }
+                                                }
+                                                else -> {
+                                                    { Text("Leer lassen, wenn nichts abgetrennt werden soll") }
+                                                }
+                                            },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("tx_split_amount_input")
+                                        )
+
+                                        ChoiceDropdown(
+                                            label = "Typ des Teilbetrags",
+                                            options = listOf(
+                                                TransactionType.TRANSFER to "Umbuchung",
+                                                TransactionType.EXPENSE to "Ausgabe",
+                                                TransactionType.INCOME to "Einnahme",
+                                                TransactionType.REFUND to "Rückzahlung"
+                                            ).map { (typeVal, typeLabel) ->
+                                                DropdownOption(typeVal, typeLabel, "tx_split_type_${typeVal.lowercase()}")
+                                            },
+                                            selected = splitType,
+                                            onSelect = { typeVal ->
+                                                splitType = typeVal
+                                                if (typeVal == TransactionType.TRANSFER &&
+                                                    (splitTransferTargetId == null || splitTransferTargetId == accountId)
+                                                ) {
+                                                    splitTransferTargetId = defaultTransferTargetFor(accountId)
+                                                }
+                                            },
+                                            fieldTestTag = "tx_split_type_dropdown"
+                                        )
+
+                                        if (splitType == TransactionType.TRANSFER) {
+                                            val splitAccountOptions = buildList {
+                                                accounts.filter { it.id != accountId }.forEach { add(it.id to it.name) }
+                                                if (existingCashAccount == null && accountId != CashDepositMatcher.AUTO_CREATE_CASH_ACCOUNT_ID) {
+                                                    add(CashDepositMatcher.AUTO_CREATE_CASH_ACCOUNT_ID to cashOptionLabel)
+                                                }
+                                            }
+                                            val isIncomingMain = txType == TransactionType.INCOME || txType == TransactionType.REFUND
+                                            ChoiceDropdown(
+                                                label = if (isIncomingMain) "Teilbetrag stammt von Konto" else "Zielkonto des Teilbetrags",
+                                                placeholder = "Konto wählen",
+                                                options = splitAccountOptions.map { (optId, optName) ->
+                                                    DropdownOption(optId, optName, "tx_split_target_account_$optId")
+                                                },
+                                                selected = splitTransferTargetId,
+                                                onSelect = { splitTransferTargetId = it },
+                                                fieldTestTag = "tx_split_target_dropdown"
+                                            )
+                                        } else {
+                                            val splitCatObj = categories.firstOrNull { it.id == splitCategoryId }
+                                            Text("Kategorie des Teilbetrags", style = MaterialTheme.typography.labelMedium)
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surface,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { showSplitCategoryPicker = true }
+                                                    .testTag("tx_split_category_btn")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = splitCatObj?.name ?: "Kategorie auswählen",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Icon(
+                                                        Icons.Rounded.KeyboardArrowDown,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        OutlinedTextField(
+                                            value = splitMerchant,
+                                            onValueChange = { splitMerchant = it },
+                                            label = { Text("Bezeichnung des Teilbetrags (optional)") },
+                                            placeholder = { Text("Leer = automatisch (z. B. Geld abheben)") },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("tx_split_merchant_input")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Hide, then delete: rarely needed, so at the very end of the dialog
+                    if (existing != null && (onHide != null || onDelete != null)) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        if (onHide != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onClearAiSuggestion()
+                                        onHide(existing)
+                                    }
+                                    .padding(vertical = 10.dp)
+                                    .testTag("tx_hide_btn"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.VisibilityOff,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Buchung verstecken (zählt nicht zum Saldo)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (onDelete != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (splitParts.isNotEmpty() && onDeleteWithSplitParts != null) {
+                                            showDeleteSplitQuestion = true
+                                        } else {
+                                            onClearAiSuggestion()
+                                            onDelete(existing)
+                                        }
+                                    }
+                                    .padding(vertical = 10.dp)
+                                    .testTag("tx_delete_btn"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = ext.negative,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Buchung löschen",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = ext.negative
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(36.dp))
                 }
-
-            // Optional quick "Hide booking" strip (excludes booking from balance & calculations, reversible in Settings)
-            if (existing != null && onHide != null) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onClearAiSuggestion()
-                            onHide(existing)
-                        }
-                        .padding(horizontal = 20.dp, vertical = 10.dp)
-                        .testTag("tx_hide_btn"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.VisibilityOff,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Buchung verstecken (zählt nicht zum Saldo)",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
 
             // Pinned Footer (ALWAYS fully visible & clickable above system navigation bar!)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1708,30 +1869,9 @@ fun TransactionEditDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (existing != null && onDelete != null) {
-                    TextButton(
-                        onClick = {
-                            if (splitParts.isNotEmpty() && onDeleteWithSplitParts != null) {
-                                showDeleteSplitQuestion = true
-                            } else {
-                                onClearAiSuggestion()
-                                onDelete(existing)
-                            }
-                        },
-                        colors = ButtonDefaults.textButtonColors(contentColor = ext.negative),
-                        modifier = Modifier.testTag("tx_delete_btn")
-                    ) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Löschen")
-                    }
-                } else {
-                    Spacer(Modifier.width(1.dp))
-                }
-
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = {
                         onClearAiSuggestion()
@@ -1753,6 +1893,8 @@ fun TransactionEditDialog(
                                 !isValidSpreadMonths(customSpreadMonths)
                             if (cents <= 0L || missingMerchant || invalidSplit || invalidBackPay || invalidSpread) {
                                 showValidationErrors = true
+                                // These fields sit under "Weitere Optionen": open it so the error can be seen
+                                if (invalidSplit || invalidBackPay) showMoreOptions = true
                                 return@Button
                             }
 
@@ -1836,6 +1978,42 @@ fun TransactionEditDialog(
                 showExpenseLinkPicker = false
             },
             onDismiss = { showExpenseLinkPicker = false }
+        )
+    }
+
+    if (showCostPicker) {
+        val incomeCents = CurrencyUtils.parseEuroInputToCents(amountText) ?: 0L
+        val costSum = linkedCostIds.mapNotNull { txById[it] }.sumOf { it.amountCents }
+        val costCandidates = remember(allTransactions, linkedCostIds, incomeCents, selectedYearMonth, selectedDayOfMonth) {
+            buildIncomeCostCandidates(
+                existingTransactions = allTransactions,
+                incomeTxId = existing?.id,
+                referenceDateKey = DateUtils.makeDateKey(
+                    selectedYearMonth,
+                    selectedDayOfMonth.coerceIn(1, DateUtils.daysInMonth(selectedYearMonth))
+                ),
+                linkedIds = linkedCostIds.toSet(),
+                remainingCents = incomeCents - costSum
+            )
+        }
+        ExpenseLinkPickerDialog(
+            candidates = costCandidates,
+            categories = categories,
+            selectedTxId = null,
+            selectedPreviewItemId = null,
+            referenceYearMonth = selectedYearMonth,
+            title = "Kosten verknüpfen",
+            subtitle = "Wähle die Ausgabe, die zu dieser Einnahme gehört (z. B. Versand). Sie wird von der Einnahme " +
+                "abgezogen und zählt nicht mehr als eigene Ausgabe.",
+            noneLabel = null,
+            onSelect = { cand ->
+                cand?.txId?.let {
+                    linkedCostIds = linkedCostIds + it
+                    costLinksChanged = true
+                }
+                showCostPicker = false
+            },
+            onDismiss = { showCostPicker = false }
         )
     }
 

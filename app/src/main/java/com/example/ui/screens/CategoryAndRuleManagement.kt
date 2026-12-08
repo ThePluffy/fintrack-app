@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,7 +35,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,6 +56,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.ChoiceDropdown
+import com.example.ui.components.DropdownOption
 import com.example.data.model.BudgetEntity
 import com.example.data.model.BudgetPeriod
 import com.example.data.model.CategoryEntity
@@ -143,29 +143,17 @@ internal fun CategoriesSubscreen(
         }
 
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = periodFilter == null,
-                    onClick = { periodFilter = null },
-                    label = { Text("Alle") },
-                    modifier = Modifier.testTag("categories_filter_all")
-                )
-                FilterChip(
-                    selected = periodFilter == BudgetPeriod.MONTHLY,
-                    onClick = { periodFilter = BudgetPeriod.MONTHLY },
-                    label = { Text("Monatsbudget") },
-                    modifier = Modifier.testTag("categories_filter_monthly")
-                )
-                FilterChip(
-                    selected = periodFilter == BudgetPeriod.ANNUAL,
-                    onClick = { periodFilter = BudgetPeriod.ANNUAL },
-                    label = { Text("Jahresbudget") },
-                    modifier = Modifier.testTag("categories_filter_annual")
-                )
-            }
+            ChoiceDropdown(
+                label = "Anzeigen",
+                options = listOf(
+                    DropdownOption<String?>(null, "Alle", "categories_filter_all"),
+                    DropdownOption<String?>(BudgetPeriod.MONTHLY, "Monatsbudget", "categories_filter_monthly"),
+                    DropdownOption<String?>(BudgetPeriod.ANNUAL, "Jahresbudget", "categories_filter_annual")
+                ),
+                selected = periodFilter,
+                onSelect = { periodFilter = it },
+                fieldTestTag = "categories_filter_dropdown"
+            )
         }
 
         item {
@@ -821,31 +809,22 @@ internal fun MerchantRuleEditDialog(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                FilterChip(
-                                    selected = selectedFixedItemId == null,
-                                    onClick = { selectedFixedItemId = null },
-                                    label = { Text("Kein Fixposten") },
-                                    modifier = Modifier.testTag("merchant_rule_fixed_none")
-                                )
-                                fixedItems.forEach { fix ->
-                                    val prefix = if (fix.type == FixedItemType.INCOME) "+" else ""
-                                    FilterChip(
-                                        selected = selectedFixedItemId == fix.id,
-                                        onClick = {
-                                            selectedFixedItemId = fix.id
-                                            if (fix.categoryId != null) {
-                                                selectedCatId = fix.categoryId
-                                            }
-                                        },
-                                        label = { Text("$prefix${fix.title}") },
-                                        modifier = Modifier.testTag("merchant_rule_fixed_${fix.id}")
-                                    )
-                                }
-                            }
+                            ChoiceDropdown(
+                                options = listOf(DropdownOption<Long?>(null, "Kein Fixposten", "merchant_rule_fixed_none")) +
+                                    fixedItems.map { fix ->
+                                        val prefix = if (fix.type == FixedItemType.INCOME) "+" else ""
+                                        DropdownOption<Long?>(fix.id, "$prefix${fix.title}", "merchant_rule_fixed_${fix.id}")
+                                    },
+                                selected = selectedFixedItemId,
+                                onSelect = { fixId ->
+                                    selectedFixedItemId = fixId
+                                    val fix = fixedItems.firstOrNull { it.id == fixId }
+                                    if (fix?.categoryId != null) {
+                                        selectedCatId = fix.categoryId
+                                    }
+                                },
+                                fieldTestTag = "merchant_rule_fixed_dropdown"
+                            )
                         }
 
                     Row(

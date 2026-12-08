@@ -61,6 +61,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.ChoiceDropdown
+import com.example.ui.components.DropdownOption
 import com.example.data.model.CategoryEntity
 import com.example.data.model.ExpenseAllocationMode
 import com.example.data.model.IouShareEntity
@@ -68,6 +70,7 @@ import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
+import com.example.domain.FinanceCalculator
 import com.example.domain.ImportPreviewItem
 import com.example.domain.OpenIouItem
 import com.example.ui.components.CategoryIconBadge
@@ -222,6 +225,45 @@ fun buildExpenseLinkCandidates(
         )
 }
 
+/**
+ * Expenses that can be linked as costs of an income ("Versand für Verkauf"): variable, visible expenses not already a
+ * cost of another income, close to the income's date first (before or after it). [linkedIds] (already chosen) and
+ * expenses that no longer fit into [remainingCents] are left out.
+ */
+fun buildIncomeCostCandidates(
+    existingTransactions: List<TransactionEntity>,
+    incomeTxId: Long?,
+    referenceDateKey: Int,
+    linkedIds: Set<Long>,
+    remainingCents: Long
+): List<ExpenseLinkCandidate> {
+    val eligible = existingTransactions
+        .filter {
+            FinanceCalculator.canBeIncomeCost(it) &&
+                it.id !in linkedIds &&
+                (it.costOfIncomeTxId == null || it.costOfIncomeTxId == incomeTxId) &&
+                it.amountCents <= remainingCents
+        }
+    val eligibleIds = eligible.map { it.id }.toSet()
+    return buildExpenseLinkCandidates(existingTransactions = eligible, referenceDateKey = referenceDateKey)
+        .filter { it.txId in eligibleIds }
+        .map { cand ->
+            val days = cand.daysBeforeRefund?.let(::abs)
+            val score = when {
+                days == null -> 0
+                days <= 14 -> 50
+                days <= 45 -> 20
+                else -> 0
+            }
+            cand.copy(score = score, alreadyRefundedCents = 0L)
+        }
+        .sortedWith(
+            compareByDescending<ExpenseLinkCandidate> { it.score }
+                .thenBy { it.daysBeforeRefund?.let(::abs) ?: Int.MAX_VALUE }
+                .thenByDescending { it.dateKey }
+        )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RefundMonthSelectorSection(
@@ -237,37 +279,33 @@ fun RefundMonthSelectorSection(
     val showPrevChip = prevMonth != linkedExpenseYearMonth
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = "Rückzahlung anrechnen in:",
-            style = MaterialTheme.typography.labelLarge
+        ChoiceDropdown(
+            label = "Rückzahlung anrechnen in",
+            options = buildList {
+                add(
+                    DropdownOption(
+                        bookingYearMonth,
+                        "Rückzahlungsmonat (${DateUtils.formatMonthYearGerman(bookingYearMonth)})",
+                        "refund_month_booking_chip"
+                    )
+                )
+                if (showLinkedChip && linkedExpenseYearMonth != null) {
+                    add(
+                        DropdownOption(
+                            linkedExpenseYearMonth,
+                            "Kaufmonat (${DateUtils.formatMonthYearGerman(linkedExpenseYearMonth)})",
+                            "refund_month_purchase_chip"
+                        )
+                    )
+                }
+                if (showPrevChip) {
+                    add(DropdownOption(prevMonth, "Vormonat (${DateUtils.formatMonthYearGerman(prevMonth)})", "refund_month_prev_chip"))
+                }
+            },
+            selected = effectiveYm,
+            onSelect = { ym -> onSelectTargetYearMonth(ym.takeIf { it != bookingYearMonth }) },
+            fieldTestTag = "refund_month_dropdown"
         )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            FilterChip(
-                selected = effectiveYm == bookingYearMonth,
-                onClick = { onSelectTargetYearMonth(null) },
-                label = { Text("Rückzahlungsmonat (${DateUtils.formatMonthYearGerman(bookingYearMonth)})") },
-                modifier = Modifier.testTag("refund_month_booking_chip")
-            )
-            if (showLinkedChip) {
-                FilterChip(
-                    selected = effectiveYm == linkedExpenseYearMonth,
-                    onClick = { onSelectTargetYearMonth(linkedExpenseYearMonth) },
-                    label = { Text("Kaufmonat (${DateUtils.formatMonthYearGerman(linkedExpenseYearMonth)})") },
-                    modifier = Modifier.testTag("refund_month_purchase_chip")
-                )
-            }
-            if (showPrevChip) {
-                FilterChip(
-                    selected = effectiveYm == prevMonth,
-                    onClick = { onSelectTargetYearMonth(prevMonth) },
-                    label = { Text("Vormonat (${DateUtils.formatMonthYearGerman(prevMonth)})") },
-                    modifier = Modifier.testTag("refund_month_prev_chip")
-                )
-            }
-        }
 
         Surface(
             shape = RoundedCornerShape(12.dp),
@@ -466,7 +504,11 @@ fun ExpenseLinkPickerDialog(
     selectedPreviewItemId: String?,
     onSelect: (ExpenseLinkCandidate?) -> Unit,
     onDismiss: () -> Unit,
-    referenceYearMonth: String? = null
+    referenceYearMonth: String? = null,
+    title: String = "Original-Ausgabe verknüpfen",
+    subtitle: String = "Optional: Wähle die ursprüngliche Ausgabe – Kategorie und Kaufmonat werden automatisch vorgeschlagen.",
+    /** Label of the "no link" entry; null leaves it out. */
+    noneLabel: String? = "Keine Verknüpfung (nur über Kategorie verrechnen)"
 ) {
     val ext = LocalFinanceColors.current
     var search by remember { mutableStateOf("") }
@@ -521,9 +563,9 @@ fun ExpenseLinkPickerDialog(
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Original-Ausgabe verknüpfen", style = MaterialTheme.typography.titleLarge)
+                Text(title, style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Optional: Wähle die ursprüngliche Ausgabe – Kategorie und Kaufmonat werden automatisch vorgeschlagen.",
+                    subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -557,7 +599,7 @@ fun ExpenseLinkPickerDialog(
                 contentPadding = PaddingValues(bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                item(key = "none") {
+                if (noneLabel != null) item(key = "none") {
                     val isNoneSelected = selectedTxId == null && selectedPreviewItemId == null
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -585,7 +627,7 @@ fun ExpenseLinkPickerDialog(
                             )
                             Spacer(Modifier.width(12.dp))
                             Text(
-                                text = "Keine Verknüpfung (nur über Kategorie verrechnen)",
+                                text = noneLabel,
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.weight(1f)
                             )

@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,7 +60,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -93,6 +91,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.ChoiceDropdown
+import com.example.ui.components.DropdownOption
 import com.example.BuildConfig
 import com.example.ai.AiBudgetSuggestion
 import com.example.bank.LiveCaptureBanks
@@ -928,21 +928,17 @@ private fun SettingsMainContent(
                 Spacer(Modifier.height(10.dp))
 
                 // Theme selector
-                Text("Farbschema", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        ThemeMode.SYSTEM to "System",
-                        ThemeMode.LIGHT to "Hell",
-                        ThemeMode.DARK to "Dunkel"
-                    ).forEach { (mode, label) ->
-                        FilterChip(
-                            selected = settings.themeMode == mode,
-                            onClick = { onSetThemeMode(mode) },
-                            label = { Text(label) }
-                        )
-                    }
-                }
+                ChoiceDropdown(
+                    label = "Farbschema",
+                    options = listOf(
+                        DropdownOption(ThemeMode.SYSTEM, "System"),
+                        DropdownOption(ThemeMode.LIGHT, "Hell"),
+                        DropdownOption(ThemeMode.DARK, "Dunkel")
+                    ),
+                    selected = settings.themeMode,
+                    onSelect = { onSetThemeMode(it) },
+                    fieldTestTag = "settings_theme_dropdown"
+                )
 
                 Spacer(Modifier.height(12.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1009,15 +1005,12 @@ private fun SettingsMainContent(
                 }
                 if (settings.contractDeadlineAlertsEnabled) {
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(7, 14, 30).forEach { days ->
-                            FilterChip(
-                                selected = settings.contractDeadlineLeadDays == days,
-                                onClick = { onSetContractDeadlineLeadDays(days) },
-                                label = { Text("$days Tage vorher") }
-                            )
-                        }
-                    }
+                    ChoiceDropdown(
+                        label = "Vorlaufzeit",
+                        options = listOf(7, 14, 30).map { days -> DropdownOption(days, "$days Tage vorher") },
+                        selected = settings.contractDeadlineLeadDays,
+                        onSelect = { onSetContractDeadlineLeadDays(it) }
+                    )
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1438,28 +1431,28 @@ private fun LifeProfileSubscreen(
                 )
                 Spacer(Modifier.height(12.dp))
 
-                Text("Wohnsituation", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Miete", "WG", "Eigentum", "Bei Eltern").forEach { opt ->
-                        FilterChip(selected = housing == opt, onClick = { housing = opt }, label = { Text(opt) })
-                    }
-                }
+                ChoiceDropdown(
+                    label = "Wohnsituation",
+                    options = listOf("Miete", "WG", "Eigentum", "Bei Eltern").map { DropdownOption(it, it) },
+                    selected = housing,
+                    onSelect = { housing = it }
+                )
 
                 Spacer(Modifier.height(10.dp))
-                Text("Berufsstatus", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Studium", "Angestellt", "Selbstständig", "Beamter", "Ausbildung").forEach { opt ->
-                        FilterChip(selected = employment == opt, onClick = { employment = opt }, label = { Text(opt) })
-                    }
-                }
+                ChoiceDropdown(
+                    label = "Berufsstatus",
+                    options = listOf("Studium", "Angestellt", "Selbstständig", "Beamter", "Ausbildung").map { DropdownOption(it, it) },
+                    selected = employment,
+                    onSelect = { employment = it }
+                )
 
                 Spacer(Modifier.height(10.dp))
-                Text("Haushalt", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Single", "Paar", "Familie mit Kindern").forEach { opt ->
-                        FilterChip(selected = household == opt, onClick = { household = opt }, label = { Text(opt) })
-                    }
-                }
+                ChoiceDropdown(
+                    label = "Haushalt",
+                    options = listOf("Single", "Paar", "Familie mit Kindern").map { DropdownOption(it, it) },
+                    selected = household,
+                    onSelect = { household = it }
+                )
 
                 Spacer(Modifier.height(10.dp))
                 Row(
@@ -1801,7 +1794,7 @@ private fun HiddenTransactionsSubscreen(
                 FinanceCard {
                     Text(
                         text = if (sortedHidden.isEmpty()) {
-                            "Aktuell sind keine Buchungen versteckt. Du kannst jede Buchung im Tab „Buchungen“ über das Drei-Punkte-Menü oder beim Bearbeiten verstecken."
+                            "Aktuell sind keine Buchungen versteckt. Du kannst jede Buchung beim Bearbeiten verstecken (ganz unten im Fenster)."
                         } else {
                             "Keine versteckte Buchung für „$search“ gefunden."
                         },
@@ -2100,10 +2093,10 @@ private val helpSections = listOf(
         listOf(
             "Filter: „Ungeprüft“, Ausgaben, Einnahmen, Rückzahlungen, Umbuchungen und Fixposten. Dazu kommen Suche, Sortierung sowie Konto- und Kategoriefilter.",
             "„Ausstehende Buchungen“ sind geplante Fixposten, die von der Bank noch nicht bestätigt wurden.",
-            "Das ⋮-Menü einer Buchung bietet „Auslage / Teilen“, „Als Rückzahlung markieren“, „Kategorie ändern“, „Bearbeiten“, „Verstecken“ und „Löschen“.",
+            "Das ⋮-Menü einer Buchung bietet „Auslage / Teilen“, „Als Rückzahlung markieren“, „Kategorie ändern“ und „Bearbeiten“. Verstecken und Löschen stehen ganz unten im Bearbeiten-Dialog.",
             "Auslagen: Teile gemeinsame Ausgaben mit „: 2“, „: 3“, „: 4“ oder „100 % Auslage“. Dein Kontostand bleibt auf den Cent genau, dein Budget zählt nur deinen Anteil. Zahlt jemand zurück, verknüpfst du den Eingang oder hakst die Auslage ab.",
             "Rückzahlungen (Retouren, Erstattungen) werden mit der ursprünglichen Ausgabe verrechnet. Du wählst, in welchem Monat sie zählen.",
-            "Im Bearbeiten-Dialog: „Kategorie für diesen Anbieter merken“, Kosten aufs Jahr oder einen variablen Zeitraum verteilen, „Nachzahlung – auf mehrere Monate verteilen“ für Einnahmen und „Teil einer Buchung ändern / aufteilen“ (z. B. beim Einkauf Bargeld abgehoben).",
+            "Im Bearbeiten-Dialog: „Kategorie für diesen Anbieter merken“ und Kosten aufs Jahr oder einen variablen Zeitraum verteilen. Seltener Gebrauchtes liegt unter „Weitere Optionen“: Rückzahlungen der Ausgabe, mit Fixkosten verknüpfen, „Nachzahlung – auf mehrere Monate verteilen“ und Kosten abziehen für Einnahmen sowie „Teil einer Buchung ändern / aufteilen“ (z. B. beim Einkauf Bargeld abgehoben).",
             "Bargeld: Umbuchung „Geld abheben (→ Bargeld)“ oder „Bargeld → Konto“. Das Bargeld-Konto wird bei Bedarf automatisch angelegt.",
             "Versteckte Buchungen zählen nicht zum Saldo. Du holst sie unter „Einstellungen → Versteckte Buchungen“ zurück."
         )

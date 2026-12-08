@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,7 +33,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +66,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.ChoiceDropdown
+import com.example.ui.components.DropdownOption
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.PlannerItem
@@ -348,16 +348,13 @@ private fun PlannerMultiMonthChartCard(
         }
 
         Spacer(Modifier.height(8.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(3, 6, 12, 24).forEach { m ->
-                FilterChip(
-                    selected = horizonMonths == m,
-                    onClick = { onSelectHorizonMonths(m) },
-                    label = { Text("$m Mon.") },
-                    modifier = Modifier.testTag("planner_horizon_${m}m")
-                )
-            }
-        }
+        ChoiceDropdown(
+            label = "Zeitraum",
+            options = listOf(3, 6, 12, 24).map { m -> DropdownOption(m, "$m Monate", "planner_horizon_${m}m") },
+            selected = horizonMonths,
+            onSelect = onSelectHorizonMonths,
+            fieldTestTag = "planner_horizon_dropdown"
+        )
 
         Spacer(Modifier.height(6.dp))
         Row(
@@ -667,16 +664,14 @@ private fun AddPlannerItemDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (type == "FIXED") {
-                    Text("Kosten teilen (z. B. WG / Partner):", style = MaterialTheme.typography.labelMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(1, 2, 3, 4).forEach { d ->
-                            FilterChip(
-                                selected = divisor == d,
-                                onClick = { divisor = d },
-                                label = { Text(if (d == 1) "Alleine" else ": $d") }
-                            )
-                        }
-                    }
+                    ChoiceDropdown(
+                        label = "Kosten teilen (z. B. WG / Partner)",
+                        options = listOf(1, 2, 3, 4).map { d ->
+                            DropdownOption(d, if (d == 1) "Alleine" else "Geteilt durch $d")
+                        },
+                        selected = divisor,
+                        onSelect = { divisor = it }
+                    )
                 }
             }
         },

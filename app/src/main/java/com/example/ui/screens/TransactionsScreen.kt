@@ -39,7 +39,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventRepeat
@@ -51,7 +50,6 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -113,6 +111,8 @@ import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.FinanceCalculator
 import com.example.ui.components.CategoryIconBadge
+import com.example.ui.components.ChoiceDropdown
+import com.example.ui.components.DropdownOption
 import com.example.ui.components.FinanceCard
 import com.example.ui.components.MonthSelectorBar
 import com.example.ui.components.SafeAppDialog
@@ -309,8 +309,6 @@ fun TransactionsScreen(
     onQuickAssignCategory: (TransactionEntity, Long, Boolean) -> Unit,
     onQuickConvertToRefund: (TransactionEntity, Long?, Long?, String?) -> Unit = { _, _, _, _ -> },
     onOpenIouSplit: (TransactionEntity) -> Unit = {},
-    onHideTransaction: (TransactionEntity) -> Unit = {},
-    onDeleteTransaction: (TransactionEntity) -> Unit = {},
     onTopBarActionsChange: (TxTopBarActions?) -> Unit = {}
 ) {
     val ext = LocalFinanceColors.current
@@ -356,8 +354,11 @@ fun TransactionsScreen(
     val iouSharesByExpenseId = remember(iouShares) {
         iouShares.groupBy { it.expenseTransactionId }
     }
-    val iouShareMaps = remember(iouShares) {
-        FinanceCalculator.buildIouShareMaps(iouShares)
+    val iouShareMaps = remember(iouShares, state.allTransactions) {
+        FinanceCalculator.buildExclusionMaps(iouShares, state.allTransactions)
+    }
+    val linkedCostMaps = remember(state.allTransactions) {
+        FinanceCalculator.buildLinkedCostMaps(state.allTransactions)
     }
     val settledSharesByIncomeId = remember(iouShares) {
         iouShares
@@ -599,6 +600,10 @@ fun TransactionsScreen(
             ?.takeIf { it.isNotEmpty() }
             ?.joinToString(", ")
         val linkedFixedTitle = tx.fixedItemId?.let { fixedById[it]?.title }
+        val incomeCostCents = linkedCostMaps.costByIncome[tx.id] ?: 0L
+        val costOfIncome = tx.costOfIncomeTxId
+            ?.takeIf { linkedCostMaps.coveredByExpense.containsKey(tx.id) }
+            ?.let { txById[it] }
 
         val involvesCashTransfer = tx.type == TransactionType.TRANSFER && (
             accMap[tx.accountId]?.account?.let(CashDepositMatcher::isCashAccount) == true ||
@@ -638,12 +643,12 @@ fun TransactionsScreen(
             openIouCents = openIouCents,
             totalIouCents = totalIouCents,
             settledIouNames = settledIouNames,
+            incomeCostCents = incomeCostCents,
+            costOfIncome = costOfIncome,
             onEdit = { onEditTransaction(tx) },
             onOpenCategoryPicker = { categoryPickerTx = tx },
             onMarkAsRefund = { refundDialogTx = tx },
             onOpenIouSplit = { onOpenIouSplit(tx) },
-            onHide = { onHideTransaction(tx) },
-            onDelete = { onDeleteTransaction(tx) },
             highlighted = tx.id == highlightedTxId
         )
     }
@@ -788,19 +793,20 @@ fun TransactionsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                FilterChip(
+                                ChoiceDropdown(
+                                    options = listOf(
+                                        DropdownOption(true, "Alle Monate", "tx_search_scope_all"),
+                                        DropdownOption(
+                                            false,
+                                            "Nur ${DateUtils.formatMonthYearGerman(state.selectedYearMonth)}",
+                                            "tx_search_scope_month"
+                                        )
+                                    ),
                                     selected = searchAllMonths,
-                                    onClick = { searchAllMonths = true },
-                                    label = { Text("Alle Monate") },
-                                    modifier = Modifier.testTag("tx_search_scope_all")
+                                    onSelect = { searchAllMonths = it },
+                                    fieldTestTag = "tx_search_scope_dropdown",
+                                    modifier = Modifier.weight(1f)
                                 )
-                                FilterChip(
-                                    selected = !searchAllMonths,
-                                    onClick = { searchAllMonths = false },
-                                    label = { Text("Nur ${DateUtils.formatMonthYearGerman(state.selectedYearMonth)}") },
-                                    modifier = Modifier.testTag("tx_search_scope_month")
-                                )
-                                Spacer(Modifier.weight(1f))
                                 Text(
                                     text = "${filtered.size} Treffer · ${CurrencyUtils.formatEuro(searchNetCents, showPlus = searchNetCents > 0L)}",
                                     style = MaterialTheme.typography.labelMedium,
@@ -813,24 +819,23 @@ fun TransactionsScreen(
                         }
                     }
 
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(TxFilter.entries) { filter ->
-                            val chipLabel = if (filter == TxFilter.UNREVIEWED && unreviewedCount > 0) {
+                    ChoiceDropdown(
+                        label = "Anzeigen",
+                        options = TxFilter.entries.map { filter ->
+                            val optionLabel = if (filter == TxFilter.UNREVIEWED && unreviewedCount > 0) {
                                 "${filter.label} ($unreviewedCount)"
                             } else {
                                 filter.label
                             }
-                            FilterChip(
-                                selected = selectedFilter == filter,
-                                onClick = {
-                                    selectedFilter = filter
-                                    if (filter == TxFilter.FIXED) variableOnlyFilter = false
-                                },
-                                label = { Text(chipLabel) },
-                                modifier = Modifier.testTag("tx_filter_${filter.name.lowercase()}")
-                            )
-                        }
-                    }
+                            DropdownOption(filter, optionLabel, "tx_filter_${filter.name.lowercase()}")
+                        },
+                        selected = selectedFilter,
+                        onSelect = { filter ->
+                            selectedFilter = filter
+                            if (filter == TxFilter.FIXED) variableOnlyFilter = false
+                        },
+                        fieldTestTag = "tx_filter_dropdown"
+                    )
 
                     // Show compact removable chips ONLY when account/category/variable filters or a custom sort are active
                     if (activeAccountFilterId != null || selectedCategoryIds.isNotEmpty() || variableOnlyFilter || hideAnnual || sortMode != TxSortMode.DATE_DESC) {
@@ -1197,30 +1202,20 @@ private fun TransactionFilterDialog(
                 )
 
                 if (accounts.size > 1) {
-                    Text("Konto", style = MaterialTheme.typography.labelLarge)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        FilterChip(
-                            selected = activeAccountFilterId == null,
-                            onClick = { onSelectAccount(null) },
-                            label = { Text("Alle Konten") },
-                            modifier = Modifier.testTag("tx_account_filter_all")
-                        )
-                        accounts.forEach { accSummary ->
-                            FilterChip(
-                                selected = activeAccountFilterId == accSummary.account.id,
-                                onClick = {
-                                    onSelectAccount(
-                                        if (activeAccountFilterId == accSummary.account.id) null else accSummary.account.id
-                                    )
-                                },
-                                label = { Text(accSummary.account.name) },
-                                modifier = Modifier.testTag("tx_account_filter_${accSummary.account.id}")
-                            )
-                        }
-                    }
+                    ChoiceDropdown(
+                        label = "Konto",
+                        options = listOf(DropdownOption<Long?>(null, "Alle Konten", "tx_account_filter_all")) +
+                            accounts.map { accSummary ->
+                                DropdownOption<Long?>(
+                                    accSummary.account.id,
+                                    accSummary.account.name,
+                                    "tx_account_filter_${accSummary.account.id}"
+                                )
+                            },
+                        selected = activeAccountFilterId,
+                        onSelect = { onSelectAccount(it) },
+                        fieldTestTag = "tx_account_filter_dropdown"
+                    )
                 }
 
                 Text("Kategorie", style = MaterialTheme.typography.labelLarge)
@@ -1400,12 +1395,14 @@ private fun TransactionRowCard(
     openIouCents: Long = 0L,
     totalIouCents: Long = 0L,
     settledIouNames: String? = null,
+    /** Costs linked to this income ("Versand"), deducted from it */
+    incomeCostCents: Long = 0L,
+    /** The income this expense is a cost of */
+    costOfIncome: TransactionEntity? = null,
     onEdit: () -> Unit,
     onOpenCategoryPicker: () -> Unit,
     onMarkAsRefund: () -> Unit,
     onOpenIouSplit: () -> Unit = {},
-    onHide: () -> Unit = {},
-    onDelete: () -> Unit = {},
     highlighted: Boolean = false
 ) {
     val ext = LocalFinanceColors.current
@@ -1602,6 +1599,24 @@ private fun TransactionRowCard(
                     }
                 }
 
+                if (isIncome && incomeCostCents > 0L) {
+                    Text(
+                        text = "−${CurrencyUtils.formatEuro(incomeCostCents)} Kosten · netto " +
+                            CurrencyUtils.formatEuro((tx.amountCents - incomeCostCents).coerceAtLeast(0L)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ext.accentText
+                    )
+                }
+                if (costOfIncome != null) {
+                    Text(
+                        text = "Kosten von ${costOfIncome.merchantName} (${DateUtils.formatDateGerman(costOfIncome.dateKey)})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
                 if (isIncome && !settledIouNames.isNullOrBlank()) {
                     Spacer(Modifier.height(3.dp))
                     Surface(
@@ -1729,37 +1744,6 @@ private fun TransactionRowCard(
                             showOverflowMenu = false
                             onEdit()
                         }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Verstecken") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.VisibilityOff, contentDescription = null)
-                        },
-                        onClick = {
-                            showOverflowMenu = false
-                            onHide()
-                        },
-                        modifier = Modifier.testTag("tx_menu_hide_${tx.id}")
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = "Löschen",
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Rounded.DeleteOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        onClick = {
-                            showOverflowMenu = false
-                            onDelete()
-                        },
-                        modifier = Modifier.testTag("tx_menu_delete_${tx.id}")
                     )
                 }
             }

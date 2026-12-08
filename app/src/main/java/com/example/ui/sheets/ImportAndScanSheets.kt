@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,7 +35,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,6 +58,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.ChoiceDropdown
+import com.example.ui.components.DropdownOption
 import com.example.data.model.AccountEntity
 import com.example.data.model.BudgetPeriod
 import com.example.data.model.CategoryEntity
@@ -332,14 +332,14 @@ fun CsvImportDialog(
                                 color = MaterialTheme.colorScheme.error
                             )
                         }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            accounts.forEach { acc ->
-                                FilterChip(
-                                    selected = selectedAccount?.id == acc.id,
-                                    onClick = { selectedAccountId = acc.id },
-                                    label = { Text(acc.name) }
-                                )
-                            }
+                        if (accounts.isNotEmpty()) {
+                            ChoiceDropdown(
+                                placeholder = "Konto wählen",
+                                options = accounts.map { acc -> DropdownOption(acc.id, acc.name, "csv_account_${acc.id}") },
+                                selected = selectedAccount?.id,
+                                onSelect = { selectedAccountId = it },
+                                fieldTestTag = "csv_account_dropdown"
+                            )
                         }
                         Button(
                             onClick = { selectedAccount?.let(onPickCsvFile) },
@@ -482,23 +482,16 @@ fun CsvImportDialog(
                             }
 
                             if (unreviewedItems.isNotEmpty()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    FilterChip(
-                                        selected = !onlyUnreviewed,
-                                        onClick = { onlyUnreviewed = false },
-                                        label = { Text("Alle (${importableItems.size})") }
-                                    )
-                                    FilterChip(
-                                        selected = onlyUnreviewed,
-                                        onClick = { onlyUnreviewed = true },
-                                        label = { Text("Nur ungeprüfte (${unreviewedItems.size})") },
-                                        modifier = Modifier.testTag("csv_filter_unreviewed_chip")
-                                    )
-                                }
+                                ChoiceDropdown(
+                                    label = "Anzeigen",
+                                    options = listOf(
+                                        DropdownOption(false, "Alle (${importableItems.size})"),
+                                        DropdownOption(true, "Nur ungeprüfte (${unreviewedItems.size})", "csv_filter_unreviewed_chip")
+                                    ),
+                                    selected = onlyUnreviewed,
+                                    onSelect = { onlyUnreviewed = it },
+                                    fieldTestTag = "csv_filter_dropdown"
+                                )
                             }
 
                             aiState.csvCategoryBulkFeedback?.takeIf { it.isNotBlank() }?.let { feedback ->
@@ -1115,45 +1108,36 @@ private fun CsvPreviewItemEditDialog(
                     )
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Buchungstyp",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(
+                        ChoiceDropdown(
+                            label = "Buchungstyp",
+                            options = listOf(
                                 TransactionType.EXPENSE to "Ausgabe",
                                 TransactionType.INCOME to "Einnahme",
                                 TransactionType.REFUND to "Rückzahlung",
                                 TransactionType.TRANSFER to "Umbuchung"
-                            ).forEach { (typeVal, label) ->
-                                FilterChip(
-                                    selected = selectedType == typeVal,
-                                    onClick = {
-                                        selectedType = typeVal
-                                        if (typeVal == TransactionType.REFUND || typeVal == TransactionType.TRANSFER) {
-                                            selectedFixedItemId = null
-                                            if (typeVal == TransactionType.REFUND) {
-                                                val currentCat = categories.firstOrNull { it.id == selectedCategoryId }
-                                                if (currentCat?.isIncome == true) {
-                                                    selectedCategoryId = null
-                                                }
-                                            }
-                                        } else if (selectedFixedItemId != null) {
-                                            val expected = if (typeVal == TransactionType.INCOME) FixedItemType.INCOME else FixedItemType.EXPENSE
-                                            if (fixedItems.none { it.id == selectedFixedItemId && it.type == expected }) {
-                                                selectedFixedItemId = null
-                                            }
+                            ).map { (typeVal, label) ->
+                                DropdownOption(typeVal, label, "csv_edit_type_${typeVal.lowercase()}")
+                            },
+                            selected = selectedType,
+                            onSelect = { typeVal ->
+                                selectedType = typeVal
+                                if (typeVal == TransactionType.REFUND || typeVal == TransactionType.TRANSFER) {
+                                    selectedFixedItemId = null
+                                    if (typeVal == TransactionType.REFUND) {
+                                        val currentCat = categories.firstOrNull { it.id == selectedCategoryId }
+                                        if (currentCat?.isIncome == true) {
+                                            selectedCategoryId = null
                                         }
-                                    },
-                                    label = { Text(label) },
-                                    modifier = Modifier.testTag("csv_edit_type_${typeVal.lowercase()}")
-                                )
-                            }
-                        }
+                                    }
+                                } else if (selectedFixedItemId != null) {
+                                    val expected = if (typeVal == TransactionType.INCOME) FixedItemType.INCOME else FixedItemType.EXPENSE
+                                    if (fixedItems.none { it.id == selectedFixedItemId && it.type == expected }) {
+                                        selectedFixedItemId = null
+                                    }
+                                }
+                            },
+                            fieldTestTag = "csv_edit_type_dropdown"
+                        )
                     }
 
                     if (selectedType == TransactionType.TRANSFER) {
@@ -1164,24 +1148,16 @@ private fun CsvPreviewItemEditDialog(
                             }
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "Zielkonto (z. B. Bargeld für Geld abheben)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            ChoiceDropdown(
+                                label = "Zielkonto (z. B. Bargeld für Geld abheben)",
+                                placeholder = "Zielkonto wählen",
+                                options = targetOptions.map { (optId, optName) ->
+                                    DropdownOption(optId, optName, "csv_edit_target_account_$optId")
+                                },
+                                selected = selectedTransferAccountId,
+                                onSelect = { selectedTransferAccountId = it },
+                                fieldTestTag = "csv_edit_target_account_dropdown"
                             )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                targetOptions.forEach { (optId, optName) ->
-                                    FilterChip(
-                                        selected = selectedTransferAccountId == optId,
-                                        onClick = { selectedTransferAccountId = optId },
-                                        label = { Text(optName) },
-                                        modifier = Modifier.testTag("csv_edit_target_account_$optId")
-                                    )
-                                }
-                            }
                         }
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1249,39 +1225,30 @@ private fun CsvPreviewItemEditDialog(
                         (selectedType == TransactionType.EXPENSE || selectedType == TransactionType.INCOME)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = if (selectedType == TransactionType.INCOME) {
+                            ChoiceDropdown(
+                                label = if (selectedType == TransactionType.INCOME) {
                                     "Mit fester Einnahme verknüpfen (optional)"
                                 } else {
                                     "Mit Fixkosten verknüpfen (optional)"
                                 },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                options = listOf(DropdownOption<Long?>(null, "Kein Fixposten", "csv_edit_fixed_none")) +
+                                    compatibleFixedItems.map { fix ->
+                                        DropdownOption<Long?>(
+                                            fix.id,
+                                            "${fix.title} (${CurrencyUtils.formatEuroCompact(fix.amountCents)})",
+                                            "csv_edit_fixed_${fix.id}"
+                                        )
+                                    },
+                                selected = activeSelectedFixed?.id,
+                                onSelect = { fixId ->
+                                    selectedFixedItemId = fixId
+                                    val fix = compatibleFixedItems.firstOrNull { it.id == fixId }
+                                    if (selectedCategoryId == null && fix?.categoryId != null) {
+                                        selectedCategoryId = fix.categoryId
+                                    }
+                                },
+                                fieldTestTag = "csv_edit_fixed_dropdown"
                             )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                FilterChip(
-                                    selected = activeSelectedFixed == null,
-                                    onClick = { selectedFixedItemId = null },
-                                    label = { Text("Kein Fixposten") },
-                                    modifier = Modifier.testTag("csv_edit_fixed_none")
-                                )
-                                compatibleFixedItems.forEach { fix ->
-                                    FilterChip(
-                                        selected = selectedFixedItemId == fix.id,
-                                        onClick = {
-                                            selectedFixedItemId = fix.id
-                                            if (selectedCategoryId == null && fix.categoryId != null) {
-                                                selectedCategoryId = fix.categoryId
-                                            }
-                                        },
-                                        label = { Text("${fix.title} (${CurrencyUtils.formatEuroCompact(fix.amountCents)})") },
-                                        modifier = Modifier.testTag("csv_edit_fixed_${fix.id}")
-                                    )
-                                }
-                            }
                             if (activeSelectedFixed != null) {
                                 Text(
                                     text = "Für ${DateUtils.formatMonthYearGerman(item.yearMonth)} zählt der tatsächliche Buchungsbetrag; der Plantag wird automatisch auf den ${item.dayOfMonth}. aktualisiert.",

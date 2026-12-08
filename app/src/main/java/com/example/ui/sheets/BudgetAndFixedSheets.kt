@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,7 +31,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +51,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.ChoiceDropdown
+import com.example.ui.components.DropdownOption
 import com.example.ai.UploadedContractAnalysis
 import com.example.data.model.AccountEntity
 import com.example.viewmodel.BalanceTakeoverState
@@ -159,18 +159,15 @@ fun BudgetEditDialog(
                     if (existing == null) "Budget anlegen / anpassen" else "Budget bearbeiten",
                     style = MaterialTheme.typography.titleLarge
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = period == BudgetPeriod.MONTHLY,
-                        onClick = { period = BudgetPeriod.MONTHLY },
-                        label = { Text("Monatsbudget") }
-                    )
-                    FilterChip(
-                        selected = period == BudgetPeriod.ANNUAL,
-                        onClick = { period = BudgetPeriod.ANNUAL },
-                        label = { Text("Jahresbudget") }
-                    )
-                }
+                ChoiceDropdown(
+                    label = "Budgetart",
+                    options = listOf(
+                        DropdownOption(BudgetPeriod.MONTHLY, "Monatsbudget"),
+                        DropdownOption(BudgetPeriod.ANNUAL, "Jahresbudget")
+                    ),
+                    selected = period,
+                    onSelect = { period = it }
+                )
                 val nameInvalid = showValidationErrors && name.isBlank()
                 OutlinedTextField(
                     value = name,
@@ -695,16 +692,13 @@ fun AllocateFreeYearMoneyDialog(
                     "Verfügbares freies Jahresgeld: ${CurrencyUtils.formatEuro(freeYearMoneyCents)}",
                     style = MaterialTheme.typography.bodyMedium
                 )
-                Text("Ziel-Budget wählen:", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    budgets.forEach { b ->
-                        FilterChip(
-                            selected = selectedBudget?.id == b.id,
-                            onClick = { selectedBudget = b },
-                            label = { Text(b.name) }
-                        )
-                    }
-                }
+                ChoiceDropdown(
+                    label = "Ziel-Budget",
+                    placeholder = "Budget wählen",
+                    options = budgets.map { b -> DropdownOption(b.id, b.name) },
+                    selected = selectedBudget?.id,
+                    onSelect = { id -> selectedBudget = budgets.firstOrNull { it.id == id } }
+                )
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it },
@@ -811,21 +805,13 @@ fun MonthEndSavingsDialog(
                     }
                 }
                 if (savingsGoalsEnabled && savingsGoals.isNotEmpty()) {
-                    Text("Auf Sparziel anrechnen (optional):", style = MaterialTheme.typography.labelMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(
-                            selected = selectedGoalId == null,
-                            onClick = { selectedGoalId = null },
-                            label = { Text("Kein Ziel") }
-                        )
-                        savingsGoals.forEach { goal ->
-                            FilterChip(
-                                selected = selectedGoalId == goal.id,
-                                onClick = { selectedGoalId = goal.id },
-                                label = { Text(goal.name) }
-                            )
-                        }
-                    }
+                    ChoiceDropdown(
+                        label = "Auf Sparziel anrechnen (optional)",
+                        options = listOf(DropdownOption<Long?>(null, "Kein Ziel")) +
+                            savingsGoals.map { goal -> DropdownOption<Long?>(goal.id, goal.name) },
+                        selected = selectedGoalId,
+                        onSelect = { selectedGoalId = it }
+                    )
                 }
             }
         },
@@ -986,18 +972,16 @@ fun FixedItemEditDialog(
                             }
                         }
                     }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = type == FixedItemType.EXPENSE,
-                        onClick = { type = FixedItemType.EXPENSE },
-                        label = { Text("Ausgabe") }
-                    )
-                    FilterChip(
-                        selected = type == FixedItemType.INCOME,
-                        onClick = { type = FixedItemType.INCOME },
-                        label = { Text("Einnahme") }
-                    )
-                }
+                ChoiceDropdown(
+                    label = "Art",
+                    options = listOf(
+                        DropdownOption(FixedItemType.EXPENSE, "Ausgabe"),
+                        DropdownOption(FixedItemType.INCOME, "Einnahme")
+                    ),
+                    selected = type,
+                    onSelect = { type = it },
+                    fieldTestTag = "fixed_type_dropdown"
+                )
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
@@ -1021,21 +1005,17 @@ fun FixedItemEditDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("Intervall", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
+                ChoiceDropdown(
+                    label = "Intervall",
+                    options = listOf(
                         BillingInterval.MONTHLY,
                         BillingInterval.QUARTERLY,
                         BillingInterval.SEMI_ANNUAL,
                         BillingInterval.ANNUAL
-                    ).forEach { iv ->
-                        FilterChip(
-                            selected = interval == iv,
-                            onClick = { interval = iv },
-                            label = { Text(BillingInterval.labelGerman(iv)) }
-                        )
-                    }
-                }
+                    ).map { iv -> DropdownOption(iv, BillingInterval.labelGerman(iv)) },
+                    selected = interval,
+                    onSelect = { interval = it }
+                )
                 if (interval != BillingInterval.MONTHLY && parsedCents > 0L) {
                     Text(
                         "Auf den Monat heruntergerechnet: ${CurrencyUtils.formatEuro(monthlyEq)}/Monat",
@@ -1070,31 +1050,25 @@ fun FixedItemEditDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Text("Konto", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    accounts.forEach { acc ->
-                        FilterChip(
-                            selected = accountId == acc.id,
-                            onClick = { accountId = acc.id },
-                            label = { Text(acc.name) }
-                        )
-                    }
-                }
+                ChoiceDropdown(
+                    label = "Konto",
+                    placeholder = "Konto wählen",
+                    options = accounts.map { acc -> DropdownOption(acc.id, acc.name) },
+                    selected = accountId,
+                    onSelect = { accountId = it }
+                )
 
                 val orderedCats = remember(categories, type) {
                     val targetIncome = type == FixedItemType.INCOME
                     categories.filter { it.isIncome == targetIncome } + categories.filter { it.isIncome != targetIncome }
                 }
-                Text("Kategorie", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    orderedCats.forEach { cat ->
-                        FilterChip(
-                            selected = categoryId == cat.id,
-                            onClick = { categoryId = cat.id },
-                            label = { Text(cat.name) }
-                        )
-                    }
-                }
+                ChoiceDropdown(
+                    label = "Kategorie",
+                    placeholder = "Kategorie wählen",
+                    options = orderedCats.map { cat -> DropdownOption(cat.id, cat.name) },
+                    selected = categoryId,
+                    onSelect = { categoryId = it }
+                )
 
                 if (type == FixedItemType.EXPENSE) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1128,19 +1102,16 @@ fun FixedItemEditDialog(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = !noticeInMonths,
-                                onClick = { noticeInMonths = false },
-                                label = { Text("Frist in Tagen") }
-                            )
-                            FilterChip(
-                                selected = noticeInMonths,
-                                onClick = { noticeInMonths = true },
-                                label = { Text("Frist in Monaten") },
-                                modifier = Modifier.testTag("fixed_notice_months_chip")
-                            )
-                        }
+                        ChoiceDropdown(
+                            label = "Kündigungsfrist angeben in",
+                            options = listOf(
+                                DropdownOption(false, "Tagen"),
+                                DropdownOption(true, "Monaten", "fixed_notice_months_chip")
+                            ),
+                            selected = noticeInMonths,
+                            onSelect = { noticeInMonths = it },
+                            fieldTestTag = "fixed_notice_unit_dropdown"
+                        )
                         Text(
                             text = if (endInvalid) {
                                 "„Laufzeit bis“ nicht als Datum erkannt – wird bei der Planung ignoriert (Format MM.JJJJ)."
@@ -1359,20 +1330,18 @@ fun AccountEditDialog(
                         .fillMaxWidth()
                         .testTag("account_balance_field")
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
+                ChoiceDropdown(
+                    label = "Kontoart",
+                    options = listOf(
                         AccountType.CHECKING,
                         AccountType.SAVINGS_DEPOT,
                         AccountType.WALLET,
                         AccountType.CASH
-                    ).forEach { typeKey ->
-                        FilterChip(
-                            selected = accountType == typeKey,
-                            onClick = { accountType = typeKey },
-                            label = { Text(AccountType.labelGerman(typeKey)) }
-                        )
-                    }
-                }
+                    ).map { typeKey -> DropdownOption(typeKey, AccountType.labelGerman(typeKey)) },
+                    selected = accountType,
+                    onSelect = { accountType = it },
+                    fieldTestTag = "account_type_dropdown"
+                )
                 IconAndColorPickerSection(iconKey, { iconKey = it }, colorHex, { colorHex = it })
                 Spacer(Modifier.height(28.dp))
             }
@@ -1439,16 +1408,13 @@ private fun DeleteAccountWithBookingsDialog(
                 if (otherAccounts.isEmpty()) {
                     Text("Lege zuerst ein weiteres Konto an.", color = ext.negative)
                 } else {
-                    Text("Umbuchen auf:", style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        otherAccounts.forEach { acc ->
-                            FilterChip(
-                                selected = targetId == acc.id,
-                                onClick = { targetId = acc.id },
-                                label = { Text(acc.name) }
-                            )
-                        }
-                    }
+                    ChoiceDropdown(
+                        label = "Umbuchen auf",
+                        placeholder = "Konto wählen",
+                        options = otherAccounts.map { acc -> DropdownOption(acc.id, acc.name) },
+                        selected = targetId,
+                        onSelect = { targetId = it }
+                    )
                 }
             }
         },
@@ -1547,12 +1513,15 @@ fun InsuranceAdoptDialog(
         title = { Text(insurance.insuranceType) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = mode == "NEW", onClick = { mode = "NEW" }, label = { Text("Neu anlegen") })
-                    if (fixedExpenseItems.isNotEmpty()) {
-                        FilterChip(selected = mode == "LINK", onClick = { mode = "LINK" }, label = { Text("Koppeln") })
-                    }
-                }
+                ChoiceDropdown(
+                    label = "Vorgehen",
+                    options = buildList {
+                        add(DropdownOption("NEW", "Neu anlegen"))
+                        if (fixedExpenseItems.isNotEmpty()) add(DropdownOption("LINK", "Mit Fixposten koppeln"))
+                    },
+                    selected = mode,
+                    onSelect = { mode = it }
+                )
                 if (mode == "NEW") {
                     OutlinedTextField(
                         value = amountText,
@@ -1569,26 +1538,21 @@ fun InsuranceAdoptDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(BillingInterval.MONTHLY, BillingInterval.QUARTERLY, BillingInterval.ANNUAL).forEach { iv ->
-                            FilterChip(
-                                selected = interval == iv,
-                                onClick = { interval = iv },
-                                label = { Text(BillingInterval.labelGerman(iv)) }
-                            )
-                        }
-                    }
+                    ChoiceDropdown(
+                        label = "Intervall",
+                        options = listOf(BillingInterval.MONTHLY, BillingInterval.QUARTERLY, BillingInterval.ANNUAL)
+                            .map { iv -> DropdownOption(iv, BillingInterval.labelGerman(iv)) },
+                        selected = interval,
+                        onSelect = { interval = it }
+                    )
                 } else {
-                    Text("Mit bestehendem Fixposten verknüpfen:", style = MaterialTheme.typography.labelMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        fixedExpenseItems.forEach { fix ->
-                            FilterChip(
-                                selected = selectedFixedId == fix.id,
-                                onClick = { selectedFixedId = fix.id },
-                                label = { Text(fix.title) }
-                            )
-                        }
-                    }
+                    ChoiceDropdown(
+                        label = "Mit bestehendem Fixposten verknüpfen",
+                        placeholder = "Fixposten wählen",
+                        options = fixedExpenseItems.map { fix -> DropdownOption(fix.id, fix.title) },
+                        selected = selectedFixedId,
+                        onSelect = { selectedFixedId = it }
+                    )
                 }
             }
         },
@@ -1643,18 +1607,16 @@ fun QuickCategoryDialog(
                     style = MaterialTheme.typography.titleLarge
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = !incomeFlag,
-                            onClick = { incomeFlag = false },
-                            label = { Text("Ausgabe") }
-                        )
-                        FilterChip(
-                            selected = incomeFlag,
-                            onClick = { incomeFlag = true },
-                            label = { Text("Einnahme") }
-                        )
-                    }
+                    ChoiceDropdown(
+                        label = "Haupttyp",
+                        options = listOf(
+                            DropdownOption(false, "Ausgabe"),
+                            DropdownOption(true, "Einnahme")
+                        ),
+                        selected = incomeFlag,
+                        onSelect = { incomeFlag = it },
+                        fieldTestTag = "category_type_dropdown"
+                    )
                     Text(
                         text = "Haupttyp – gegenteilige Buchungen (z. B. Versandkosten bei Verkäufen) sind ebenfalls möglich und werden automatisch netto verrechnet.",
                         style = MaterialTheme.typography.bodySmall,
@@ -1662,24 +1624,20 @@ fun QuickCategoryDialog(
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Budget-Zuordnung",
-                        style = MaterialTheme.typography.labelLarge
+                    ChoiceDropdown(
+                        label = "Budget-Zuordnung",
+                        options = listOf(
+                            DropdownOption(
+                                BudgetPeriod.MONTHLY,
+                                if (incomeFlag) "Monatseinnahme" else "Monatsbudget",
+                                "category_period_monthly"
+                            ),
+                            DropdownOption(BudgetPeriod.ANNUAL, "Jahresbudget", "category_period_annual")
+                        ),
+                        selected = budgetPeriod,
+                        onSelect = { budgetPeriod = it },
+                        fieldTestTag = "category_period_dropdown"
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = budgetPeriod == BudgetPeriod.MONTHLY,
-                            onClick = { budgetPeriod = BudgetPeriod.MONTHLY },
-                            label = { Text(if (incomeFlag) "Monatseinnahme" else "Monatsbudget") },
-                            modifier = Modifier.testTag("category_period_monthly")
-                        )
-                        FilterChip(
-                            selected = budgetPeriod == BudgetPeriod.ANNUAL,
-                            onClick = { budgetPeriod = BudgetPeriod.ANNUAL },
-                            label = { Text("Jahresbudget") },
-                            modifier = Modifier.testTag("category_period_annual")
-                        )
-                    }
                     Text(
                         text = when {
                             incomeFlag && budgetPeriod == BudgetPeriod.ANNUAL ->

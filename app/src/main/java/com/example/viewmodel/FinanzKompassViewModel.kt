@@ -51,6 +51,7 @@ import com.example.data.model.isTransferCounterpart
 import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.prefs.UserSettings
 import com.example.data.repository.FinanceRepository
+import com.example.data.repository.syncSavingsGoalsForChanges
 import com.example.data.repository.ImportCommitter
 import com.example.domain.AccountBalanceSummary
 import com.example.domain.AnnualPoolBreakdown
@@ -609,6 +610,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         val transactions = repository.getAllTransactionsOnce()
         val shares = repository.getIouSharesOnce()
         val referenced = transactions.mapNotNull { it.linkedRefundTxId }.toSet() +
+            transactions.mapNotNull { it.costOfIncomeTxId } +
             shares.map { it.expenseTransactionId } + shares.mapNotNull { it.settledByTransactionId }
         val merges = CsvBankImporter.findStoredLiveCaptureDuplicates(transactions, referenced)
         merges.forEach { merge ->
@@ -904,12 +906,6 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         previousFixedSnapshots: MutableMap<Long, FixedItemEntity>
     ): Int? = importCommitter.syncFixedItemDayOfMonth(fixedItemId, previousFixedSnapshots)
 
-    private fun effectiveGoalCredit(tx: TransactionEntity?): Pair<Long, Long>? {
-        if (tx == null || tx.isHidden || tx.type != TransactionType.INCOME) return null
-        val goalId = tx.savingsGoalId ?: return null
-        return if (tx.amountCents > 0L) goalId to tx.amountCents else null
-    }
-
     /**
      * Credits/debits savings goals for the difference between [previous] and [updated] and returns the pre-change
      * goal snapshots so callers can revert them cleanly on Undo.
@@ -917,26 +913,31 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     private suspend fun syncSavingsGoalForTransactionChange(
         previous: TransactionEntity?,
         updated: TransactionEntity?
-    ): List<SavingsGoalEntity> {
-        val oldCredit = effectiveGoalCredit(previous)
-        val newCredit = effectiveGoalCredit(updated)
-        if (oldCredit == newCredit) return emptyList()
+    ): List<SavingsGoalEntity> = syncSavingsGoalsForChanges(listOf(previous to updated))
 
-        val deltas = mutableMapOf<Long, Long>()
-        if (oldCredit != null) deltas[oldCredit.first] = (deltas[oldCredit.first] ?: 0L) - oldCredit.second
-        if (newCredit != null) deltas[newCredit.first] = (deltas[newCredit.first] ?: 0L) + newCredit.second
+    /** Same for several bookings changed together, see [FinanceRepository.syncSavingsGoalsForChanges]. */
+    private suspend fun syncSavingsGoalsForChanges(
+        changes: List<Pair<TransactionEntity?, TransactionEntity?>>
+    ): List<SavingsGoalEntity> = repository.syncSavingsGoalsForChanges(changes)
 
-        val allGoals = repository.getSavingsGoalsOnce()
-        val snapshots = mutableListOf<SavingsGoalEntity>()
-        for ((goalId, delta) in deltas) {
-            if (delta == 0L) continue
-            val goal = allGoals.firstOrNull { it.id == goalId } ?: continue
-            snapshots.add(goal)
-            repository.upsertSavingsGoal(
-                goal.copy(currentCents = (goal.currentCents + delta).coerceAtLeast(0L))
-            )
-        }
-        return snapshots
+    /**
+     * Writes the cost links of income [incomeId]: [wantedCostIds] become its costs, every other cost of it is released.
+     * Returns the (previous, updated) pairs of the changed expenses.
+     */
+    private suspend fun relinkIncomeCosts(
+        incomeId: Long,
+        wantedCostIds: Set<Long>
+    ): List<Pair<TransactionEntity, TransactionEntity>> {
+        val all = repository.getAllTransactionsOnce()
+        val changes = mutableListOf<Pair<TransactionEntity, TransactionEntity>>()
+        all.filter { it.costOfIncomeTxId == incomeId && it.id !in wantedCostIds }
+            .forEach { changes.add(it to it.copy(costOfIncomeTxId = null)) }
+        all.filter {
+            it.id in wantedCostIds && it.id != incomeId && it.costOfIncomeTxId != incomeId &&
+                it.type == TransactionType.EXPENSE && it.fixedItemId == null
+        }.forEach { changes.add(it to it.copy(costOfIncomeTxId = incomeId)) }
+        changes.forEach { (_, updated) -> repository.upsertTransaction(updated) }
+        return changes
     }
 
     private suspend fun ensureAccountId(
@@ -977,7 +978,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         savingsGoalId: Long? = existing?.savingsGoalId,
         transferAccountId: Long? = existing?.transferAccountId,
         isManualCashDeposit: Boolean = existing?.let(CashDepositMatcher::hasManualCashDepositMarker) ?: false,
-        splitSpec: TransactionSplitSpec? = null
+        splitSpec: TransactionSplitSpec? = null,
+        linkedCostExpenseIds: List<Long>? = null // Costs of an income ("Versand"); null keeps the current ones
     ) {
         launchIo {
             // The form may be older than the booking (a sync or the duplicate check changed it meanwhile): the edits
@@ -1016,7 +1018,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 savingsGoalId = savingsGoalId,
                 transferAccountId = transferAccountId,
                 isManualCashDeposit = isManualCashDeposit,
-                splitSpec = splitSpec
+                splitSpec = splitSpec,
+                linkedCostExpenseIds = linkedCostExpenseIds
             )
             linkHint?.let { emitMessage(it) }
         }
@@ -1027,6 +1030,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         val parts = buildList {
             all.count { it.linkedRefundTxId == tx.id && it.id != tx.id }.takeIf { it > 0 }?.let { add("$it Erstattung(en)") }
             all.count { it.splitParentTxId == tx.id }.takeIf { it > 0 }?.let { add("$it Teilbuchung(en)") }
+            all.count { it.costOfIncomeTxId == tx.id }.takeIf { it > 0 }?.let { add("$it Kosten") }
             repository.getIouSharesForExpenseOnce(tx.id).size.takeIf { it > 0 }?.let { add("$it Auslage(n)") }
         }
         if (parts.isEmpty()) return null
@@ -1057,7 +1061,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         savingsGoalId: Long? = existing?.savingsGoalId,
         transferAccountId: Long? = existing?.transferAccountId,
         isManualCashDeposit: Boolean = existing?.let(CashDepositMatcher::hasManualCashDepositMarker) ?: false,
-        splitSpec: TransactionSplitSpec? = null
+        splitSpec: TransactionSplitSpec? = null,
+        linkedCostExpenseIds: List<Long>? = null // Costs of an income ("Versand"); null keeps the current ones
     ) {
         // All writes of one save (booking, split part, rule, fixed item, placeholders) land together or not at all
         repository.atomically {
@@ -1317,6 +1322,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 },
                 savingsGoalId = resolvedSavingsGoalId,
                 splitParentTxId = existing?.splitParentTxId,
+                costOfIncomeTxId = existing?.costOfIncomeTxId
+                    ?.takeIf { resolvedType == TransactionType.EXPENSE && resolvedFixedId == null },
                 createdAt = existing?.createdAt ?: System.currentTimeMillis()
             )
 
@@ -1383,7 +1390,16 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 createdSplitTxId = repository.upsertTransaction(splitEntity.copy(splitParentTxId = savedId))
             }
 
-            val goalSnapshotsForUndo = syncSavingsGoalForTransactionChange(existing, txToSave.copy(id = savedId))
+            // Costs linked to the income (only a variable income keeps them)
+            val costLinkChanges = when {
+                resolvedType == TransactionType.INCOME && resolvedFixedId == null ->
+                    linkedCostExpenseIds?.let { relinkIncomeCosts(savedId, it.toSet()) }.orEmpty()
+                existing?.type == TransactionType.INCOME -> relinkIncomeCosts(savedId, emptySet())
+                else -> emptyList()
+            }
+            val goalSnapshotsForUndo = syncSavingsGoalsForChanges(
+                listOf(existing to txToSave.copy(id = savedId)) + costLinkChanges
+            )
             // Still the same side of the same transfer (only amount, date or the paying account changed): the other side
             // keeps its role and follows the amount. Releasing it would create money on one account or lose it on the other.
             val keepsTransferRole = existing != null && existing.type == TransactionType.TRANSFER &&
@@ -1605,6 +1621,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             }
             pushUndo(label) {
                 movedRefundSnapshots.forEach { repository.upsertTransaction(it) }
+                costLinkChanges.forEach { (previous, _) -> repository.upsertTransaction(previous) }
                 createdSplitTxId?.let { repository.deleteTransactionById(it) }
                 if (existing == null) {
                     repository.deleteTransactionById(savedId)
@@ -1666,7 +1683,9 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 isAutoGeneratedFixed = false
             )
             repository.upsertTransaction(updated)
-            val goalSnapshots = syncSavingsGoalForTransactionChange(tx, updated)
+            // A refund carries no costs: they count as own spending again
+            val costLinkChanges = relinkIncomeCosts(tx.id, emptySet())
+            val goalSnapshots = syncSavingsGoalsForChanges(listOf(tx to updated) + costLinkChanges)
 
             val fixedSnapshots = mutableMapOf<Long, FixedItemEntity>()
             tx.fixedItemId?.let { oldFixedId ->
@@ -1678,6 +1697,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             } else ""
             pushUndo("„${tx.merchantName}“ als Rückzahlung markiert$monthSuffix") {
                 repository.upsertTransaction(tx)
+                costLinkChanges.forEach { (previous, _) -> repository.upsertTransaction(previous) }
                 fixedSnapshots.values.forEach { repository.upsertFixedItem(it) }
                 goalSnapshots.forEach { repository.upsertSavingsGoal(it) }
             }
@@ -1700,7 +1720,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         launchIo { deleteTransactionNow(tx) }
     }
 
-    private suspend fun deleteTransactionNow(tx: TransactionEntity) {
+    internal suspend fun deleteTransactionNow(tx: TransactionEntity) {
         run {
             val pointingRefunds = repository.getAllTransactionsOnce()
                 .filter { it.linkedRefundTxId == tx.id }
@@ -1710,6 +1730,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             // Split parts stay as bookings of their own; their link would point into the void
             val splitParts = repository.getAllTransactionsOnce().filter { it.splitParentTxId == tx.id }
             splitParts.forEach { repository.upsertTransaction(it.copy(splitParentTxId = null)) }
+            // Costs of a deleted income count as own spending again
+            val costLinkChanges = relinkIncomeCosts(tx.id, emptySet())
             val expenseIouShares = repository.getIouSharesForExpenseOnce(tx.id)
             val settledPointingShares = repository.getIouSharesOnce()
                 .filter { it.settledByTransactionId == tx.id }
@@ -1727,7 +1749,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             if (!wasKeptHidden && expenseIouShares.isNotEmpty()) {
                 repository.deleteIouSharesForExpense(tx.id)
             }
-            val goalSnapshots = syncSavingsGoalForTransactionChange(tx, null)
+            val goalSnapshots = syncSavingsGoalsForChanges(listOf(tx to null) + costLinkChanges)
             val releasedPartner = releaseTransferPartner(tx)
 
             val fixedSnapshots = mutableMapOf<Long, FixedItemEntity>()
@@ -1749,6 +1771,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 releasedPartner?.let { repository.upsertTransaction(it) }
                 pointingRefunds.forEach { repository.upsertTransaction(it) }
                 splitParts.forEach { repository.upsertTransaction(it) }
+                costLinkChanges.forEach { (previous, _) -> repository.upsertTransaction(previous) }
                 fixedSnapshots.values.forEach { repository.upsertFixedItem(it) }
                 goalSnapshots.forEach { repository.upsertSavingsGoal(it) }
             }
@@ -4673,15 +4696,42 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     private suspend fun deleteDuplicatePairsNow(pairs: List<CsvBankImporter.DuplicatePair>, label: String) {
         val removedToKeeper = pairs.associate { it.duplicate.id to it.keeper.id }
         fun moved(id: Long?): Long? = id?.let { removedToKeeper[it] ?: it }
-        val linkedBefore = repository.getAllTransactionsOnce().filter {
-            it.id !in removedToKeeper && (it.linkedRefundTxId in removedToKeeper || it.splitParentTxId in removedToKeeper)
+        val allBefore = repository.getAllTransactionsOnce()
+        val currentById = allBefore.associateBy { it.id }
+        // The kept twin takes over what the user set on the removed one: its cost link ("Versand für Verkauf") and
+        // its savings goal, so neither the income's net amount nor the goal's progress gets lost
+        val inheritedCostLink = mutableMapOf<Long, Long>()
+        val inheritedGoal = mutableMapOf<Long, Long>()
+        for (pair in pairs) {
+            val dup = currentById[pair.duplicate.id] ?: pair.duplicate
+            val keeper = currentById[pair.keeper.id] ?: continue
+            dup.costOfIncomeTxId?.takeIf {
+                keeper.costOfIncomeTxId == null && keeper.type == TransactionType.EXPENSE && keeper.fixedItemId == null
+            }?.let { inheritedCostLink[keeper.id] = it }
+            dup.savingsGoalId?.takeIf {
+                keeper.savingsGoalId == null && keeper.type == TransactionType.INCOME && keeper.fixedItemId == null
+            }?.let { inheritedGoal[keeper.id] = it }
+        }
+        val linkedBefore = allBefore.filter {
+            it.id !in removedToKeeper && (
+                it.linkedRefundTxId in removedToKeeper || it.splitParentTxId in removedToKeeper ||
+                    it.costOfIncomeTxId in removedToKeeper || it.id in inheritedCostLink || it.id in inheritedGoal
+                )
         }
         val sharesBefore = repository.getIouSharesOnce().filter {
             it.expenseTransactionId in removedToKeeper || it.settledByTransactionId in removedToKeeper
         }
-        linkedBefore.forEach {
-            repository.upsertTransaction(it.copy(linkedRefundTxId = moved(it.linkedRefundTxId), splitParentTxId = moved(it.splitParentTxId)))
+        val linkedAfter = linkedBefore.map {
+            val goalId = it.savingsGoalId ?: inheritedGoal[it.id]
+            it.copy(
+                linkedRefundTxId = moved(it.linkedRefundTxId),
+                splitParentTxId = moved(it.splitParentTxId),
+                costOfIncomeTxId = moved(it.costOfIncomeTxId ?: inheritedCostLink[it.id]),
+                savingsGoalId = goalId,
+                incomeAllocationScope = if (goalId != null) IncomeAllocationScope.SAVINGS_GOAL else it.incomeAllocationScope
+            )
         }
+        linkedAfter.forEach { repository.upsertTransaction(it) }
         if (sharesBefore.isNotEmpty()) {
             repository.upsertIouShares(sharesBefore.map {
                 it.copy(expenseTransactionId = moved(it.expenseTransactionId)!!, settledByTransactionId = moved(it.settledByTransactionId))
@@ -4689,10 +4739,14 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         }
         val removed = pairs.map { it.duplicate }
         removed.forEach { repository.deleteTransactionById(it.id) }
+        val goalSnapshots = syncSavingsGoalsForChanges(
+            linkedBefore.zip(linkedAfter) + removed.map { (currentById[it.id] ?: it) to null }
+        )
         pushUndo(label) {
             repository.insertTransactions(removed)
             linkedBefore.forEach { repository.upsertTransaction(it) }
             if (sharesBefore.isNotEmpty()) repository.upsertIouShares(sharesBefore)
+            goalSnapshots.forEach { repository.upsertSavingsGoal(it) }
         }
     }
 

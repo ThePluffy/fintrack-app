@@ -389,6 +389,9 @@ class ImportCommitter(private val repository: FinanceRepository) {
                         incomeAllocationScope = resolvedIncomeScope,
                         externalHash = item.externalHash,
                         linkedRefundTxId = if (reconciledType == TransactionType.REFUND) item.linkedRefundTxId else null,
+                        costOfIncomeTxId = targetManual.costOfIncomeTxId?.takeIf {
+                            reconciledType == TransactionType.EXPENSE && resolvedFixedId == null
+                        },
                         refundTargetYearMonth = resolvedRefundTarget,
                         isCategoryManual = resolvedIsManual,
                         transferAccountId = if (hasPriorCashOffset) null else targetManual.transferAccountId,
@@ -553,6 +556,12 @@ class ImportCommitter(private val repository: FinanceRepository) {
             }
         }
 
+        // A reconciled booking may have a new amount or type: its savings goal (or that of the income it is a cost of) follows
+        val reconciledNow = repository.getAllTransactionsOnce().associateBy { it.id }
+        val goalSnapshots = repository.syncSavingsGoalsForChanges(
+            updatedManualSnapshots.map { it to reconciledNow[it.id] }
+        )
+
         val summaryLabel = buildString {
             append("${selected.size} Buchungen verarbeitet")
             if (strippedAtCommit > 0) {
@@ -582,6 +591,7 @@ class ImportCommitter(private val repository: FinanceRepository) {
             previousRulesForUndo.forEach { repository.upsertMerchantRule(it) }
             createdRulesForUndo.forEach { repository.deleteMerchantRule(it) }
             autoCreatedCashAccount?.let { repository.deleteAccount(it) }
+            goalSnapshots.forEach { repository.upsertSavingsGoal(it) }
         }
     }
 

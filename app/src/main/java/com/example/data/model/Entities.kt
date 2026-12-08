@@ -238,7 +238,12 @@ data class TransactionEntity(
     val savingsGoalId: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
     /** The booking this one was split off from ("Teilbuchung"); null for every other booking. */
-    val splitParentTxId: Long? = null
+    val splitParentTxId: Long? = null,
+    /**
+     * Set on an [TransactionType.EXPENSE] that is a cost of an income ("Versand für Verkauf"): the expense no longer
+     * counts as own spending and the income counts net (also towards its savings goal).
+     */
+    val costOfIncomeTxId: Long? = null
 )
 
 /** Receiving side of a transfer between two own accounts: shown in the list, the money is moved by the sending side. */

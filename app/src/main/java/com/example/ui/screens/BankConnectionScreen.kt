@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -60,6 +59,8 @@ import com.example.bank.TradeRepublicNotificationService
 import com.example.data.model.AccountEntity
 import com.example.data.prefs.UserSettings
 import com.example.domain.DateUtils
+import com.example.ui.components.ChoiceDropdown
+import com.example.ui.components.DropdownOption
 import com.example.ui.components.FinanceCard
 import com.example.ui.theme.LocalFinanceColors
 import com.example.viewmodel.BankUiState
@@ -300,25 +301,26 @@ private fun LiveCaptureCard(
                     )
                 }
                 if (expanded) {
-                    FlowButtons {
-                        // Trade Republic has no "Aus": it always falls back to an account named "Trade Republic"
-                        if (!isTr) {
-                            FilterChip(
-                                selected = target == null,
-                                onClick = { onSetBankAccount(bank.id, null) },
-                                label = { Text("Aus") },
-                                modifier = Modifier.testTag("live_bank_${bank.id}_off")
-                            )
-                        }
-                        accounts.forEach { acc ->
-                            FilterChip(
-                                selected = target?.id == acc.id,
-                                onClick = { if (isTr) onSetTrAccountId(acc.id) else onSetBankAccount(bank.id, acc.id) },
-                                label = { Text(acc.name) },
-                                modifier = Modifier.testTag(if (isTr) "tr_target_account_${acc.id}" else "live_bank_${bank.id}_${acc.id}")
-                            )
-                        }
-                    }
+                    ChoiceDropdown(
+                        label = "Zielkonto",
+                        placeholder = "Konto wählen",
+                        options = buildList<DropdownOption<Long?>> {
+                            // Trade Republic has no "Aus": it always falls back to an account named "Trade Republic"
+                            if (!isTr) add(DropdownOption(null, "Aus", "live_bank_${bank.id}_off"))
+                            accounts.forEach { acc ->
+                                add(
+                                    DropdownOption(
+                                        acc.id,
+                                        acc.name,
+                                        if (isTr) "tr_target_account_${acc.id}" else "live_bank_${bank.id}_${acc.id}"
+                                    )
+                                )
+                            }
+                        },
+                        selected = target?.id,
+                        onSelect = { accId -> if (isTr) onSetTrAccountId(accId) else onSetBankAccount(bank.id, accId) },
+                        fieldTestTag = "live_bank_${bank.id}_dropdown"
+                    )
                     if (isTr && target != null) {
                         TradeRepublicReferencePicker(
                             accounts = accounts.filter { it.id != target.id },
@@ -363,22 +365,13 @@ private fun TradeRepublicReferencePicker(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
-    FlowButtons {
-        FilterChip(
-            selected = referenceAccountId == null,
-            onClick = { onSetReferenceAccountId(null) },
-            label = { Text("Automatisch") },
-            modifier = Modifier.testTag("tr_ref_account_auto")
-        )
-        accounts.forEach { acc ->
-            FilterChip(
-                selected = referenceAccountId == acc.id,
-                onClick = { onSetReferenceAccountId(if (referenceAccountId == acc.id) null else acc.id) },
-                label = { Text(acc.name) },
-                modifier = Modifier.testTag("tr_ref_account_${acc.id}")
-            )
-        }
-    }
+    ChoiceDropdown(
+        options = listOf(DropdownOption<Long?>(null, "Automatisch", "tr_ref_account_auto")) +
+            accounts.map { acc -> DropdownOption<Long?>(acc.id, acc.name, "tr_ref_account_${acc.id}") },
+        selected = referenceAccountId,
+        onSelect = onSetReferenceAccountId,
+        fieldTestTag = "tr_ref_account_dropdown"
+    )
 }
 
 /** Banks of [LiveCaptureBanks] whose app is on this device (visible through the manifest's <queries>). */
@@ -570,16 +563,16 @@ private fun AccountRow(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        FlowButtons {
-            accounts.forEach { local ->
-                FilterChip(
-                    selected = account.localAccountId == local.id,
-                    enabled = !busy,
-                    onClick = { actions.onAssign(account.identificationHash, local.id.takeIf { account.localAccountId != local.id }) },
-                    label = { Text(local.name) }
-                )
+        ChoiceDropdown(
+            placeholder = "Konto wählen",
+            options = listOf(DropdownOption<Long?>(null, "Nicht zuordnen")) +
+                accounts.map { local -> DropdownOption<Long?>(local.id, local.name) },
+            selected = account.localAccountId,
+            enabled = !busy,
+            onSelect = { localId ->
+                if (localId != account.localAccountId) actions.onAssign(account.identificationHash, localId)
             }
-        }
+        )
         when {
             account.localAccountId == null -> Unit
             !account.firstImportDone -> FilledTonalButton(

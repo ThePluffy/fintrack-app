@@ -168,6 +168,7 @@ object BackupSerializer {
                     put("transferAccountId", t.transferAccountId ?: JSONObject.NULL)
                     put("isTransferReviewed", t.isTransferReviewed)
                     t.splitParentTxId?.let { put("splitParentTxId", it) }
+                    t.costOfIncomeTxId?.let { put("costOfIncomeTxId", it) }
                     put("savingsGoalId", t.savingsGoalId ?: JSONObject.NULL)
                     put("isHidden", t.isHidden)
                     put("isCategoryManual", t.isCategoryManual)
@@ -410,6 +411,7 @@ object BackupSerializer {
                     transferAccountId = o.optLongOrNull("transferAccountId"),
                     isTransferReviewed = o.optBoolean("isTransferReviewed", false),
                     splitParentTxId = o.optLongOrNull("splitParentTxId"),
+                    costOfIncomeTxId = o.optLongOrNull("costOfIncomeTxId"),
                     savingsGoalId = o.optLongOrNull("savingsGoalId"),
                     createdAt = o.optLong("createdAt", now)
                 ))
