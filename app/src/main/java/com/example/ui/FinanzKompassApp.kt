@@ -1,77 +1,35 @@
+// App root: FinanzKompassApp holds the app-wide UI state, activity launchers and effects (app lock, quick
+// launch, snackbars) and switches between lock gate, onboarding, overlays and the main tabs.
+// Split-out parts in this package: AppNavigation.kt (tabs, top bar, nav bar / rail), AppOverlayScreens.kt
+// (lock gate, onboarding and settings wiring), AppDialogs.kt (modal dialogs) and AppFileHelpers.kt.
+
 package com.example.ui
 
 import android.Manifest
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.content.ContextWrapper
 import android.os.SystemClock
 import android.view.WindowManager
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
-import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
-import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.outlined.AccountBalanceWallet
-import androidx.compose.material.icons.outlined.EventRepeat
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.PieChartOutline
-import androidx.compose.material.icons.rounded.AccountBalanceWallet
-import androidx.compose.material.icons.rounded.EventRepeat
-import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.PieChart
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -83,14 +41,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -99,24 +51,17 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.withResumed
-import com.example.R
 import com.example.ai.AiBudgetSuggestion
 import com.example.ai.ScannedReceiptResult
 import com.example.data.model.AccountEntity
-import com.example.data.model.BillingInterval
 import com.example.data.model.BudgetEntity
 import com.example.data.model.BudgetPeriod
 import com.example.data.model.FixedItemEntity
-import com.example.data.model.FixedItemType
 import com.example.data.model.InsuranceCheckEntity
-import com.example.data.model.InsuranceStatus
 import com.example.data.model.SavingsGoalEntity
 import com.example.data.model.TransactionEntity
 import com.example.bank.SyncTrigger
-import com.example.domain.CashDepositMatcher
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
-import com.example.domain.IouMatcher
 import com.example.domain.OpenIouItem
 import com.example.system.AppErrorLogger
 import com.example.system.BiometricLockHelper
@@ -125,58 +70,23 @@ import com.example.ui.components.KeyboardAwareBackHandler
 import com.example.ui.screens.BudgetsScreen
 import com.example.ui.screens.FixedCostsScreen
 import com.example.ui.screens.ForecastScreen
-import com.example.ui.screens.OnboardingAiChoices
-import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.OverviewScreen
-import com.example.ui.screens.defaultAccountStyle
 import com.example.ui.screens.shouldStartOnboarding
 import com.example.ui.screens.PlannerScreen
-import com.example.ui.screens.BankActions
-import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SettingsSubRoute
 import com.example.ui.screens.TransactionsScreen
 import com.example.ui.screens.TxSortMode
 import com.example.ui.screens.TxTopBarActions
 import com.example.ui.screens.latestBookingOfFixedItem
-import com.example.ui.sheets.AccountEditDialog
-import com.example.ui.sheets.AllocateFreeYearMoneyDialog
 import com.example.ui.sheets.BalanceTakeoverDialog
-import com.example.ui.sheets.BudgetEditDialog
-import com.example.ui.sheets.BudgetReallocationDialog
-import com.example.ui.sheets.CsvImportDialog
-import com.example.ui.sheets.FixedItemEditDialog
-import com.example.ui.sheets.InsuranceAdoptDialog
-import com.example.ui.sheets.IouSettleDialog
-import com.example.ui.sheets.IouSplitDialog
-import com.example.ui.sheets.MonthEndSavingsDialog
 import com.example.ui.sheets.QuickCategoryDialog
 import com.example.ui.sheets.ReceiptScanDialog
-import com.example.ui.sheets.SavingsGoalEditDialog
-import com.example.ui.sheets.TransactionEditDialog
 import com.example.ui.theme.FinanzKompassTheme
-import com.example.ui.theme.LocalFinanceColors
 import com.example.viewmodel.FinanzKompassViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private data class NavTab(
-    val index: Int,
-    val label: String,
-    val title: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector,
-    val testTag: String
-)
-
-private val mainTabs = listOf(
-    NavTab(0, "Übersicht", "FinTrack", Icons.Rounded.Home, Icons.Outlined.Home, "nav_overview"),
-    NavTab(1, "Budgets", "Budgets", Icons.Rounded.PieChart, Icons.Outlined.PieChartOutline, "nav_budgets"),
-    NavTab(2, "Fixkosten", "Fixkosten", Icons.Rounded.EventRepeat, Icons.Outlined.EventRepeat, "nav_fixed"),
-    NavTab(3, "Buchungen", "Buchungen", Icons.AutoMirrored.Rounded.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong, "nav_transactions"),
-    NavTab(4, "Prognose", "Vermögen & Prognose", Icons.Rounded.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet, "nav_forecast")
-)
 
 private enum class ActiveOverlayScreen {
     NONE, SETTINGS, PLANNER
@@ -586,43 +496,9 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                 }
             )
         } else if (onboardingActive) {
-            OnboardingScreen(
-                accounts = state.accounts,
-                categories = state.categories,
-                onAddAccount = { name, accountType, balanceCents ->
-                    val (iconKey, colorHex) = defaultAccountStyle(accountType)
-                    // The typed balance is today's real balance: auto-bookings of Fixposten due up to today are part of it
-                    viewModel.saveAccount(null, name, accountType, balanceCents, iconKey, colorHex, anchorNewBalance = true)
-                },
-                initialAiChoices = if (state.settings.onboardingDone) {
-                    OnboardingAiChoices(
-                        aiEnabled = state.settings.aiFeaturesEnabled,
-                        webSearchEnabled = state.settings.aiWebSearchEnabled && state.settings.autoMerchantLookupEnabled,
-                        tariffCheckEnabled = state.settings.tariffCheckEnabled
-                    )
-                } else {
-                    null
-                },
-                onApplyAiChoices = { aiEnabled, webSearch, tariffCheck, apiKey ->
-                    viewModel.applyOnboardingAiChoices(aiEnabled, webSearch, tariffCheck, apiKey)
-                },
-                onAddMonthlyFixedItem = { title, type, amountCents, dayOfMonth, categoryId ->
-                    viewModel.saveFixedItem(
-                        existing = null,
-                        title = title,
-                        type = type,
-                        amountCents = amountCents,
-                        interval = BillingInterval.MONTHLY,
-                        dayOfMonth = dayOfMonth,
-                        categoryId = categoryId,
-                        accountId = state.accounts.firstOrNull()?.account?.id,
-                        isContract = false,
-                        providerName = "",
-                        cancellationNoticeDays = 0,
-                        contractEndDate = "",
-                        startYearMonthInput = DateUtils.currentYearMonth()
-                    )
-                },
+            AppOnboarding(
+                state = state,
+                viewModel = viewModel,
                 onFinish = { openSettings ->
                     viewModel.setOnboardingDone(true)
                     onboardingActive = false
@@ -657,111 +533,40 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                 }
 
                 ActiveOverlayScreen.SETTINGS -> {
-                    SettingsScreen(
+                    AppSettingsOverlay(
+                        viewModel = viewModel,
                         state = state,
                         aiState = aiState,
                         errorLogs = errorLogs,
+                        bankState = bankState,
                         initialSubRoute = settingsInitialSubRoute,
                         snackbarHostState = snackbarHostState,
-                        canUndo = state.canUndo,
-                        onUndo = viewModel::undoLastAction,
-                        onBack = {
+                        onClose = {
                             settingsInitialSubRoute = SettingsSubRoute.MAIN
                             overlayScreen = ActiveOverlayScreen.NONE
                         },
-                        onSetThemeMode = viewModel::setThemeMode,
-                        onSetBudgetAlertsEnabled = { enabled ->
-                            viewModel.setBudgetAlertsEnabled(enabled)
-                            if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
+                        onRequestNotificationPermission = {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         },
-                        onSetBudgetThreshold = viewModel::setBudgetAlertThreshold,
-                        onSetTariffCheckEnabled = viewModel::setTariffCheckEnabled,
-                        onSetContractDeadlineAlertsEnabled = { enabled ->
-                            viewModel.setContractDeadlineAlertsEnabled(enabled)
-                            if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
-                        },
-                        onSetContractDeadlineLeadDays = viewModel::setContractDeadlineLeadDays,
-                        onSetMonthStartDay = viewModel::setFinancialMonthStartDay,
-                        onSetAppLockEnabled = { enabled ->
-                            viewModel.setAppLockEnabled(enabled)
-                            if (enabled) isAppUnlocked = true
-                        },
-                        onSetHideWidgetAmountsWhenLocked = viewModel::setHideWidgetAmountsWhenLocked,
-                        onSetSavingsGoalsEnabled = viewModel::setSavingsGoalsEnabled,
-                        onSetGeminiApiKey = viewModel::setGeminiApiKey,
-                        onSetAutoMerchantLookupEnabled = viewModel::setAutoMerchantLookupEnabled,
-                        onSetAiFeaturesEnabled = { viewModel.setAiFeaturesEnabled(it) },
-                        onSetAiWebSearchEnabled = { viewModel.setAiWebSearchEnabled(it) },
+                        onAppLockTurnedOn = { isAppUnlocked = true },
                         onRestartOnboarding = {
                             settingsInitialSubRoute = SettingsSubRoute.MAIN
                             overlayScreen = ActiveOverlayScreen.NONE
                             onboardingActive = true
                         },
-                        onSetLiveCaptureEnabled = viewModel::setLiveCaptureEnabled,
-                        onSetLiveCaptureBankAccount = viewModel::setLiveCaptureBankAccount,
-                        onSetTradeRepublicAccountId = viewModel::setTradeRepublicAccountId,
-                        onSetTradeRepublicReferenceAccountId = viewModel::setTradeRepublicReferenceAccountId,
-                        onLoadBudgetSuggestions = viewModel::loadBudgetSuggestions,
                         onAdoptBudgetSuggestionEditable = { sug ->
                             // Opens pre-filled editable Budget Dialog BEFORE saving!
                             suggestionForBudgetDialog = sug
                         },
-                        onRunInsuranceAndTariffCheck = viewModel::runContractAndInsuranceCheck,
-                        onCancelContractCheck = viewModel::cancelContractCheck,
                         onUploadContract = launchContractUpload,
-                        onSaveCategory = { existing, name, icon, color, isInc, period ->
-                            viewModel.saveCategory(existing, name, icon, color, isInc, period)
-                        },
-                        onDeleteCategoryAndReassign = viewModel::deleteCategoryAndReassign,
-                        onMoveCategoryOrder = viewModel::moveCategoryOrder,
-                        onSortCategoriesByUsage = viewModel::sortCategoriesByUsage,
-                        onSaveMerchantRule = viewModel::saveMerchantRule,
-                        onDeleteMerchantRule = viewModel::deleteMerchantRule,
-                        onApplyMerchantRuleToExisting = viewModel::applyMerchantRuleToExistingTransactions,
-                        onApplyAllMerchantRulesToExisting = viewModel::applyAllMerchantRulesToExistingTransactions,
-                        onSaveLifeProfile = viewModel::saveLifeProfile,
                         onExportCsv = { exportCsvLauncher.launch("FinTrack_Buchungen.csv") },
                         onExportJsonBackup = { exportJsonLauncher.launch("FinTrack_Backup.json") },
                         onRestoreJsonBackup = { restoreJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                        onCopyErrorLogs = {
-                            val formatted = viewModel.formatErrorLogsForClipboard()
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            val clip = ClipData.newPlainText("FinTrack Fehler-Protokoll", formatted).apply {
-                                // Keeps the text out of the clipboard preview and keyboard suggestions
-                                description.extras = android.os.PersistableBundle().apply {
-                                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
-                                }
-                            }
-                            clipboard?.setPrimaryClip(clip)
-                            viewModel.emitMessage("Fehler-Protokoll in Zwischenablage kopiert")
-                        },
-                        onRemoveErrorLog = viewModel::removeErrorLogEntry,
-                        onClearErrorLogs = viewModel::clearErrorLogs,
-                        onUnhideTransaction = viewModel::unhideTransaction,
-                        onRemoveDuplicateTransactions = viewModel::removeDuplicateTransactions,
-                        onDeleteTransactionsOnly = viewModel::deleteAllTransactionsOnly,
-                        onDeleteEverything = viewModel::deleteEverythingAndReset,
                         onResetAppCompletely = {
                             viewModel.resetAppCompletely()
                             settingsInitialSubRoute = SettingsSubRoute.MAIN
                             overlayScreen = ActiveOverlayScreen.NONE
-                        },
-                        bankState = bankState,
-                        bankActions = BankActions(
-                            onConfigure = viewModel::configureBankAccess,
-                            onLoadBanks = viewModel::loadBanks,
-                            onConnect = viewModel::startBankAuthorization,
-                            onFinish = viewModel::finishBankAuthorization,
-                            onAssign = viewModel::assignBankAccount,
-                            onFirstImport = viewModel::prepareFirstBankImport,
-                            onSync = { viewModel.syncBanks(SyncTrigger.MANUAL) },
-                            onDisconnect = viewModel::disconnectBank,
-                            onRemoveAccess = viewModel::removeBankAccess
-                        )
+                        }
                     )
                 }
 
@@ -779,105 +584,22 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                             contentWindowInsets = WindowInsets.safeDrawing,
                             snackbarHost = { SnackbarHost(snackbarHostState) },
                             topBar = {
-                                TopAppBar(
-                                    title = {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            if (selectedTab == 0) {
-                                                Image(
-                                                    painter = painterResource(R.drawable.ic_compass_logo),
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(26.dp)
-                                                )
-                                                Spacer(Modifier.width(8.dp))
-                                            }
-                                            Text(
-                                                text = activeTabObj.title,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    },
-                                    actions = {
-                                        AnimatedVisibility(
-                                            visible = selectedTab == 3 && txTopBarActions != null,
-                                            enter = fadeIn(),
-                                            exit = fadeOut()
-                                        ) {
-                                            val txActions = txTopBarActions ?: lastTxTopBarActions
-                                            if (txActions != null) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    IconButton(
-                                                        onClick = txActions.onFilter,
-                                                        modifier = Modifier.testTag("top_tx_filter_btn")
-                                                    ) {
-                                                        BadgedBox(
-                                                            badge = {
-                                                                if (txActions.activeFilterCount > 0) {
-                                                                    Badge { Text(txActions.activeFilterCount.toString()) }
-                                                                }
-                                                            }
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.FilterList,
-                                                                contentDescription = "Nach Konto und Kategorie filtern",
-                                                                tint = if (txActions.activeFilterCount > 0) {
-                                                                    MaterialTheme.colorScheme.primary
-                                                                } else {
-                                                                    LocalContentColor.current
-                                                                }
-                                                            )
-                                                        }
-                                                    }
-                                                    IconButton(
-                                                        onClick = txActions.onSearch,
-                                                        modifier = Modifier.testTag("top_tx_search_btn")
-                                                    ) {
-                                                        Icon(Icons.Rounded.Search, contentDescription = "Suchen")
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if (state.canUndo) {
-                                            IconButton(
-                                                onClick = { viewModel.undoLastAction() },
-                                                modifier = Modifier.testTag("top_undo_btn")
-                                            ) {
-                                                Icon(
-                                                    Icons.AutoMirrored.Rounded.Undo,
-                                                    contentDescription = "Rückgängig"
-                                                )
-                                            }
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                settingsInitialSubRoute = SettingsSubRoute.MAIN
-                                                overlayScreen = ActiveOverlayScreen.SETTINGS
-                                            },
-                                            modifier = Modifier.testTag("top_settings_btn")
-                                        ) {
-                                            Icon(Icons.Rounded.Settings, contentDescription = "Einstellungen")
-                                        }
+                                AppTopBar(
+                                    title = activeTabObj.title,
+                                    selectedTab = selectedTab,
+                                    txTopBarActions = txTopBarActions,
+                                    lastTxTopBarActions = lastTxTopBarActions,
+                                    canUndo = state.canUndo,
+                                    onUndo = { viewModel.undoLastAction() },
+                                    onOpenSettings = {
+                                        settingsInitialSubRoute = SettingsSubRoute.MAIN
+                                        overlayScreen = ActiveOverlayScreen.SETTINGS
                                     }
                                 )
                             },
                             bottomBar = {
                                 if (!useRail) {
-                                    NavigationBar {
-                                        mainTabs.forEach { tab ->
-                                            val isSelected = selectedTab == tab.index
-                                            NavigationBarItem(
-                                                selected = isSelected,
-                                                onClick = { selectedTab = tab.index },
-                                                icon = {
-                                                    Icon(
-                                                        imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                                        contentDescription = tab.label
-                                                    )
-                                                },
-                                                label = { Text(tab.label, maxLines = 1) },
-                                                modifier = Modifier.testTag(tab.testTag)
-                                            )
-                                        }
-                                    }
+                                    AppNavigationBar(selectedTab = selectedTab, onSelectTab = { selectedTab = it })
                                 }
                             }
                         ) { innerPadding ->
@@ -887,23 +609,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                                     .padding(innerPadding)
                             ) {
                                 if (useRail) {
-                                    NavigationRail {
-                                        mainTabs.forEach { tab ->
-                                            val isSelected = selectedTab == tab.index
-                                            NavigationRailItem(
-                                                selected = isSelected,
-                                                onClick = { selectedTab = tab.index },
-                                                icon = {
-                                                    Icon(
-                                                        imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                                        contentDescription = tab.label
-                                                    )
-                                                },
-                                                label = { Text(tab.label) },
-                                                modifier = Modifier.testTag(tab.testTag)
-                                            )
-                                        }
-                                    }
+                                    AppNavigationRail(selectedTab = selectedTab, onSelectTab = { selectedTab = it })
                                 }
 
                                 Box(modifier = Modifier.weight(1f)) {
@@ -1037,10 +743,14 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
             }
 
             if (showNewTransactionDialog || editingTransaction != null) {
-                TransactionEditDialog(
-                    existing = editingTransaction,
-                    prefillFromReceipt = receiptPrefillForEditor,
-                    refundPrefillFor = refundPrefillTx.takeIf { editingTransaction == null },
+                TransactionEditorHost(
+                    state = state,
+                    aiState = aiState,
+                    viewModel = viewModel,
+                    editingTransaction = editingTransaction,
+                    receiptPrefill = receiptPrefillForEditor,
+                    refundPrefillTx = refundPrefillTx,
+                    newlyCreatedCategoryId = pendingNewCategoryId,
                     onCreateRefundFor = { expense ->
                         viewModel.clearMerchantAiSuggestion()
                         editingTransactionId = null
@@ -1048,359 +758,71 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                         refundPrefillTxId = expense.id
                         showNewTransactionDialog = true
                     },
-                    defaultYearMonth = state.selectedYearMonth,
-                    accounts = state.accounts.map { it.account },
-                    categories = state.categories,
-                    fixedExpenseItems = state.fixedExpenseItems,
-                    fixedIncomeItems = state.fixedIncomeItems,
-                    savingsGoals = state.savingsGoals,
-                    allTransactions = state.allTransactions,
-                    aiState = aiState,
-                    onAutoCategorize = viewModel::categorizeMerchantWithAi,
-                    onClearAiSuggestion = viewModel::clearMerchantAiSuggestion,
-                    aiEnabled = state.settings.aiFeaturesEnabled,
-                    webSearchEnabled = state.settings.aiWebSearchEnabled,
                     onOpenQuickAddCategory = { isInc -> quickCategoryIsIncome = isInc },
-                    newlyCreatedCategoryId = pendingNewCategoryId,
                     onConsumeNewlyCreatedCategory = { pendingNewCategoryId = null },
-                    onDismiss = {
+                    onClose = {
                         showNewTransactionDialog = false
                         editingTransactionId = null
                         receiptPrefillForEditor = null
                         refundPrefillTxId = null
                         pendingNewCategoryId = null
                     },
-                    onHide = { tx ->
-                        viewModel.hideTransaction(tx)
+                    onRemoved = {
                         editingTransactionId = null
                         showNewTransactionDialog = false
                         pendingNewCategoryId = null
-                    },
-                    onDelete = { tx ->
-                        viewModel.deleteTransaction(tx)
-                        editingTransactionId = null
-                        showNewTransactionDialog = false
-                        pendingNewCategoryId = null
-                    },
-                    onDeleteWithSplitParts = { tx ->
-                        viewModel.deleteTransactionWithSplitParts(tx)
-                        editingTransactionId = null
-                        showNewTransactionDialog = false
-                        pendingNewCategoryId = null
-                    },
-                    onSave = { merchant, rawPurpose, cents, type, ym, day, accId, catId, allocMode, spreadCount, incScope, fixId, remRule, fixAdj, newFixTitle, linkedRefundTxId, refundTargetYm, applyFixedRuleToAll, spreadStartYm, savingsGoalId, transferAccountId, isManualCashDeposit, splitSpec, linkedCostExpenseIds ->
-                        viewModel.saveTransaction(
-                            existing = editingTransaction,
-                            merchantInput = merchant,
-                            rawPurpose = rawPurpose,
-                            amountCents = cents,
-                            type = type,
-                            yearMonth = ym,
-                            dayOfMonth = day,
-                            accountId = accId,
-                            categoryId = catId,
-                            allocationMode = allocMode,
-                            spreadMonthsCount = spreadCount,
-                            incomeAllocationScope = incScope,
-                            fixedItemId = fixId,
-                            rememberMerchantRule = remRule,
-                            fixedItemAdjustmentCents = fixAdj,
-                            createNewFixedItemTitle = newFixTitle,
-                            linkedRefundTxId = linkedRefundTxId,
-                            refundTargetYearMonth = refundTargetYm,
-                            applyFixedRuleToAll = applyFixedRuleToAll,
-                            spreadStartYearMonth = spreadStartYm,
-                            savingsGoalId = savingsGoalId,
-                            transferAccountId = transferAccountId,
-                            isManualCashDeposit = isManualCashDeposit,
-                            splitSpec = splitSpec,
-                            linkedCostExpenseIds = linkedCostExpenseIds
-                        )
-                        showNewTransactionDialog = false
-                        editingTransactionId = null
-                        receiptPrefillForEditor = null
-                        refundPrefillTxId = null
-                        pendingNewCategoryId = null
                     }
                 )
             }
 
-            val singleSuggestionForDialog = suggestionForBudgetDialog?.takeUnless { it.isReallocation }
-            val reallocationSuggestionForDialog = suggestionForBudgetDialog?.takeIf { it.isReallocation }
+            BudgetDialogs(
+                state = state,
+                viewModel = viewModel,
+                suggestionForBudgetDialog = suggestionForBudgetDialog,
+                editingBudget = editingBudget,
+                newBudgetPeriod = newBudgetPeriod,
+                showAllocateFreeYearDialog = showAllocateFreeYearDialog,
+                showMonthEndSavingsDialog = showMonthEndSavingsDialog,
+                onClearSuggestion = { suggestionForBudgetDialog = null },
+                onClearEditingBudget = { editingBudget = null },
+                onClearNewBudgetPeriod = { newBudgetPeriod = null },
+                onCloseAllocateFreeYear = { showAllocateFreeYearDialog = false },
+                onCloseMonthEndSavings = { showMonthEndSavingsDialog = false }
+            )
 
-            if (reallocationSuggestionForDialog != null) {
-                val sug = reallocationSuggestionForDialog
-                val allExistingBudgets = (state.monthlyBudgets + state.annualBudgets).map { it.budget }
-                fun findCat(raw: String) = state.categories.firstOrNull {
-                    !it.isIncome && it.name.trim().equals(raw.trim(), ignoreCase = true)
-                } ?: state.categories.firstOrNull {
-                    !it.isIncome && raw.isNotBlank() && (
-                        it.name.contains(raw.trim(), ignoreCase = true) ||
-                            raw.trim().contains(it.name, ignoreCase = true)
-                        )
-                }
-                val reduceCat = findCat(sug.reduceCategoryName)
-                val targetCat = findCat(sug.categoryName)
-                val reduceBudget = reduceCat?.let { rc ->
-                    allExistingBudgets.firstOrNull { it.categoryId == rc.id && it.period == sug.period }
-                }
-                val existingTargetBudget = targetCat?.let { tc ->
-                    allExistingBudgets.firstOrNull { it.categoryId == tc.id && it.period == sug.period }
-                }
-                if (reduceBudget != null && targetCat != null) {
-                    val monthlyHeadroom = (
-                        state.overview.totalMonthlyIncomeCents -
-                            state.overview.fixedExpensesCents -
-                            state.monthlyBudgets.sumOf { it.budget.limitCents }
-                        ).coerceAtLeast(0L)
-                    val maxNetIncrease = if (sug.period == BudgetPeriod.ANNUAL) {
-                        state.freeYearMoneyCents.coerceAtLeast(0L) + monthlyHeadroom * 12L
-                    } else {
-                        monthlyHeadroom
-                    }
-                    BudgetReallocationDialog(
-                        reduceBudget = reduceBudget,
-                        suggestedReduceLimitCents = sug.reduceToLimitCents,
-                        targetBudgetName = existingTargetBudget?.name ?: targetCat.name,
-                        existingTargetLimitCents = existingTargetBudget?.limitCents,
-                        suggestedTargetLimitCents = sug.suggestedLimitCents,
-                        period = sug.period,
-                        reason = sug.reason,
-                        maxAllowedNetIncreaseCents = maxNetIncrease,
-                        onDismiss = { suggestionForBudgetDialog = null },
-                        onConfirm = { newReduceCents, newTargetCents ->
-                            viewModel.saveBudgetReallocation(
-                                reduceBudget = reduceBudget,
-                                newReduceLimitCents = newReduceCents,
-                                increaseCategoryId = targetCat.id,
-                                newIncreaseLimitCents = newTargetCents,
-                                period = sug.period
-                            )
-                            suggestionForBudgetDialog = null
-                        }
-                    )
-                } else {
-                    suggestionForBudgetDialog = null
-                }
-            }
+            FixedItemDialogHost(
+                state = state,
+                aiState = aiState,
+                viewModel = viewModel,
+                editingFixedItem = editingFixedItem,
+                newFixedItemType = newFixedItemType,
+                onClearEditingFixedItem = { editingFixedItem = null },
+                onClearNewFixedItemType = { newFixedItemType = null }
+            )
 
-            if (editingBudget != null || newBudgetPeriod != null || singleSuggestionForDialog != null) {
-                val sug = singleSuggestionForDialog
-                val allExistingBudgets = (state.monthlyBudgets + state.annualBudgets).map { it.budget }
-                val matchedCat = sug?.let { s ->
-                    val needle = s.categoryName.trim()
-                    state.categories.firstOrNull { it.name.trim().equals(needle, ignoreCase = true) }
-                        ?: state.categories.firstOrNull {
-                            needle.isNotBlank() && (
-                                it.name.contains(needle, ignoreCase = true) ||
-                                    needle.contains(it.name, ignoreCase = true)
-                                )
-                        }
-                }
-                val targetPeriod = editingBudget?.period ?: sug?.period ?: newBudgetPeriod ?: BudgetPeriod.MONTHLY
-                val existingForSuggestion = if (editingBudget == null && sug != null && matchedCat != null) {
-                    allExistingBudgets.firstOrNull { it.categoryId == matchedCat.id && it.period == targetPeriod }
-                } else null
-                val targetBudgetForAllocations = editingBudget ?: existingForSuggestion
-                val activeBudgetAllocations = targetBudgetForAllocations?.let { b ->
-                    state.budgetAllocations.filter { FinanceCalculator.allocationAppliesTo(it, b, state.selectedYearMonth) }
-                }.orEmpty()
-                BudgetEditDialog(
-                    existing = editingBudget,
-                    initialName = editingBudget?.name
-                        ?: existingForSuggestion?.name
-                        ?: matchedCat?.name
-                        ?: sug?.title.orEmpty(),
-                    initialLimitCents = editingBudget?.limitCents ?: sug?.suggestedLimitCents ?: 0L,
-                    initialPeriod = targetPeriod,
-                    initialCategoryId = editingBudget?.categoryId ?: matchedCat?.id,
-                    initialIconKey = editingBudget?.iconKey ?: existingForSuggestion?.iconKey,
-                    initialColorHex = editingBudget?.colorHex ?: existingForSuggestion?.colorHex,
-                    categories = state.categories,
-                    otherBudgets = allExistingBudgets,
-                    activeAllocations = activeBudgetAllocations,
-                    onRemoveAllocation = viewModel::removeBudgetAllocation,
-                    onDismiss = {
-                        editingBudget = null
-                        newBudgetPeriod = null
-                        suggestionForBudgetDialog = null
-                    },
-                    onDelete = { b ->
-                        viewModel.deleteBudget(b)
-                        editingBudget = null
-                    },
-                    onSave = { name, catId, limit, period, icon, color ->
-                        viewModel.saveBudget(editingBudget, name, catId, limit, period, icon, color)
-                        editingBudget = null
-                        newBudgetPeriod = null
-                        suggestionForBudgetDialog = null
-                    }
-                )
-            }
+            AccountDialogHost(
+                state = state,
+                viewModel = viewModel,
+                editingAccount = editingAccount,
+                showNewAccountDialog = showNewAccountDialog,
+                onClearEditingAccount = { editingAccount = null },
+                onCloseNewAccount = { showNewAccountDialog = false }
+            )
 
-            if (showAllocateFreeYearDialog) {
-                val allBudgets = (state.monthlyBudgets + state.annualBudgets).map { it.budget }
-                AllocateFreeYearMoneyDialog(
-                    freeYearMoneyCents = state.freeYearMoneyCents,
-                    budgets = allBudgets,
-                    onDismiss = { showAllocateFreeYearDialog = false },
-                    onConfirm = { targetBudget, partCents ->
-                        viewModel.allocateFreeYearMoneyToBudget(targetBudget, partCents)
-                        showAllocateFreeYearDialog = false
-                    }
-                )
-            }
+            SavingsGoalDialogHost(
+                viewModel = viewModel,
+                editingSavingsGoal = editingSavingsGoal,
+                showNewSavingsGoalDialog = showNewSavingsGoalDialog,
+                onClearEditingSavingsGoal = { editingSavingsGoal = null },
+                onCloseNewSavingsGoal = { showNewSavingsGoalDialog = false }
+            )
 
-            if (showMonthEndSavingsDialog) {
-                MonthEndSavingsDialog(
-                    yearMonth = state.selectedYearMonth,
-                    currentAvailableCents = state.overview.availableCents,
-                    existingSavedCents = state.currentMonthSavingsEntry?.savedCents ?: 0L,
-                    hasExistingEntry = state.currentMonthSavingsEntry != null,
-                    existingGoalId = state.currentMonthSavingsEntry?.targetGoalId,
-                    savingsGoalsEnabled = state.settings.savingsGoalsEnabled,
-                    savingsGoals = state.savingsGoals,
-                    onDismiss = { showMonthEndSavingsDialog = false },
-                    onConfirm = { savedCents, goalId ->
-                        viewModel.saveMonthlySavingsDecision(state.selectedYearMonth, savedCents, goalId)
-                        showMonthEndSavingsDialog = false
-                    }
-                )
-            }
-
-            val uploadedContract = aiState.uploadedContractAnalysis
-            if (editingFixedItem != null || newFixedItemType != null || uploadedContract != null) {
-                FixedItemEditDialog(
-                    existing = editingFixedItem,
-                    initialType = editingFixedItem?.type ?: newFixedItemType ?: FixedItemType.EXPENSE,
-                    prefillFromContract = if (editingFixedItem == null) uploadedContract else null,
-                    categories = state.categories,
-                    accounts = state.accounts.map { it.account },
-                    onDismiss = {
-                        editingFixedItem = null
-                        newFixedItemType = null
-                        if (uploadedContract != null) viewModel.clearUploadedContractAnalysis()
-                    },
-                    onDelete = { item ->
-                        viewModel.deleteFixedItem(item)
-                        editingFixedItem = null
-                    },
-                    onSave = { title, type, cents, interval, day, catId, accId, isContract, provider, noticeDays, noticeMonths, endDate, startInput,
-                        tariffDetails, switchDisadvantages, isBestTariff ->
-                        if (editingFixedItem == null && uploadedContract != null) {
-                            viewModel.saveUploadedContractAsFixedItem(
-                                analysis = uploadedContract,
-                                title = title,
-                                type = type,
-                                amountCents = cents,
-                                interval = interval,
-                                dayOfMonth = day,
-                                categoryId = catId,
-                                accountId = accId,
-                                isContract = isContract,
-                                providerName = provider,
-                                cancellationNoticeDays = noticeDays,
-                                cancellationNoticeMonths = noticeMonths,
-                                contractEndDate = endDate,
-                                startYearMonthInput = startInput,
-                                tariffDetails = tariffDetails,
-                                switchDisadvantages = switchDisadvantages,
-                                isBestTariff = isBestTariff
-                            )
-                        } else {
-                            viewModel.saveFixedItem(
-                                existing = editingFixedItem,
-                                title = title,
-                                type = type,
-                                amountCents = cents,
-                                interval = interval,
-                                dayOfMonth = day,
-                                categoryId = catId,
-                                accountId = accId,
-                                isContract = isContract,
-                                providerName = provider,
-                                cancellationNoticeDays = noticeDays,
-                                cancellationNoticeMonths = noticeMonths,
-                                contractEndDate = endDate,
-                                startYearMonthInput = startInput,
-                                tariffDetails = tariffDetails,
-                                switchDisadvantages = switchDisadvantages,
-                                isBestTariff = isBestTariff
-                            )
-                        }
-                        editingFixedItem = null
-                        newFixedItemType = null
-                    }
-                )
-            }
-
-            if (editingAccount != null || showNewAccountDialog) {
-                val accountForDialog = editingAccount
-                val currentBalanceCents = accountForDialog?.let { acc ->
-                    state.accounts.firstOrNull { it.account.id == acc.id }?.balanceCents ?: acc.initialBalanceCents
-                } ?: 0L
-                AccountEditDialog(
-                    existing = accountForDialog,
-                    currentBalanceCents = currentBalanceCents,
-                    otherAccounts = state.accounts.map { it.account }.filter { it.id != accountForDialog?.id },
-                    linkedBookingsCount = accountForDialog?.let { acc ->
-                        (state.allTransactions + state.hiddenTransactions)
-                            .count { it.accountId == acc.id || it.transferAccountId == acc.id }
-                    } ?: 0,
-                    onDismiss = {
-                        editingAccount = null
-                        showNewAccountDialog = false
-                    },
-                    onDelete = { acc, moveToId ->
-                        viewModel.deleteAccount(acc, moveToId)
-                        editingAccount = null
-                    },
-                    onSave = { name, type, targetBalanceCents, icon, color ->
-                        viewModel.saveAccount(editingAccount, name, type, targetBalanceCents, icon, color)
-                        editingAccount = null
-                        showNewAccountDialog = false
-                    }
-                )
-            }
-
-            if (editingSavingsGoal != null || showNewSavingsGoalDialog) {
-                SavingsGoalEditDialog(
-                    existing = editingSavingsGoal,
-                    onDismiss = {
-                        editingSavingsGoal = null
-                        showNewSavingsGoalDialog = false
-                    },
-                    onDelete = { g ->
-                        viewModel.deleteSavingsGoal(g)
-                        editingSavingsGoal = null
-                    },
-                    onSave = { name, target, current, icon, color ->
-                        viewModel.saveSavingsGoal(editingSavingsGoal, name, target, current, icon, color)
-                        editingSavingsGoal = null
-                        showNewSavingsGoalDialog = false
-                    }
-                )
-            }
-
-            insuranceForAdoptDialog?.let { ins ->
-                InsuranceAdoptDialog(
-                    insurance = ins,
-                    fixedExpenseItems = state.fixedExpenseItems,
-                    onDismiss = { insuranceForAdoptDialog = null },
-                    onAdoptAsNew = { cents, interval, provider ->
-                        viewModel.adoptInsuranceAsFixedItem(ins, cents, interval, provider)
-                        insuranceForAdoptDialog = null
-                    },
-                    onLinkExisting = { fixId ->
-                        viewModel.linkInsuranceToFixedItem(ins, fixId)
-                        insuranceForAdoptDialog = null
-                    },
-                    onMarkNotNeeded = {
-                        viewModel.updateInsuranceStatus(ins, InsuranceStatus.NOT_NEEDED)
-                        insuranceForAdoptDialog = null
-                    }
-                )
-            }
+            InsuranceAdoptDialogHost(
+                state = state,
+                viewModel = viewModel,
+                insuranceForAdoptDialog = insuranceForAdoptDialog,
+                onClose = { insuranceForAdoptDialog = null }
+            )
 
             quickCategoryIsIncome?.let { isInc ->
                 QuickCategoryDialog(
@@ -1418,34 +840,17 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                 )
             }
 
-            if (showCsvImportDialog || aiState.isParsingCsv || aiState.csvPreview != null) {
-                CsvImportDialog(
-                    title = if (aiState.isBankPreview) "Erste Buchungen prüfen" else "CSV importieren",
-                    accounts = state.accounts.map { it.account },
-                    categories = state.categories,
-                    existingTransactions = state.allTransactions,
-                    fixedItems = state.fixedIncomeItems + state.fixedExpenseItems,
-                    preview = aiState.csvPreview,
-                    aiState = aiState,
-                    onPickCsvFile = { acc ->
-                        csvTargetAccountId = acc.id
-                        csvFilePickerLauncher.launch(arrayOf("*/*"))
-                    },
-                    onToggleItem = viewModel::toggleCsvPreviewItemSelected,
-                    onSetAllSelected = viewModel::setAllCsvPreviewItemsSelected,
-                    onUpdateItemCategory = viewModel::updateCsvPreviewItemCategory,
-                    onUpdateItemDetails = viewModel::updateCsvPreviewItemDetails,
-                    onSkipWebLookup = viewModel::cancelCsvWebLookup,
-                    onCommitImport = { items, remRules ->
-                        viewModel.commitCsvImport(items, remRules)
-                        showCsvImportDialog = false
-                    },
-                    onDismiss = {
-                        viewModel.clearCsvPreview()
-                        showCsvImportDialog = false
-                    }
-                )
-            }
+            CsvImportDialogHost(
+                state = state,
+                aiState = aiState,
+                viewModel = viewModel,
+                showCsvImportDialog = showCsvImportDialog,
+                onPickCsvFile = { acc ->
+                    csvTargetAccountId = acc.id
+                    csvFilePickerLauncher.launch(arrayOf("*/*"))
+                },
+                onClose = { showCsvImportDialog = false }
+            )
 
             if (showReceiptScanDialog) {
                 ReceiptScanDialog(
@@ -1473,93 +878,14 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                 )
             }
 
-            iouSplitTx?.let { targetTx ->
-                val existingShares = state.iouShares.filter { it.expenseTransactionId == targetTx.id }
-                IouSplitDialog(
-                    transaction = targetTx,
-                    existingShares = existingShares,
-                    onSaveShares = { inputs ->
-                        viewModel.saveIouSharesForExpense(targetTx, inputs)
-                        iouSplitTx = null
-                    },
-                    onDismiss = { iouSplitTx = null }
-                )
-            }
-
-            iouSettleItem?.let { targetItem ->
-                val candidateIncomes = IouMatcher.eligibleRepaymentTransactions(
-                    share = targetItem.share,
-                    expenseTx = targetItem.expenseTx,
-                    allTransactions = state.allTransactions,
-                    allIouShares = state.iouShares
-                )
-                val hasCashAccount = CashDepositMatcher.findCashAccount(state.accounts.map { it.account }) != null
-                IouSettleDialog(
-                    openItem = targetItem,
-                    candidateIncomes = candidateIncomes,
-                    hasCashAccount = hasCashAccount,
-                    onSettleDirect = { creditCash ->
-                        viewModel.settleIouShareDirect(targetItem.share, creditCash)
-                        iouSettleItem = null
-                    },
-                    onSettleWithIncome = { incTx ->
-                        viewModel.settleIouShareWithTransaction(targetItem.share, incTx)
-                        iouSettleItem = null
-                    },
-                    onDismiss = { iouSettleItem = null }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AppLockGateScreen(
-    errorMessage: String?,
-    onUnlockClick: () -> Unit
-) {
-    val ext = LocalFinanceColors.current
-    Surface(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("app_lock_screen"),
-        color = MaterialTheme.colorScheme.background
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(32.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ic_compass_logo),
-                contentDescription = null,
-                modifier = Modifier.size(64.dp)
+            IouDialogs(
+                state = state,
+                viewModel = viewModel,
+                iouSplitTx = iouSplitTx,
+                iouSettleItem = iouSettleItem,
+                onCloseIouSplit = { iouSplitTx = null },
+                onCloseIouSettle = { iouSettleItem = null }
             )
-            Spacer(Modifier.height(10.dp))
-            Icon(
-                imageVector = Icons.Rounded.Lock,
-                contentDescription = "Gesperrt",
-                tint = ext.accentText,
-                modifier = Modifier.size(28.dp)
-            )
-            Spacer(Modifier.height(16.dp))
-            Text("FinTrack ist geschützt", style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "Entsperre deine lokalen Finanzdaten per Biometrie oder Geräte-PIN.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (!errorMessage.isNullOrBlank()) {
-                Spacer(Modifier.height(10.dp))
-                Text(errorMessage, style = MaterialTheme.typography.bodySmall, color = ext.negative)
-            }
-            Spacer(Modifier.height(24.dp))
-            Button(onClick = onUnlockClick, modifier = Modifier.testTag("unlock_app_btn")) {
-                Text("Entsperren")
-            }
         }
     }
 }
@@ -1574,115 +900,4 @@ private tailrec fun android.content.Context.findActivity(): Activity? = when (th
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
-}
-
-/** Creates an empty cache file for a camera photo and returns its FileProvider content URI. */
-private fun createReceiptCaptureUri(context: android.content.Context): Uri {
-    val dir = java.io.File(context.cacheDir, "receipts").apply { mkdirs() }
-    // Clean up leftovers from cancelled/crashed captures
-    dir.listFiles()?.forEach { runCatching { it.delete() } }
-    val file = java.io.File.createTempFile("receipt_", ".jpg", dir)
-    return androidx.core.content.FileProvider.getUriForFile(context, receiptFileProviderAuthority(context), file)
-}
-
-/** Must match android:authorities in the manifest exactly – authorities are case-sensitive. */
-internal fun receiptFileProviderAuthority(context: android.content.Context): String =
-    "${context.packageName}.fileProvider"
-
-/** Max edge length when decoding gallery photos – the AI scan downsizes to 1280 px anyway. */
-private const val MAX_DECODE_EDGE_PX = 2048
-
-private fun decodeUriToBitmap(context: android.content.Context, uri: Uri): Bitmap? {
-    // Decode already downsampled: a full-resolution 50+ MP photo would need hundreds of MB and crash with OOM.
-    return runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val source = ImageDecoder.createSource(context.contentResolver, uri)
-            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                decoder.isMutableRequired = true
-                val w = info.size.width
-                val h = info.size.height
-                val longest = maxOf(w, h)
-                if (longest > MAX_DECODE_EDGE_PX) {
-                    val scale = MAX_DECODE_EDGE_PX.toFloat() / longest
-                    decoder.setTargetSize((w * scale).toInt().coerceAtLeast(1), (h * scale).toInt().coerceAtLeast(1))
-                }
-            }
-        } else {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            var sample = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_DECODE_EDGE_PX) sample *= 2
-            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, opts)
-            }
-        }
-    }.getOrNull()
-}
-
-private fun readUriTextWithFallbackCharset(context: android.content.Context, uri: Uri): String? {
-    return runCatching {
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-        if (bytes.size >= 2) {
-            val b0 = bytes[0].toInt() and 0xFF
-            val b1 = bytes[1].toInt() and 0xFF
-            // UTF-16 LE BOM (FF FE)
-            if (b0 == 0xFF && b1 == 0xFE) {
-                return@runCatching String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
-            }
-            // UTF-16 BE BOM (FE FF)
-            if (b0 == 0xFE && b1 == 0xFF) {
-                return@runCatching String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
-            }
-        }
-        if (bytes.size >= 3) {
-            val b0 = bytes[0].toInt() and 0xFF
-            val b1 = bytes[1].toInt() and 0xFF
-            val b2 = bytes[2].toInt() and 0xFF
-            if (b0 == 0xEF && b1 == 0xBB && b2 == 0xBF) {
-                return@runCatching String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
-            }
-        }
-        val utf8 = String(bytes, Charsets.UTF_8)
-        // German Commerzbank exports often use Windows-1252 / ISO-8859-1 (umlauts & €)
-        if (utf8.contains("\uFFFD")) {
-            val cp1252 = runCatching { java.nio.charset.Charset.forName("windows-1252") }
-                .getOrDefault(Charsets.ISO_8859_1)
-            String(bytes, cp1252)
-        } else {
-            utf8
-        }
-    }.getOrNull()
-}
-
-private fun readDocumentBytesAndMeta(
-    context: android.content.Context,
-    uri: Uri
-): Triple<ByteArray, String, String>? {
-    return runCatching {
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-        val mime = context.contentResolver.getType(uri) ?: "application/pdf"
-        var displayName = "Vertrag"
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) {
-                    displayName = cursor.getString(idx) ?: displayName
-                }
-            }
-        }
-        Triple(bytes, mime, displayName)
-    }.getOrNull()
-}
-
-private fun writeTextToUri(context: android.content.Context, uri: Uri, content: String): Boolean {
-    // "wt" = write + truncate: with plain "w" some document providers keep the old file length, so overwriting
-    // a larger existing backup left trailing garbage behind and produced a corrupt JSON file.
-    return runCatching {
-        val os = runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
-            ?: context.contentResolver.openOutputStream(uri, "w")
-            ?: return false
-        os.use { it.write(content.toByteArray(Charsets.UTF_8)) }
-        true
-    }.getOrDefault(false)
 }
