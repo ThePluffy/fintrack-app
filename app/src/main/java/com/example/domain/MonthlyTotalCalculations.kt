@@ -1,0 +1,255 @@
+package com.example.domain
+
+import com.example.data.model.BillingInterval
+import com.example.data.model.BudgetEntity
+import com.example.data.model.BudgetPeriod
+import com.example.data.model.CategoryEntity
+import com.example.data.model.FixedItemEntity
+import com.example.data.model.FixedItemType
+import com.example.data.model.IncomeAllocationScope
+import com.example.data.model.IouShareEntity
+import com.example.data.model.TransactionEntity
+import com.example.data.model.TransactionType
+import kotlin.math.min
+
+/**
+ * Totals of one month: fixed income and fixed costs per Fixposten (real bookings replace the plan) and the net
+ * variable income/expense per category. Layer 5 of [FinanceCalculator].
+ */
+sealed class MonthlyTotalCalculations : AccountBalanceCalculations() {
+
+    protected data class CategoryPeriodNet(
+        val categoryId: Long?,
+        val grossExpenseCents: Long,
+        val refundCents: Long,
+        val variableIncomeCents: Long
+    ) {
+        val offsetByRefundCents: Long get() = min(grossExpenseCents, refundCents)
+        val remainingExpAfterRefundCents: Long get() = grossExpenseCents - offsetByRefundCents
+        val excessRefundCents: Long get() = refundCents - offsetByRefundCents
+        val offsetByIncomeCents: Long
+            get() = if (categoryId == null) 0L else min(remainingExpAfterRefundCents, variableIncomeCents)
+        val netExpenseCents: Long get() = remainingExpAfterRefundCents - offsetByIncomeCents
+        val netIncomeCents: Long get() = variableIncomeCents - offsetByIncomeCents
+    }
+
+    /**
+     * Categories whose variable bookings belong to the annual pool rather than the monthly budget
+     * (either marked as ANNUAL on the category itself or linked to an ANNUAL budget without a MONTHLY budget).
+     */
+    protected fun annualScopedCategoryIds(
+        categories: List<CategoryEntity>,
+        budgets: List<BudgetEntity> = emptyList()
+    ): Set<Long> {
+        val monthlyBudgetCatIds = budgets
+            .filter { it.period == BudgetPeriod.MONTHLY }
+            .map { it.categoryId }
+            .toSet()
+        val fromCategories = categories
+            .filter { it.budgetPeriod == BudgetPeriod.ANNUAL }
+            .map { it.id }
+            .toSet()
+        val fromAnnualBudgets = budgets
+            .filter { it.period == BudgetPeriod.ANNUAL }
+            .map { it.categoryId }
+            .toSet()
+        return (fromCategories + fromAnnualBudgets) - monthlyBudgetCatIds
+    }
+
+    /**
+     * Computes net income and net expense per category for all MONTHLY-scoped variable (non-fixed)
+     * transactions in [yearMonth]. Opposite bookings sharing the same category automatically offset
+     * each other (e.g. +50 EUR sale and -5.49 EUR shipping -> +44.51 EUR net income, 0 EUR expense)
+     * without double counting.
+     */
+    protected fun computeMonthlyVariableCategoryNets(
+        yearMonth: String,
+        transactions: List<TransactionEntity>,
+        categories: List<CategoryEntity>,
+        budgets: List<BudgetEntity>,
+        iouShares: List<IouShareEntity> = emptyList()
+    ): Map<Long?, CategoryPeriodNet> {
+        val annualCatIds = annualScopedCategoryIds(categories, budgets)
+        val (frontedByExp, repaidByInc) = buildExclusionMaps(iouShares, transactions)
+        val expByCat = mutableMapOf<Long?, Long>()
+        val refByCat = mutableMapOf<Long?, Long>()
+        val incByCat = mutableMapOf<Long?, Long>()
+        val keys = mutableSetOf<Long?>()
+        val refundShares = buildRefundShares(transactions)
+
+        for (tx in transactions) {
+            if (tx.isHidden) continue
+            if (tx.fixedItemId != null) continue
+            val catId = tx.categoryId
+            if (tx.type == TransactionType.REFUND) {
+                // What was refunded beyond the linked expense is plain variable income of the month –
+                // kept without category so it isn't netted against the category's expenses again
+                val excess = refundExcessForMonth(tx, yearMonth, refundShareOf(tx, refundShares))
+                if (excess > 0L) {
+                    keys.add(null)
+                    incByCat[null] = (incByCat[null] ?: 0L) + excess
+                }
+            }
+            if (catId != null && catId in annualCatIds) continue
+
+            when (tx.type) {
+                TransactionType.EXPENSE -> {
+                    val impact = expenseImpactForMonth(tx, yearMonth, frontedByExp[tx.id] ?: 0L)
+                    if (impact > 0L) {
+                        keys.add(catId)
+                        expByCat[catId] = (expByCat[catId] ?: 0L) + impact
+                    }
+                }
+                TransactionType.REFUND -> {
+                    val impact = refundImpactForMonth(tx, yearMonth, refundShareOf(tx, refundShares))
+                    if (impact > 0L) {
+                        keys.add(catId)
+                        refByCat[catId] = (refByCat[catId] ?: 0L) + impact
+                    }
+                }
+                TransactionType.INCOME -> {
+                    val ownInc = incomeImpactForMonth(tx, yearMonth, repaidByInc[tx.id] ?: 0L)
+                    if (tx.incomeAllocationScope != IncomeAllocationScope.ANNUAL &&
+                        !isAssignedToSavingsGoal(tx) &&
+                        ownInc > 0L
+                    ) {
+                        keys.add(catId)
+                        incByCat[catId] = (incByCat[catId] ?: 0L) + ownInc
+                    }
+                }
+            }
+        }
+
+        return keys.associateWith { catId ->
+            CategoryPeriodNet(
+                categoryId = catId,
+                grossExpenseCents = expByCat[catId] ?: 0L,
+                refundCents = refByCat[catId] ?: 0L,
+                variableIncomeCents = incByCat[catId] ?: 0L
+            )
+        }
+    }
+
+    /**
+     * Fixposten whose auto-booking the user removed in [yearMonth]: nothing is due in that month, so the planned value
+     * must not be counted either. Only works with the hidden bookings included in [transactions].
+     */
+    private fun dismissedFixedIds(yearMonth: String, type: String, transactions: List<TransactionEntity>): Set<Long> =
+        transactions
+            .filter { it.isHidden && it.isAutoGeneratedFixed && it.yearMonth == yearMonth && it.type == type }
+            .mapNotNull { it.fixedItemId }
+            .toSet()
+
+    /**
+     * Computes monthly fixed income per Fixposten: if a real booking (or edited auto-booking) is linked
+     * to a fixed income in [yearMonth], its actual amount replaces the planned monthly equivalent
+     * (whether lower OR higher). Unbooked fixed incomes use their planned value unless dismissed.
+     */
+    fun computeMonthlyFixedIncomeCents(
+        yearMonth: String,
+        fixedItems: List<FixedItemEntity>,
+        transactions: List<TransactionEntity>
+    ): Long {
+        val activeFixedIncomes = fixedItems.filter { it.type == FixedItemType.INCOME && isFixedItemActiveInMonth(it, yearMonth) }
+        val activeIds = activeFixedIncomes.map { it.id }.toSet()
+
+        val linkedIncomes = transactions.filter {
+            !it.isHidden && it.type == TransactionType.INCOME && it.fixedItemId != null
+        }
+        val linkedByFixedId = linkedIncomes.groupBy { it.fixedItemId!! }
+        val dismissedIds = dismissedFixedIds(yearMonth, TransactionType.INCOME, transactions)
+
+        var resolvedFixedIncome = 0L
+        for (fixed in activeFixedIncomes) {
+            val monthsCovered = BillingInterval.monthsCovered(fixed.interval)
+            val (autoTxs, realTxs) = linkedByFixedId[fixed.id].orEmpty().partition { it.isAutoGeneratedFixed }
+            // A back payment spread over several months is the real payment of each of those months
+            val (spreadTxs, regularTxs) = realTxs.partition { incomeSpread(it) != null }
+            val spreadInMonth = spreadTxs.sumOf { incomeImpactForMonth(it, yearMonth) }
+            val hasSpreadInMonth = spreadTxs.any { tx -> incomeSpread(tx)?.let { yearMonth in spreadMonths(it) } == true }
+            val coveringTxs = regularTxs.filter { DateUtils.monthsBetween(it.yearMonth, yearMonth) in 0 until monthsCovered }
+            val autoInMonth = autoTxs.filter { it.yearMonth == yearMonth }
+            resolvedFixedIncome += when {
+                coveringTxs.isNotEmpty() || hasSpreadInMonth ->
+                    coveringTxs.sumOf { BillingInterval.monthlyEquivalent(it.amountCents, fixed.interval) } + spreadInMonth
+                autoInMonth.isNotEmpty() -> autoInMonth.sumOf { it.amountCents }
+                fixed.id in dismissedIds -> 0L
+                else -> fixed.monthlyEquivalentCents()
+            }
+        }
+        val orphanRealLinkedIncome = linkedIncomes
+            .filter { !it.isAutoGeneratedFixed && it.fixedItemId !in activeIds }
+            .sumOf { incomeImpactForMonth(it, yearMonth) }
+
+        return resolvedFixedIncome + orphanRealLinkedIncome
+    }
+
+    /**
+     * Computes total monthly income (fixed income + netted variable monthly income).
+     */
+    fun computeMonthlyIncomeCents(
+        yearMonth: String,
+        fixedItems: List<FixedItemEntity>,
+        transactions: List<TransactionEntity>,
+        categories: List<CategoryEntity> = emptyList(),
+        budgets: List<BudgetEntity> = emptyList(),
+        iouShares: List<IouShareEntity> = emptyList()
+    ): Long {
+        val fixedIncome = computeMonthlyFixedIncomeCents(yearMonth, fixedItems, transactions)
+        val monthlyNets = computeMonthlyVariableCategoryNets(yearMonth, transactions, categories, budgets, iouShares)
+        val variableMonthlyIncome = monthlyNets.values.sumOf { it.netIncomeCents }
+        return fixedIncome + variableMonthlyIncome
+    }
+
+    /**
+     * Computes monthly fixed expenses per Fixposten: if a real booking (or edited auto-booking)
+     * linked to a fixed expense affects [yearMonth], its actual impact overrides the planned
+     * monthly equivalent (whether lower OR higher). Unbooked fixed expenses keep their planned value,
+     * unless the user removed the auto-booking of that month.
+     */
+    fun computeMonthlyFixedExpensesCents(
+        yearMonth: String,
+        fixedItems: List<FixedItemEntity>,
+        transactions: List<TransactionEntity>
+    ): Long = computeMonthlyFixedExpensesByCategory(yearMonth, fixedItems, transactions).values.sum()
+
+    /** Same amounts per category: booked costs by the category of the booking, unbooked ones by the Fixposten. */
+    private fun computeMonthlyFixedExpensesByCategory(
+        yearMonth: String,
+        fixedItems: List<FixedItemEntity>,
+        transactions: List<TransactionEntity>
+    ): Map<Long?, Long> {
+        val activeFixedExpenses = fixedItems.filter { it.type == FixedItemType.EXPENSE && isFixedItemActiveInMonth(it, yearMonth) }
+        val activeIds = activeFixedExpenses.map { it.id }.toSet()
+
+        val linkedExpensesWithImpact = transactions
+            .filter { !it.isHidden && it.type == TransactionType.EXPENSE && it.fixedItemId != null }
+            .mapNotNull { tx ->
+                val impact = expenseImpactForMonth(tx, yearMonth)
+                if (impact > 0L) tx to impact else null
+            }
+        val linkedByFixedId = linkedExpensesWithImpact.groupBy { it.first.fixedItemId!! }
+        val dismissedIds = dismissedFixedIds(yearMonth, TransactionType.EXPENSE, transactions)
+
+        val byCategory = mutableMapOf<Long?, Long>()
+        fun add(categoryId: Long?, cents: Long) {
+            byCategory[categoryId] = (byCategory[categoryId] ?: 0L) + cents
+        }
+        for (fixed in activeFixedExpenses) {
+            val pairs = linkedByFixedId[fixed.id].orEmpty()
+            val realPairs = pairs.filter { !it.first.isAutoGeneratedFixed }
+            val booked = realPairs.ifEmpty { pairs }
+            if (booked.isNotEmpty()) {
+                booked.forEach { (tx, impact) -> add(tx.categoryId, impact) }
+            } else if (fixed.id !in dismissedIds) {
+                add(fixed.categoryId, fixed.monthlyEquivalentCents())
+            }
+        }
+        // Real bookings of Fixposten that are no longer (or not yet) active
+        linkedExpensesWithImpact
+            .filter { !it.first.isAutoGeneratedFixed && it.first.fixedItemId !in activeIds }
+            .forEach { (tx, impact) -> add(tx.categoryId, impact) }
+
+        return byCategory
+    }
+}
