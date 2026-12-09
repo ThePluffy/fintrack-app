@@ -270,13 +270,15 @@ internal class NewRowsCommit(
                 val basePurpose = row.rawPurpose.ifBlank { manual.rawPurpose }
                 val cashDeducted = CashDepositMatcher.deductedAmountCents(manual)
                 if (cashDeducted > 0L) {
+                    // The manual booking already carries the note; when its purpose is reused, the note must not repeat
+                    val purposeWithoutNote = CashDepositMatcher.withoutCashOffsetNote(basePurpose)
                     val remaining = (row.amountCents - cashDeducted).coerceAtLeast(0L)
                     val fullyOffset = remaining == 0L
                     return ReconciledAmount(
                         type = if (fullyOffset) TransactionType.TRANSFER else row.type,
                         cents = if (fullyOffset) row.amountCents else remaining,
                         rawPurpose = CashDepositMatcher.appendCashOffsetNote(
-                            rawPurpose = basePurpose,
+                            rawPurpose = purposeWithoutNote,
                             originalCents = row.amountCents,
                             deductedCents = cashDeducted,
                             fullOffset = fullyOffset

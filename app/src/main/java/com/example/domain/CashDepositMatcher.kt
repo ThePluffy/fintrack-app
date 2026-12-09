@@ -199,6 +199,19 @@ object CashDepositMatcher {
         return 0L
     }
 
+    private val fullCashOffsetNoteRegex = Regex(
+        """(?:Urspr\.[\s\u00A0\u202F]*[0-9.]+,\d{2}[\s\u00A0\u202F]*€\s*·\s*)?[0-9.]+,\d{2}[\s\u00A0\u202F]*€[\s\u00A0\u202F]*aus Bargeld abgezogen"""
+    )
+
+    /** Removes an existing cash-offset note from [rawPurpose], so a new one is not appended a second time. */
+    fun withoutCashOffsetNote(rawPurpose: String): String =
+        rawPurpose
+            .replace(fullCashOffsetNoteRegex, "")
+            .split(" · ")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString(" · ")
+
     fun appendCashOffsetNote(
         rawPurpose: String,
         originalCents: Long,
