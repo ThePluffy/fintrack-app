@@ -66,9 +66,11 @@ class AccountActions(
      * (incl. its starting balance, so the total wealth stays the same) – otherwise deletion is refused,
      * because orphaned bookings would vanish from balances but still count in budgets.
      */
-    fun deleteAccount(account: AccountEntity, moveBookingsToAccountId: Long?) {
+    fun deleteAccount(accountOnScreen: AccountEntity, moveBookingsToAccountId: Long?) {
         core.launchIo {
             val allAccounts = repository.getAccountsOnce()
+            // Work with the stored account: the screen's copy may be outdated (balance, name), and undo restores it
+            val account = allAccounts.firstOrNull { it.id == accountOnScreen.id } ?: return@launchIo
             if (allAccounts.size <= 1) {
                 core.emitMessage("Das letzte Konto kann nicht gelöscht werden.")
                 return@launchIo
@@ -85,20 +87,25 @@ class AccountActions(
                 return@launchIo
             }
 
-            // 1. + 2. Bookings and balance move to the target account
-            if (targetAccount != null) {
-                val mergedBalanceAnchor = mergedBalanceAnchor(account, targetAccount)
-                moveBookings(linkedTxs, account.id, targetAccount.id)
-                moveBalance(account, targetAccount, mergedBalanceAnchor)
+            // 1. - 3. All database changes land together or not at all
+            val linkedFixed = repository.atomically {
+                // 1. + 2. Bookings and balance move to the target account
+                if (targetAccount != null) {
+                    val mergedBalanceAnchor = mergedBalanceAnchor(account, targetAccount)
+                    moveBookings(linkedTxs, account.id, targetAccount.id)
+                    moveBalance(account, targetAccount, mergedBalanceAnchor)
+                }
+                // 3. Fixposten: re-point to the target account (or fall back to the default account)
+                val linkedFixed = repository.getFixedItemsOnce().filter { it.accountId == account.id }
+                linkedFixed.forEach { repository.upsertFixedItem(it.copy(accountId = targetAccount?.id)) }
+                repository.deleteAccount(account)
+                linkedFixed
             }
-            // 3. Fixposten: re-point to the target account (or fall back to the default account)
-            val linkedFixed = repository.getFixedItemsOnce().filter { it.accountId == account.id }
-            linkedFixed.forEach { repository.upsertFixedItem(it.copy(accountId = targetAccount?.id)) }
-            // 4. PSD2 bank connection mapping, Trade Republic and live capture settings
+            // 4. PSD2 bank connection mapping, Trade Republic and live capture settings (stored outside the database,
+            // so only once the database changes are in)
             val bankSnapshot = bankSync.onLocalAccountDeleted(account.id, targetAccount?.id)
             if (bankSnapshot != null) bankStatus.refresh()
             val settingsBefore = moveAccountSettings(account.id, targetAccount?.id)
-            repository.deleteAccount(account)
 
             val label = if (targetAccount != null && linkedTxs.isNotEmpty()) {
                 "Konto „${account.name}“ gelöscht · ${linkedTxs.size} Buchungen → „${targetAccount.name}“"
