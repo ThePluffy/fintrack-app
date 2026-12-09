@@ -12,7 +12,8 @@ import kotlin.math.abs
  * Bank CSV import: [parseCsv] turns a bank export into preview rows. The helpers live in plain topic objects, one
  * file each, that call each other by name; callers outside the import use them directly:
  *
- * - [CsvFormatDetection]: delimiter, records, header/column detection and bank format
+ * - [CsvFormatDetection]: delimiter, records, header/column detection ([CsvColumns]) and bank format
+ * - [CsvRowReader]: the values of one row (date, signed euro amount, texts) and which rows are skipped
  * - [CsvAmountParsing]: amounts, pending rows, PayPal currency conversions and the statement balance
  * - [CsvMerchantRuleMatching]: learned merchant rules
  * - [CsvCashAndManualMatching]: cash deposits/withdrawals and earlier manual bookings
@@ -29,6 +30,17 @@ object CsvBankImporter {
     /** From this many incoming PayPal payments of the same person on, "Freizeit & Sport" is suggested for them. */
     const val PAYPAL_REPEAT_SENDER_MIN = 3
 
+    private const val PDF_FILE_ERROR =
+        "Du hast eine PDF-Datei gewählt. Bitte exportiere deine Umsätze als CSV-Datei (z. B. im Commerzbank Online-Banking unter „Umsätze → Exportieren → CSV“)."
+    private const val TOO_FEW_ROWS_ERROR = "Die ausgewählte Datei enthält zu wenige Zeilen für einen CSV-Import."
+    private const val NO_DATE_OR_AMOUNT_ERROR =
+        "Datum- oder Betrag-Spalte konnte in dieser Datei nicht erkannt werden. Bitte prüfe, ob es ein gültiger CSV-Export (z. B. Commerzbank, PayPal oder Trade Republic) ist."
+
+    /**
+     * Turns a bank export into preview rows, step by step: read the records, find the header and the columns,
+     * detect the bank, read each row ([CsvRowReader]) and classify and match it ([CsvImportRun]), then finish
+     * the result (PayPal sender suggestion, statement balance, hint when nothing was found).
+     */
     fun parseCsv(
         csvContent: String,
         targetAccount: AccountEntity,
@@ -41,674 +53,608 @@ object CsvBankImporter {
         /** False for a row that is itself a push notification: a second purchase must not confirm the first one. */
         matchLiveCaptures: Boolean = true
     ): CsvParseResult {
-        val cleanedContent = csvContent.replace("\uFEFF", "").trim()
-        if (cleanedContent.startsWith("%PDF-")) {
-            return CsvParseResult(
-                detectedFormat = BankCsvFormat.GENERIC,
-                items = emptyList(),
-                skippedDuplicatesCount = 0,
-                refundsCount = 0,
-                errorMessage = "Du hast eine PDF-Datei gewählt. Bitte exportiere deine Umsätze als CSV-Datei (z. B. im Commerzbank Online-Banking unter „Umsätze → Exportieren → CSV“)."
-            )
-        }
+        val content = csvContent.replace("﻿", "").trim()
+        if (content.startsWith("%PDF-")) return failure(BankCsvFormat.GENERIC, PDF_FILE_ERROR)
 
-        val delimiter = CsvFormatDetection.detectDelimiter(cleanedContent)
         // Proper RFC-4180 multiline record parsing (critical for Commerzbank quoted Buchungstext with newlines!)
-        val records = CsvFormatDetection.parseCsvRecords(cleanedContent, delimiter)
+        val records = CsvFormatDetection.parseCsvRecords(content, CsvFormatDetection.detectDelimiter(content))
             .filter { row -> row.any { it.isNotBlank() } }
+        if (records.size < 2) return failure(BankCsvFormat.GENERIC, TOO_FEW_ROWS_ERROR)
 
-        if (records.size < 2) {
-            return CsvParseResult(
-                detectedFormat = BankCsvFormat.GENERIC,
-                items = emptyList(),
-                skippedDuplicatesCount = 0,
-                refundsCount = 0,
-                errorMessage = "Die ausgewählte Datei enthält zu wenige Zeilen für einen CSV-Import."
-            )
-        }
+        val columns = CsvFormatDetection.detectColumns(records)
+        val format = CsvFormatDetection.detectFormat(columns.headers, content, targetAccount.name)
+        if (!columns.hasDateAndAmount) return failure(format, NO_DATE_OR_AMOUNT_ERROR)
 
-        // Locate header row (Commerzbank/German banks often put 1-8 metadata lines before the actual table header)
-        val headerIdx = records.indexOfFirst { row ->
-            val lowerCells = row.map { CsvFormatDetection.normalizeHeader(it) }
-            val hasDateHeader = lowerCells.any { CsvFormatDetection.isDateHeader(it) }
-            val hasAmountHeader = lowerCells.any { CsvFormatDetection.isAmountHeader(it) || CsvFormatDetection.isDebitHeader(it) || CsvFormatDetection.isCreditHeader(it) }
-            hasDateHeader && hasAmountHeader
-        }
-
-        val hasExplicitHeader = headerIdx >= 0
-        val rawHeaders = if (hasExplicitHeader) records[headerIdx].map { it.trim().replace("\"", "").replace("\uFEFF", "") } else emptyList()
-        val headers = if (hasExplicitHeader) rawHeaders.map { CsvFormatDetection.normalizeHeader(it) } else emptyList()
-        val dataStartIdx = if (hasExplicitHeader) headerIdx + 1 else 0
-
-        var dateCol = if (hasExplicitHeader) CsvFormatDetection.findDateColumn(headers) else -1
-        var amountCol = if (hasExplicitHeader) CsvFormatDetection.findAmountColumn(headers) else -1
-        val debitCol = if (hasExplicitHeader) headers.indexOfFirst { CsvFormatDetection.isDebitHeader(it) } else -1
-        val creditCol = if (hasExplicitHeader) headers.indexOfFirst { CsvFormatDetection.isCreditHeader(it) } else -1
-        val nameCol = if (hasExplicitHeader) CsvFormatDetection.findNameColumn(headers) else -1
-        var purposeCol = if (hasExplicitHeader) CsvFormatDetection.findPurposeColumn(headers) else -1
-        val typeCol = if (hasExplicitHeader) CsvFormatDetection.findTypeColumn(headers) else -1
-        val statusCol = if (hasExplicitHeader) headers.indexOfFirst { it == "status" || it == "state" } else -1
-        // Only real per-booking ids. A "Mandatsreferenz" is the same for every debit of a creditor and a
-        // "Kundenreferenz" is often "NOTPROVIDED": as a hash key every later month counted as a duplicate.
-        // Plain "Referenz" is the unique key written by BankTransactionParser.
-        val txCodeCol = if (hasExplicitHeader) headers.indexOfFirst {
-            it.contains("transaktionscode") ||
-                it == "referenz" ||
-                it.contains("transaction id") ||
-                it.contains("transaction_id") ||
-                it == "id" ||
-                it == "tx_id"
-        } else -1
-        var signCol = if (hasExplicitHeader) headers.indexOfFirst { it == "soll/haben" || it == "s/h" || it == "vorzeichen" || it == "direction" } else -1
-
-        // Fallback heuristic if header wasn't standard (e.g. headerless Commerzbank export)
-        if (dateCol < 0 || (amountCol < 0 && debitCol < 0 && creditCol < 0)) {
-            val sampleRows = records.drop(dataStartIdx).take(15)
-            val maxCols = sampleRows.maxOfOrNull { it.size } ?: 0
-            // The column that holds a date / an amount in most sample rows, not the first one with a single hit
-            // (one booking text with a date in it would otherwise become the date column)
-            fun bestColumn(exclude: Int, hit: (String) -> Boolean): Int {
-                val counts = (0 until maxCols).filter { it != exclude }.associateWith { col -> sampleRows.count { r -> col < r.size && hit(r[col]) } }
-                val best = counts.maxByOrNull { it.value } ?: return -1
-                return if (best.value >= 1) counts.entries.first { it.value == best.value }.key else -1
-            }
-            if (dateCol < 0) {
-                dateCol = bestColumn(-1) { DateUtils.parseDateStringToYearMonthAndDay(it) != null }
-            }
-            if (amountCol < 0 && debitCol < 0 && creditCol < 0) {
-                amountCol = bestColumn(dateCol) { CsvAmountParsing.looksLikeAmountCell(it) }
-            }
-            if (purposeCol < 0) {
-                purposeCol = (0 until maxCols).maxByOrNull { col ->
-                    if (col == dateCol || col == amountCol || col == typeCol) 0
-                    else sampleRows.sumOf { r -> r.getOrNull(col)?.length ?: 0 }
-                } ?: -1
-            }
-        }
-
-        // A debit/credit column without a header (e.g. Volksbank "S"/"H"): found by its content
-        if (signCol < 0) {
-            val sample = records.drop(dataStartIdx).take(50)
-            val width = sample.maxOfOrNull { it.size } ?: 0
-            signCol = (0 until width).firstOrNull { col ->
-                col != dateCol && col != amountCol && col != typeCol &&
-                    sample.mapNotNull { it.getOrNull(col)?.trim()?.uppercase()?.takeIf { v -> v.isNotEmpty() } }.let { vals ->
-                        vals.size >= 2 && vals.all { it == "S" || it == "H" }
-                    }
-            } ?: -1
-        }
-        // Decimal point or comma: decided once for the whole file ("1,500" is 1500 in an English export)
-        val dotDecimal = CurrencyUtils.usesDecimalPoint(
-            records.drop(dataStartIdx).take(200).flatMap { r -> listOf(amountCol, debitCol, creditCol).mapNotNull { r.getOrNull(it) } }
+        val dataRows = records.drop(columns.dataStartIdx)
+        val run = CsvImportRun(
+            reader = CsvRowReader(columns, format, dataRows),
+            dataRows = dataRows,
+            targetAccount = targetAccount,
+            allAccounts = allAccounts,
+            categories = categories,
+            rules = rules,
+            existingTransactions = existingTransactions,
+            existingHashes = existingHashes,
+            fixedItems = fixedItems,
+            matchLiveCaptures = matchLiveCaptures
         )
+        // The row index in the records is part of the preview id
+        for (index in columns.dataStartIdx until records.size) run.addRow(index, records[index])
+        return run.result(records)
+    }
 
-        val excludedFromTextCols = setOf(dateCol, amountCol, debitCol, creditCol, typeCol, statusCol, txCodeCol, signCol)
-        val orderedTextCols = if (hasExplicitHeader) {
-            CsvFormatDetection.findOrderedDescriptiveTextColumns(headers, excludedFromTextCols, nameCol, purposeCol)
-        } else {
-            listOf(nameCol, purposeCol).filter { it >= 0 }.distinct()
+    private fun failure(format: BankCsvFormat, message: String) = CsvParseResult(
+        detectedFormat = format,
+        items = emptyList(),
+        skippedDuplicatesCount = 0,
+        refundsCount = 0,
+        errorMessage = message
+    )
+}
+
+/** The texts of a row and the merchant name recognised in them. */
+private class RowTexts(
+    /** The booking type text, e.g. "Lastschrift" or `card_transaction`. */
+    val typeText: String,
+    val txCode: String,
+    val descriptiveValues: List<String>,
+    /** The descriptive texts joined; learned rules search it when the merchant name does not match. */
+    val descriptivePurpose: String,
+    /** Descriptive texts and type: what is stored as the booking's purpose and searched by most matchers. */
+    val fullRawPurpose: String,
+    /** The first descriptive text that is no technical label: where the merchant name comes from. */
+    val bestMerchantSource: String,
+    /** Merchant name cut out of the bank text, before refining; basis of the row hash. */
+    val baseName: String,
+    /** The refined merchant name, empty if none was found. */
+    val merchant: String,
+    val hasRealMerchantText: Boolean
+)
+
+/** What kind of booking a row is. */
+private class RowKind(
+    val isInterest: Boolean,
+    /** Merchant before rules and placeholders: "Zinsen" for interest, else the recognised name. */
+    val merchant: String,
+    val isRefund: Boolean,
+    /** The earlier purchase an automatically detected refund belongs to. */
+    val refundedExpense: TransactionEntity?,
+    val isCashWithdrawal: Boolean,
+    val isCashDeposit: Boolean,
+    val type: String
+)
+
+private class RuleMatch(
+    /** A rule found in the merchant name; may rename even a real merchant name. */
+    val byMerchant: MerchantRuleEntity?,
+    /** [byMerchant], else a rule found in the purpose text. */
+    val rule: MerchantRuleEntity?
+)
+
+/** Whether a row repeats a stored booking (or an earlier row of the file), and which one. */
+private class DuplicateCheck(
+    val isDuplicate: Boolean,
+    val duplicateOf: TransactionEntity? = null,
+    /** A live-captured booking the row confirms: it gets the bank data instead of a second booking. */
+    val upgradesLiveTx: TransactionEntity? = null
+)
+
+/**
+ * One import of one file into [targetAccount]. Turns each row into a preview row and keeps what links the rows of a
+ * file: hash occurrences, stored bookings already matched to a row, reconciled manual bookings and the counters.
+ */
+private class CsvImportRun(
+    private val reader: CsvRowReader,
+    dataRows: List<List<String>>,
+    private val targetAccount: AccountEntity,
+    allAccounts: List<AccountEntity>,
+    categories: List<CategoryEntity>,
+    rules: List<MerchantRuleEntity>,
+    private val existingTransactions: List<TransactionEntity>,
+    private val existingHashes: Set<String>,
+    fixedItems: List<FixedItemEntity>,
+    private val matchLiveCaptures: Boolean
+) {
+    private val format = reader.format
+    private val columns = reader.columns
+
+    // ---- Lookups, built once per file
+
+    private val categoryByName = categories.associateBy { it.name.lowercase() }
+    private val freizeitCategory = categories.firstOrNull { it.name.contains("freizeit", ignoreCase = true) }
+    private val zinsenCategory = categories.firstOrNull { it.name.equals("Zinsen", ignoreCase = true) }
+        ?: categories.firstOrNull { it.name.contains("zins", ignoreCase = true) }
+        ?: categories.firstOrNull { it.name.equals("Einkommen", ignoreCase = true) }
+    private val isPayPalImport = format == BankCsvFormat.PAYPAL || targetAccount.name.contains("paypal", ignoreCase = true)
+    private val isCommerzbank = format == BankCsvFormat.COMMERZBANK || targetAccount.name.contains("commerz", ignoreCase = true)
+
+    /** Trade Republic interest is recognised by the account name: a TR export counts even in an account named otherwise. */
+    private val interestAccountName = if (format == BankCsvFormat.TRADE_REPUBLIC &&
+        !targetAccount.name.contains("trade republic", ignoreCase = true)
+    ) {
+        "${targetAccount.name} Trade Republic"
+    } else {
+        targetAccount.name
+    }
+
+    // Existing manual entries (without externalHash and not auto-generated fixed) eligible for reconciliation.
+    // A hidden one would swallow the real booking: it stays hidden and the payment is counted nowhere.
+    private val manualCandidates = existingTransactions.filter {
+        it.externalHash.isNullOrBlank() && !it.isAutoGeneratedFixed && !it.isHidden
+    }
+    private val accountById = (allAccounts + targetAccount).associateBy { it.id }
+    private val primaryCashAccount = CashDepositMatcher.findCashAccount(allAccounts + targetAccount)
+    private val activeFixedItems = fixedItems.filter { it.isActive }
+    private val existingTxByHash = existingTransactions
+        .mapNotNull { tx -> tx.externalHash?.takeIf { it.isNotBlank() }?.let { it to tx } }
+        .toMap()
+    private val existingImportedByBucket = indexImportedByDayAndAmount(existingTransactions)
+    private val liveCaptureCandidates = existingTransactions.filter {
+        it.accountId == targetAccount.id && !it.isHidden &&
+            it.externalHash?.startsWith(CsvLiveCaptureMatching.LIVE_CAPTURE_HASH_PREFIX) == true
+    }
+
+    // Precompile merchant rule regexes once (sorted longest pattern first) so 800+ row CSVs parse in ms.
+    private val compiledRules = CsvMerchantRuleMatching.compileMerchantRules(rules)
+
+    private val liveIdsNamedInFile: Set<Long> =
+        if (matchLiveCaptures && liveCaptureCandidates.isNotEmpty()) liveCapturesNamedIn(dataRows) else emptySet()
+
+    // ---- State that links the rows of the file
+
+    private val seenHashesInFile = mutableSetOf<String>()
+
+    // Counts identical (date + amount + merchant) bookings inside this file so that genuinely repeated
+    // purchases (e.g. two coffees at the same shop on the same day) are NOT dropped as duplicates.
+    private val occurrencesByBasisInFile = mutableMapOf<String, Int>()
+    private val consumedExistingTxIds = mutableSetOf<Long>()
+    private val matchedManualIds = mutableSetOf<Long>()
+    private val previews = mutableListOf<ImportPreviewItem>()
+    private var dupCount = 0
+    private var refundCount = 0
+    private var reconciledCount = 0
+    private var unreadableRows = 0
+    private var pendingRows = 0
+
+    fun addRow(index: Int, cols: List<String>) {
+        when (val row = reader.read(cols)) {
+            CsvRow.Ignored -> Unit
+            CsvRow.Unreadable -> unreadableRows++
+            CsvRow.Pending -> pendingRows++
+            is CsvRow.Booking -> previews.add(preview(index, row))
         }
+    }
 
-        val format = CsvFormatDetection.detectFormat(headers, cleanedContent, targetAccount.name)
-
-        if (dateCol < 0 || (amountCol < 0 && debitCol < 0 && creditCol < 0)) {
-            return CsvParseResult(
-                detectedFormat = format,
-                items = emptyList(),
-                skippedDuplicatesCount = 0,
-                refundsCount = 0,
-                errorMessage = "Datum- oder Betrag-Spalte konnte in dieser Datei nicht erkannt werden. Bitte prüfe, ob es ein gültiger CSV-Export (z. B. Commerzbank, PayPal oder Trade Republic) ist."
-            )
-        }
-
-        val slashMonthFirst = DateUtils.slashDatesAreMonthFirst(records.drop(dataStartIdx).mapNotNull { it.getOrNull(dateCol) })
-        // PayPal books a purchase in a foreign currency as the foreign row plus two "Währungsumrechnung" rows. The euro
-        // conversion row holds what really left the euro balance, keyed by the related code (= the foreign row's code).
-        val currencyCol = if (format == BankCsvFormat.PAYPAL) CsvFormatDetection.findCurrencyColumn(headers) else -1
-        val payPalTimeCol = headers.indexOfFirst { it == "uhrzeit" || it == "time" }
-        val payPalRelatedCodeCol = headers.indexOfFirst {
-            it.contains("zugehörig") || it.contains("zugehoerig") || it.contains("reference txn")
-        }
-        val payPalEuroConversions = mutableMapOf<String, Long>()
-        if (currencyCol >= 0 && typeCol >= 0) {
-            for (cols in records.drop(dataStartIdx)) {
-                if (!CsvAmountParsing.isPayPalCurrencyConversion(cols.getOrNull(typeCol)?.lowercase().orEmpty())) continue
-                if (cols.getOrNull(currencyCol)?.trim()?.uppercase() != "EUR") continue
-                val key = CsvAmountParsing.payPalConversionKey(cols, payPalRelatedCodeCol, dateCol, payPalTimeCol) ?: continue
-                payPalEuroConversions[key] = CsvAmountParsing.extractSignedCents(cols, amountCol, debitCol, creditCol, dotDecimal) ?: continue
-            }
-        }
-
-        val categoryByName = categories.associateBy { it.name.lowercase() }
-        val freizeitCategory = categories.firstOrNull { it.name.contains("freizeit", ignoreCase = true) }
-        val zinsenCategory = categories.firstOrNull { it.name.equals("Zinsen", ignoreCase = true) }
-            ?: categories.firstOrNull { it.name.contains("zins", ignoreCase = true) }
-            ?: categories.firstOrNull { it.name.equals("Einkommen", ignoreCase = true) }
-        val isPayPalImport = format == BankCsvFormat.PAYPAL || targetAccount.name.contains("paypal", ignoreCase = true)
-
-        // Existing manual entries (without externalHash and not auto-generated fixed) eligible for reconciliation.
-        // A hidden one would swallow the real booking: it stays hidden and the payment is counted nowhere.
-        val manualCandidates = existingTransactions.filter {
-            it.externalHash.isNullOrBlank() &&
-                !it.isAutoGeneratedFixed &&
-                !it.isHidden
-        }
-        val accountById = (allAccounts + targetAccount).associateBy { it.id }
-        val primaryCashAccount = CashDepositMatcher.findCashAccount(allAccounts + targetAccount)
-        val activeFixedItems = fixedItems.filter { it.isActive }
-        val matchedManualIds = mutableSetOf<Long>()
-        val existingTxByHash = existingTransactions
-            .mapNotNull { tx -> tx.externalHash?.takeIf { it.isNotBlank() }?.let { it to tx } }
-            .toMap()
-        // Index already-imported bookings by (accountId, dateKey, amountCents) — including the original pre-offset
-        // or pre-split bank amount — so duplicate detection runs in O(1) per CSV row even after splits/offsets.
-        val existingImportedByBucket = mutableMapOf<Triple<Long, Int, Long>, MutableList<TransactionEntity>>()
-        for (tx in existingTransactions) {
-            if (tx.isAutoGeneratedFixed || tx.externalHash.isNullOrBlank()) continue
-            existingImportedByBucket.getOrPut(Triple(tx.accountId, tx.dateKey, tx.amountCents)) { mutableListOf() }.add(tx)
-            val origCents = CashDepositMatcher.originalBankAmountCents(tx)
-            if (origCents != null && origCents != tx.amountCents) {
-                existingImportedByBucket.getOrPut(Triple(tx.accountId, tx.dateKey, origCents)) { mutableListOf() }.add(tx)
-            }
-        }
-        val consumedExistingTxIds = mutableSetOf<Long>()
-        val liveCaptureCandidates = existingTransactions.filter {
-            it.accountId == targetAccount.id && !it.isHidden && it.externalHash?.startsWith(CsvLiveCaptureMatching.LIVE_CAPTURE_HASH_PREFIX) == true
-        }
-
-        // Precompile merchant rule regexes once (sorted longest pattern first) so 800+ row CSVs parse in ms.
-        val compiledRules = CsvMerchantRuleMatching.compileMerchantRules(rules)
-
-        // Fallback to Wertstellung if Buchungstag is empty (e.g. pending Commerzbank bookings)
-        val valueDateCol = headers.indexOfFirst { it.contains("wertstellung") || it.contains("valuta") }
-        fun rowDate(cols: List<String>): Pair<String, Int>? =
-            DateUtils.parseDateStringToYearMonthAndDay(cols[dateCol].ifBlank { cols.getOrNull(valueDateCol).orEmpty() }, slashMonthFirst)
-
-        // Apply explicit Soll/Haben or direction sign column if present
-        fun applySignColumn(cols: List<String>, cents: Long): Long {
-            val sh = cols.getOrNull(signCol)?.trim()?.lowercase() ?: return cents
-            return when {
-                (sh == "s" || sh == "soll" || sh == "d" || sh == "-" || sh == "out" || sh == "outbound" || sh == "debit") && cents > 0L -> -cents
-                (sh == "h" || sh == "haben" || sh == "c" || sh == "+" || sh == "in" || sh == "inbound" || sh == "credit") && cents < 0L -> -cents
-                else -> cents
-            }
-        }
-
-        fun rowTypePart(cols: List<String>): String = typeCol.takeIf { it >= 0 && it < cols.size }?.let { cols[it].trim() }.orEmpty()
-
-        // Collect ALL descriptive text columns (excluding numeric/date/type/balance columns) in priority order
-        fun rowDescriptiveValues(cols: List<String>): List<String> = orderedTextCols
-            .mapNotNull { colIdx ->
-                cols.getOrNull(colIdx)?.replace(CsvFormatDetection.whitespaceRegex, " ")?.trim()?.takeIf { it.isNotBlank() }
-            }
-            .distinct()
-
-        // Live bookings that some row of the file names by shop. Without this the only candidate went to whichever
-        // row with the same amount came first in the file: Netflix took the REWE push and REWE was imported twice.
-        val liveIdsNamedInFile: Set<Long> = if (matchLiveCaptures && liveCaptureCandidates.isNotEmpty()) {
-            buildSet {
-                for (i in dataStartIdx until records.size) {
-                    val cols = records[i]
-                    if (cols.size <= dateCol) continue
-                    val date = rowDate(cols) ?: continue
-                    val signed = CsvAmountParsing.extractSignedCents(cols, amountCol, debitCol, creditCol, dotDecimal)?.let { applySignColumn(cols, it) } ?: continue
-                    val rowDateKey = DateUtils.makeDateKey(date.first, date.second)
-                    val texts = rowDescriptiveValues(cols)
-                    val purpose = (texts + rowTypePart(cols)).filter { it.isNotBlank() }.joinToString(" · ")
-                    liveCaptureCandidates
-                        .filter {
-                            CsvLiveCaptureMatching.isLiveCaptureWindowMatch(it, targetAccount.id, rowDateKey, abs(signed), signed) &&
-                                CsvLiveCaptureMatching.liveCaptureTextScore(it, texts, purpose) > 0
-                        }
-                        .forEach { add(it.id) }
-                }
-            }
-        } else {
-            emptySet()
-        }
-
-        val seenHashesInFile = mutableSetOf<String>()
-        // Counts identical (date + amount + merchant) bookings inside this file so that genuinely repeated
-        // purchases (e.g. two coffees at the same shop on the same day) are NOT dropped as duplicates.
-        val occurrencesByBasisInFile = mutableMapOf<String, Int>()
-        val previews = mutableListOf<ImportPreviewItem>()
-        var dupCount = 0
-        var refundCount = 0
-        var reconciledCount = 0
-        var unreadableRows = 0
-        var pendingRows = 0
-
-        for (i in dataStartIdx until records.size) {
-            val cols = records[i]
-            if (cols.all { it.isBlank() }) continue
-            if (cols.size <= dateCol) {
-                // Footer lines ("Kontostand am …") have no amount either; only rows with some number count as unreadable
-                if (cols.any { c -> c.any { it.isDigit() } }) unreadableRows++
-                continue
-            }
-
-            // Skip PayPal pending/canceled/authorization/bank-funding rows to prevent duplicates. Holds ("Einbehaltung")
-            // and their release cancel each other out: the hold is pending and skipped, so its release is no income either.
-            if (format == BankCsvFormat.PAYPAL) {
-                val statusText = statusCol.takeIf { it >= 0 && it < cols.size }?.let { cols[it].lowercase() }.orEmpty()
-                if (statusText.contains("storniert") || statusText.contains("abgelehnt") || statusText.contains("ausstehend") || statusText.contains("autorisierung")) {
-                    continue
-                }
-                val typText = typeCol.takeIf { it >= 0 && it < cols.size }?.let { cols[it].lowercase() }.orEmpty()
-                if (typText.contains("autorisierung") || CsvAmountParsing.isPayPalCurrencyConversion(typText) ||
-                    typText.contains("bankeinzug") || typText.contains("einbehaltung")
-                ) {
-                    continue
-                }
-            }
-
-            // Pending rows ("vorgemerkt"): booked later with their own row, often with another date – importing them
-            // now would count the payment twice. A blank booking day with a value date is how Commerzbank marks them.
-            if (format != BankCsvFormat.PAYPAL && CsvAmountParsing.isPendingRow(cols, statusCol, typeCol, dateCol, valueDateCol)) {
-                pendingRows++
-                continue
-            }
-
-            val parsedDate = rowDate(cols)
-            val parsedCents = CsvAmountParsing.extractSignedCents(cols, amountCol, debitCol, creditCol, dotDecimal)
-            if (parsedDate == null || parsedCents == null) {
-                unreadableRows++
-                continue
-            }
-            var signedCents: Long = parsedCents
-            if (signedCents == 0L) continue
-
-            // A PayPal row in a foreign currency counts with the euro amount of its currency conversion. Without one
-            // the money stays in a foreign-currency balance and nothing left the euro account.
-            if (currencyCol >= 0) {
-                val currency = cols.getOrNull(currencyCol)?.trim()?.uppercase().orEmpty()
-                if (currency.isNotBlank() && currency != "EUR") {
-                    val euroCents = listOfNotNull(
-                        CsvAmountParsing.payPalConversionKey(cols, txCodeCol, dateCol, -1),
-                        CsvAmountParsing.payPalConversionKey(cols, -1, dateCol, payPalTimeCol)
-                    ).firstNotNullOfOrNull { payPalEuroConversions[it] } ?: continue
-                    signedCents = if (signedCents < 0L) -abs(euroCents) else abs(euroCents)
-                }
-            }
-
-            signedCents = applySignColumn(cols, signedCents)
-
-            val rawTypePart = rowTypePart(cols)
-            val txCode = txCodeCol.takeIf { it >= 0 && it < cols.size }?.let { cols[it].trim() }
-                ?.takeUnless { it.equals("NOTPROVIDED", ignoreCase = true) }
-                .orEmpty()
-
-            val descriptiveValues = rowDescriptiveValues(cols)
-
-            // Build human-readable raw CSV details for the preview inspector dialog
-            val rawCsvDetails = CsvFormatDetection.buildRawCsvDetails(rawHeaders, cols)
-
-            val descriptivePurpose = descriptiveValues.joinToString(" · ")
-            val fullRawPurpose = (descriptiveValues + listOf(rawTypePart))
-                .filter { it.isNotBlank() }
-                .distinct()
-                .joinToString(" · ")
-
-            // Pick the best non-technical merchant text across all descriptive columns before falling back to typeCol
-            val candidateMerchantTexts = descriptiveValues.filter { !MerchantNameExtractor.isGenericTechnicalLabel(it) }
-            val bestMerchantSource = candidateMerchantTexts.firstOrNull().orEmpty()
-            val secondaryMerchantSource = candidateMerchantTexts.drop(1).joinToString(" · ")
-
-            val baseCandidate = if (bestMerchantSource.isNotBlank()) {
-                MerchantNameExtractor.extractBaseName(
-                    rawText = listOf(bestMerchantSource, secondaryMerchantSource).filter { it.isNotBlank() }.joinToString(" · "),
-                    fallbackMerchant = bestMerchantSource
-                )
-            } else {
-                ""
-            }
-            val extractedCandidate = if (baseCandidate.isBlank()) "" else MerchantNameRefiner.refine(baseCandidate, bestMerchantSource)
-            val hasRealMerchantText = extractedCandidate.isNotBlank() &&
-                !MerchantNameExtractor.isGenericTechnicalLabel(extractedCandidate)
-
-            val effectiveAccountName = if (format == BankCsvFormat.TRADE_REPUBLIC &&
-                !targetAccount.name.contains("trade republic", ignoreCase = true)
-            ) {
-                "${targetAccount.name} Trade Republic"
-            } else {
-                targetAccount.name
-            }
-
-            val isInterest = MerchantNameExtractor.isTradeRepublicInterest(
-                sourceAccountName = effectiveAccountName,
-                merchantOrCounterparty = extractedCandidate.ifBlank { rawTypePart },
-                rawPurpose = fullRawPurpose,
-                signedCents = signedCents
-            )
-
-            val dateKey = DateUtils.makeDateKey(parsedDate.first, parsedDate.second)
-            val absCents = abs(signedCents)
-
-            // Deterministic hash prevents double import (especially PayPal exports with overlapping dates!)
-            val hashMerchantBasis = (if (isInterest) "zinsen" else baseCandidate.ifBlank { rawTypePart }).lowercase()
-            val hashBasis = if (txCode.isNotBlank()) {
-                "${format.name}_${targetAccount.id}_$txCode"
-            } else {
-                val baseBasis = "${targetAccount.id}_${dateKey}_${signedCents}_$hashMerchantBasis"
-                // 1st occurrence keeps the legacy hash (stays compatible with already imported data),
-                // every further identical row in the same file gets a stable occurrence suffix.
-                val occurrence = (occurrencesByBasisInFile[baseBasis] ?: 0) + 1
-                occurrencesByBasisInFile[baseBasis] = occurrence
-                if (occurrence == 1) baseBasis else "${baseBasis}#$occurrence"
-            }
-            val hash = CsvDuplicateDetection.sha256Short(hashBasis)
-
-            val preliminaryMerchant = if (isInterest) "Zinsen" else extractedCandidate
-
-            // Check learned merchant rules using precompiled whole-word regexes (ignoring technical CSV type
-            // tokens like `card_transaction` so a rule for "Action" never hijacks every card purchase!).
-            // Rules learned before the name recognition was improved still contain the longer bank name.
-            val matchedRuleByMerchant = CsvMerchantRuleMatching.findRuleInMerchant(compiledRules, preliminaryMerchant)
-                ?: baseCandidate.takeIf { it.isNotBlank() && !isInterest }?.let { CsvMerchantRuleMatching.findRuleInMerchant(compiledRules, it) }
-            val matchedRule = matchedRuleByMerchant ?: CsvMerchantRuleMatching.findRuleInPurpose(compiledRules, descriptivePurpose)
-
-            // Refund detection: ONLY automatic for positive incoming bookings from Amazon or AliExpress.
-            // All other positive incoming bookings stay INCOME so the user can choose refunds manually.
-            var isRefund = false
-            var refundCategoryId: Long? = null
-            var refundLinkedTxId: Long? = null
-            if (!isInterest && signedCents > 0L &&
-                MerchantNameExtractor.isAutoRefundMerchant(preliminaryMerchant, fullRawPurpose)
-            ) {
-                isRefund = true
-                val matchingExpense = if (hasRealMerchantText) {
-                    existingTransactions
-                        .filter { tx ->
-                            tx.type == TransactionType.EXPENSE &&
-                                !tx.isAutoGeneratedFixed &&
-                                tx.merchantName.equals(preliminaryMerchant, ignoreCase = true) &&
-                                tx.amountCents >= absCents &&
-                                // A refund can only belong to a purchase made before it
-                                tx.dateKey <= dateKey
-                        }
-                        .maxByOrNull { it.dateKey }
-                } else null
-                refundCategoryId = matchingExpense?.categoryId
-                refundLinkedTxId = matchingExpense?.id
-            }
-
-            val isCommerzbank = format == BankCsvFormat.COMMERZBANK ||
-                targetAccount.name.contains("commerz", ignoreCase = true)
-            val isCashWithdrawal = !isInterest && !isRefund && signedCents < 0L &&
-                !CashDepositMatcher.isCashAccount(targetAccount) &&
-                CsvCashAndManualMatching.isBankCashWithdrawal(
-                    merchantName = preliminaryMerchant.ifBlank { rawTypePart },
-                    rawPurpose = fullRawPurpose,
-                    isCommerzbank = isCommerzbank,
-                    signedCents = signedCents
-                )
-
-            val txType = when {
-                isInterest -> TransactionType.INCOME
-                isRefund -> TransactionType.REFUND
-                isCashWithdrawal -> TransactionType.TRANSFER
-                signedCents < 0L -> TransactionType.EXPENSE
-                else -> TransactionType.INCOME
-            }
-            val previewTransferAccountId = if (isCashWithdrawal) {
-                primaryCashAccount?.id?.takeIf { it != targetAccount.id } ?: CashDepositMatcher.AUTO_CREATE_CASH_ACCOUNT_ID
-            } else null
-
-            val isCashDeposit = CsvCashAndManualMatching.isBankCashDeposit(
-                merchantName = preliminaryMerchant.ifBlank { rawTypePart },
-                rawPurpose = fullRawPurpose,
-                isCommerzbank = isCommerzbank,
-                txType = txType
-            )
-            val hasGenericMerchantName = !isInterest && !isCashDeposit && !isCashWithdrawal && !hasRealMerchantText && matchedRule == null
-            val ruleOverride = matchedRule?.displayNameOverride?.trim().orEmpty()
-            val canApplyRuleOverride = ruleOverride.isNotBlank() && (
-                !hasRealMerchantText ||
-                    matchedRuleByMerchant != null ||
-                    ruleOverride.contains(preliminaryMerchant, ignoreCase = true) ||
-                    preliminaryMerchant.contains(ruleOverride, ignoreCase = true)
-                )
-            val displayMerchant = when {
-                isInterest -> "Zinsen"
-                canApplyRuleOverride -> preliminaryMerchant.takeIf { it == MerchantNameRefiner.refine(ruleOverride) } ?: ruleOverride
-                isCashWithdrawal -> "Geld abheben"
-                hasRealMerchantText -> preliminaryMerchant
-                isCashDeposit -> "Bargeldeinzahlung"
-                else -> MerchantNameExtractor.friendlyLabelForTechnicalType(
-                    rawType = rawTypePart.ifBlank { descriptiveValues.firstOrNull().orEmpty() },
-                    isRefund = isRefund
-                )
-            }
-
-            // Two-tier duplicate detection so re-importing overlapping or duplicate statements ALWAYS strips duplicates:
-            // Tier 1: Exact hash match (including cross-format txCode hashes & duplicates within the same file)
-            val txCodeVariantHashes = if (txCode.isNotBlank()) {
-                BankCsvFormat.entries.map { fmt -> CsvDuplicateDetection.sha256Short("${fmt.name}_${targetAccount.id}_$txCode") }
-            } else {
-                emptyList()
-            }
-            val matchedHashKey = when {
-                existingHashes.contains(hash) -> hash
-                else -> txCodeVariantHashes.firstOrNull { existingHashes.contains(it) }
-            }
-            val isHashDuplicate = matchedHashKey != null || !seenHashesInFile.add(hash)
-            if (matchedHashKey != null) {
-                existingTxByHash[matchedHashKey]?.let { consumedExistingTxIds.add(it.id) }
-            }
-
-            // Tier 2a: a booking captured live from a push notification. The bank settles card payments one or more
-            // days after the purchase and often names the shop differently, so the date window and the text check
-            // are looser than for imported bookings (see CsvLiveCaptureMatching.findLiveCaptureMatch).
-            val liveCaptureMatch = if (!isHashDuplicate && matchLiveCaptures) {
-                CsvLiveCaptureMatching.findLiveCaptureMatch(
-                    existingTransactions = liveCaptureCandidates,
-                    consumedExistingIds = consumedExistingTxIds,
-                    accountId = targetAccount.id,
-                    dateKey = dateKey,
-                    amountCents = absCents,
-                    signedCents = signedCents,
-                    candidateMerchants = listOf(displayMerchant, preliminaryMerchant, bestMerchantSource),
-                    candidatePurpose = fullRawPurpose,
-                    reservedForTextMatchIds = liveIdsNamedInFile
-                )
-            } else {
-                null
-            }
-            if (liveCaptureMatch != null) {
-                consumedExistingTxIds.add(liveCaptureMatch.id)
-            }
-
-            // Tier 2b: Content-based 1-to-1 match against already-imported bookings on the same account and day
-            // (catches re-imports even if merchant names, booking types, or detected CSV format changed)
-            val bucketCandidates = existingImportedByBucket[Triple(targetAccount.id, dateKey, absCents)].orEmpty()
-            val matchedContentDuplicate = if (!isHashDuplicate && liveCaptureMatch == null && bucketCandidates.isNotEmpty()) {
-                CsvDuplicateDetection.findMatchingExistingDuplicate(
-                    existingTransactions = bucketCandidates,
-                    consumedExistingIds = consumedExistingTxIds,
-                    accountId = targetAccount.id,
-                    dateKey = dateKey,
-                    amountCents = absCents,
-                    signedCents = signedCents,
-                    candidateMerchant = displayMerchant,
-                    candidatePreliminaryMerchant = preliminaryMerchant,
-                    candidatePurpose = fullRawPurpose,
-                    candidateType = txType,
-                    isInterest = isInterest
-                )
-            } else {
-                null
-            }
-            if (matchedContentDuplicate != null) {
-                consumedExistingTxIds.add(matchedContentDuplicate.id)
-            }
-            val upgradesLiveTx = liveCaptureMatch
-                ?: matchedContentDuplicate?.takeIf { it.externalHash?.startsWith(CsvLiveCaptureMatching.LIVE_CAPTURE_HASH_PREFIX) == true }
-
-            val isDuplicate = isHashDuplicate || liveCaptureMatch != null || matchedContentDuplicate != null
-            if (isDuplicate) dupCount++
-            if (isRefund && !isDuplicate) refundCount++
-
-            // Automatic Fixposten matching (both fixed incomes & fixed expenses) via rule or title/provider
-            val matchedFixedItem = if (!isInterest && (txType == TransactionType.EXPENSE || txType == TransactionType.INCOME)) {
-                CsvFixedItemMatching.findBestFixedItemMatch(
-                    txType = txType,
-                    merchantName = displayMerchant,
-                    rawPurpose = fullRawPurpose,
-                    amountCents = absCents,
-                    matchedRule = matchedRule,
-                    activeFixedItems = activeFixedItems
-                )
-            } else null
-
-            val replacedAutoFixedTx = if (!isDuplicate && matchedFixedItem != null) {
-                CsvFixedItemMatching.findMatchingAutoFixedPlaceholder(
-                    existingTransactions = existingTransactions,
-                    fixedItemId = matchedFixedItem.id,
-                    yearMonth = parsedDate.first,
-                    txType = txType
-                )
-            } else null
-
-            // Automatic reconciliation against previously entered manual (rounded) bookings,
-            // manually logged cash deposits, manual Bargeld->Konto transfers, and manual ATM withdrawals.
-            val manualMatch = if (!isDuplicate && (!hasGenericMerchantName || isCashDeposit || isCashWithdrawal)) {
-                CsvCashAndManualMatching.findBestManualReconciliationMatch(
-                    candidates = manualCandidates,
-                    alreadyMatchedIds = matchedManualIds,
-                    merchantName = displayMerchant,
-                    rawPurpose = fullRawPurpose,
-                    amountCents = absCents,
-                    txType = txType,
-                    dateKey = dateKey,
-                    accountId = targetAccount.id,
-                    accountById = accountById,
-                    isCashDeposit = isCashDeposit,
-                    isCashWithdrawal = isCashWithdrawal
-                )
-            } else null
-
-            if (manualMatch != null) {
-                matchedManualIds.add(manualMatch.id)
-                reconciledCount++
-            }
-
-            val resolvedCategoryId = if (txType == TransactionType.TRANSFER) {
-                null
-            } else {
-                when {
-                    isInterest -> zinsenCategory?.id
-                    manualMatch?.categoryId != null -> manualMatch.categoryId
-                    refundCategoryId != null -> refundCategoryId
-                    matchedRule != null && matchedRule.categoryId > 0L -> matchedRule.categoryId
-                    matchedFixedItem?.categoryId != null -> matchedFixedItem.categoryId
-                    else -> {
-                        val guessed = MerchantNameExtractor.guessCategoryName(displayMerchant, fullRawPurpose)
-                        guessed?.let { categoryByName[it.lowercase()]?.id }
-                    }
-                }
-            }
-
-            previews.add(
-                ImportPreviewItem(
-                    id = "${i}_$hash",
-                    merchantName = displayMerchant,
-                    rawPurpose = fullRawPurpose,
-                    amountCents = absCents,
-                    type = txType,
-                    yearMonth = parsedDate.first,
-                    dayOfMonth = parsedDate.second,
-                    dateKey = dateKey,
-                    accountId = targetAccount.id,
-                    categoryId = resolvedCategoryId,
-                    externalHash = hash,
-                    isDuplicate = isDuplicate,
-                    isRefundDetected = isRefund,
-                    needsCategoryReview = txType != TransactionType.TRANSFER && resolvedCategoryId == null,
-                    reconcileTargetTxId = manualMatch?.id,
-                    reconcilePreviousAmountCents = manualMatch?.let { CashDepositMatcher.originalBankAmountCents(it) ?: it.amountCents },
-                    reconcilePreviousMerchant = manualMatch?.merchantName,
-                    rawCsvDetails = rawCsvDetails,
-                    hasGenericMerchantName = hasGenericMerchantName,
-                    linkedRefundTxId = refundLinkedTxId,
-                    linkedFixedItemId = matchedFixedItem?.id,
-                    linkedFixedItemTitle = matchedFixedItem?.title,
-                    replacesAutoFixedTxId = replacedAutoFixedTx?.id,
-                    transferAccountId = previewTransferAccountId,
-                    upgradesLiveTxId = upgradesLiveTx?.id,
-                    duplicateOfTxId = matchedContentDuplicate?.id
-                        ?: liveCaptureMatch?.id
-                        ?: matchedHashKey?.let { existingTxByHash[it]?.id }
-                )
-            )
-        }
-
-        // PayPal rule: money a person sent repeatedly (>= PAYPAL_REPEAT_SENDER_MIN times, existing + current file) is
-        // suggested as "Freizeit & Sport" – only a suggestion, the row stays marked for review
-        val finalPreviews = if (isPayPalImport && freizeitCategory != null) {
-            // Placeholders like "Buchung (ohne Händler)" are no sender
-            val existingPayPalSenderCounts = existingTransactions
-                .filter {
-                    it.accountId == targetAccount.id && it.type == TransactionType.INCOME &&
-                        !MerchantNameExtractor.isGenericTechnicalLabel(it.merchantName)
-                }
-                .groupingBy { it.merchantName.trim().lowercase() }
-                .eachCount()
-
-            val filePayPalSenderCounts = previews
-                .filter { !it.isDuplicate && it.type == TransactionType.INCOME && !it.hasGenericMerchantName }
-                .groupingBy { it.merchantName.trim().lowercase() }
-                .eachCount()
-
-            previews.map { item ->
-                val senderKey = item.merchantName.trim().lowercase()
-                val totalFromSender = (existingPayPalSenderCounts[senderKey] ?: 0) + (filePayPalSenderCounts[senderKey] ?: 0)
-                // Only a fallback: a category from a rule or a reconciled manual booking is the user's choice
-                if (item.type == TransactionType.INCOME &&
-                    item.categoryId == null &&
-                    !item.hasGenericMerchantName &&
-                    !item.isRefundDetected &&
-                    item.linkedFixedItemId == null &&
-                    senderKey.isNotBlank() &&
-                    totalFromSender >= PAYPAL_REPEAT_SENDER_MIN
-                ) {
-                    item.copy(
-                        categoryId = freizeitCategory.id,
-                        needsCategoryReview = true
-                    )
-                } else {
-                    item
-                }
-            }
-        } else {
-            previews
-        }
-
-        if (finalPreviews.isEmpty()) {
+    fun result(records: List<List<String>>): CsvParseResult {
+        val items = suggestFreizeitForRepeatSenders(previews)
+        if (items.isEmpty()) {
             return CsvParseResult(
                 detectedFormat = format,
                 items = emptyList(),
                 skippedDuplicatesCount = dupCount,
                 refundsCount = refundCount,
                 reconciledManualCount = reconciledCount,
-                errorMessage = when {
-                    pendingRows > 0 && unreadableRows == 0 && dupCount == 0 ->
-                        "Die Datei enthält nur vorgemerkte Umsätze ($pendingRows). Sie werden übernommen, sobald die Bank sie gebucht hat."
-                    else -> "Keine Buchungszeilen in der Datei erkannt. Prüfe, ob die CSV-Datei Umsätze mit Datum und Betrag enthält."
+                errorMessage = if (pendingRows > 0 && unreadableRows == 0 && dupCount == 0) {
+                    "Die Datei enthält nur vorgemerkte Umsätze ($pendingRows). Sie werden übernommen, sobald die Bank sie gebucht hat."
+                } else {
+                    "Keine Buchungszeilen in der Datei erkannt. Prüfe, ob die CSV-Datei Umsätze mit Datum und Betrag enthält."
                 },
                 unreadableRowsCount = unreadableRows,
                 pendingRowsCount = pendingRows
             )
         }
-
         return CsvParseResult(
             detectedFormat = format,
-            items = finalPreviews,
+            items = items,
             skippedDuplicatesCount = dupCount,
             refundsCount = refundCount,
             reconciledManualCount = reconciledCount,
-            statementBalance = if (hasExplicitHeader) CsvAmountParsing.findStatementBalance(records, dataStartIdx, headers, dateCol, slashMonthFirst) else null,
+            statementBalance = if (columns.hasExplicitHeader) {
+                CsvAmountParsing.findStatementBalance(records, columns.dataStartIdx, columns.headers, columns.date, reader.slashMonthFirst)
+            } else {
+                null
+            },
             unreadableRowsCount = unreadableRows,
             pendingRowsCount = pendingRows
         )
+    }
+
+    /** Classifies one booking row and matches it against the stored bookings. */
+    private fun preview(index: Int, row: CsvRow.Booking): ImportPreviewItem {
+        val dateKey = row.dateKey
+        val absCents = abs(row.signedCents)
+        val texts = readTexts(row.cols)
+        val kind = classify(texts, row.signedCents, absCents, dateKey)
+        val hash = rowHash(texts, kind.isInterest, dateKey, row.signedCents)
+        val ruleMatch = matchRule(texts, kind)
+        val hasGenericMerchantName = !kind.isInterest && !kind.isCashDeposit && !kind.isCashWithdrawal &&
+            !texts.hasRealMerchantText && ruleMatch.rule == null
+        val displayMerchant = displayMerchant(texts, kind, ruleMatch)
+
+        val duplicate = checkDuplicate(hash, texts, kind, dateKey, absCents, row.signedCents, displayMerchant)
+        if (duplicate.isDuplicate) dupCount++
+        if (kind.isRefund && !duplicate.isDuplicate) refundCount++
+
+        // Automatic Fixposten matching (both fixed incomes & fixed expenses) via rule or title/provider
+        val fixedItem = if (!kind.isInterest && (kind.type == TransactionType.EXPENSE || kind.type == TransactionType.INCOME)) {
+            CsvFixedItemMatching.findBestFixedItemMatch(kind.type, displayMerchant, texts.fullRawPurpose, absCents, ruleMatch.rule, activeFixedItems)
+        } else {
+            null
+        }
+        val replacedPlaceholder = if (!duplicate.isDuplicate && fixedItem != null) {
+            CsvFixedItemMatching.findMatchingAutoFixedPlaceholder(existingTransactions, fixedItem.id, row.yearMonth, kind.type)
+        } else {
+            null
+        }
+        // A generic name ("Kartenzahlung") would pair with any manual booking; cash rows pair by their own rules
+        val manualMatch = if (!duplicate.isDuplicate && (!hasGenericMerchantName || kind.isCashDeposit || kind.isCashWithdrawal)) {
+            reconcileWithManualBooking(displayMerchant, texts, absCents, kind, dateKey)
+        } else {
+            null
+        }
+        val categoryId = resolveCategory(kind, manualMatch, ruleMatch.rule, fixedItem, displayMerchant, texts)
+
+        return ImportPreviewItem(
+            id = "${index}_$hash",
+            merchantName = displayMerchant,
+            rawPurpose = texts.fullRawPurpose,
+            amountCents = absCents,
+            type = kind.type,
+            yearMonth = row.yearMonth,
+            dayOfMonth = row.dayOfMonth,
+            dateKey = dateKey,
+            accountId = targetAccount.id,
+            categoryId = categoryId,
+            externalHash = hash,
+            isDuplicate = duplicate.isDuplicate,
+            isRefundDetected = kind.isRefund,
+            needsCategoryReview = kind.type != TransactionType.TRANSFER && categoryId == null,
+            reconcileTargetTxId = manualMatch?.id,
+            reconcilePreviousAmountCents = manualMatch?.let { CashDepositMatcher.originalBankAmountCents(it) ?: it.amountCents },
+            reconcilePreviousMerchant = manualMatch?.merchantName,
+            rawCsvDetails = reader.rawDetails(row.cols),
+            hasGenericMerchantName = hasGenericMerchantName,
+            linkedRefundTxId = kind.refundedExpense?.id,
+            linkedFixedItemId = fixedItem?.id,
+            linkedFixedItemTitle = fixedItem?.title,
+            replacesAutoFixedTxId = replacedPlaceholder?.id,
+            transferAccountId = if (kind.isCashWithdrawal) cashWithdrawalTarget() else null,
+            upgradesLiveTxId = duplicate.upgradesLiveTx?.id,
+            duplicateOfTxId = duplicate.duplicateOf?.id
+        )
+    }
+
+    private fun readTexts(cols: List<String>): RowTexts {
+        val typeText = reader.typeText(cols)
+        val descriptiveValues = reader.descriptiveValues(cols)
+        // Pick the best non-technical merchant text across all descriptive columns before falling back to the type
+        val merchantTexts = descriptiveValues.filter { !MerchantNameExtractor.isGenericTechnicalLabel(it) }
+        val bestMerchantSource = merchantTexts.firstOrNull().orEmpty()
+        val secondaryMerchantSource = merchantTexts.drop(1).joinToString(" · ")
+        val baseName = if (bestMerchantSource.isNotBlank()) {
+            MerchantNameExtractor.extractBaseName(
+                rawText = listOf(bestMerchantSource, secondaryMerchantSource).filter { it.isNotBlank() }.joinToString(" · "),
+                fallbackMerchant = bestMerchantSource
+            )
+        } else {
+            ""
+        }
+        val merchant = if (baseName.isBlank()) "" else MerchantNameRefiner.refine(baseName, bestMerchantSource)
+        return RowTexts(
+            typeText = typeText,
+            txCode = reader.txCode(cols),
+            descriptiveValues = descriptiveValues,
+            descriptivePurpose = descriptiveValues.joinToString(" · "),
+            fullRawPurpose = (descriptiveValues + listOf(typeText)).filter { it.isNotBlank() }.distinct().joinToString(" · "),
+            bestMerchantSource = bestMerchantSource,
+            baseName = baseName,
+            merchant = merchant,
+            hasRealMerchantText = merchant.isNotBlank() && !MerchantNameExtractor.isGenericTechnicalLabel(merchant)
+        )
+    }
+
+    private fun classify(texts: RowTexts, signedCents: Long, absCents: Long, dateKey: Int): RowKind {
+        val isInterest = MerchantNameExtractor.isTradeRepublicInterest(
+            sourceAccountName = interestAccountName,
+            merchantOrCounterparty = texts.merchant.ifBlank { texts.typeText },
+            rawPurpose = texts.fullRawPurpose,
+            signedCents = signedCents
+        )
+        val merchant = if (isInterest) "Zinsen" else texts.merchant
+        // Refund detection: ONLY automatic for positive incoming bookings from Amazon or AliExpress.
+        // All other positive incoming bookings stay INCOME so the user can choose refunds manually.
+        val isRefund = !isInterest && signedCents > 0L && MerchantNameExtractor.isAutoRefundMerchant(merchant, texts.fullRawPurpose)
+        val refundedExpense = if (isRefund && texts.hasRealMerchantText) findRefundedExpense(merchant, absCents, dateKey) else null
+        val cashText = merchant.ifBlank { texts.typeText }
+        val isCashWithdrawal = !isInterest && !isRefund && signedCents < 0L &&
+            !CashDepositMatcher.isCashAccount(targetAccount) &&
+            CsvCashAndManualMatching.isBankCashWithdrawal(cashText, texts.fullRawPurpose, isCommerzbank, signedCents)
+        val type = when {
+            isInterest -> TransactionType.INCOME
+            isRefund -> TransactionType.REFUND
+            isCashWithdrawal -> TransactionType.TRANSFER
+            signedCents < 0L -> TransactionType.EXPENSE
+            else -> TransactionType.INCOME
+        }
+        return RowKind(
+            isInterest = isInterest,
+            merchant = merchant,
+            isRefund = isRefund,
+            refundedExpense = refundedExpense,
+            isCashWithdrawal = isCashWithdrawal,
+            isCashDeposit = CsvCashAndManualMatching.isBankCashDeposit(cashText, texts.fullRawPurpose, isCommerzbank, type),
+            type = type
+        )
+    }
+
+    /** The latest earlier purchase at the same merchant that is at least as large as the refund. */
+    private fun findRefundedExpense(merchant: String, absCents: Long, dateKey: Int): TransactionEntity? = existingTransactions
+        .filter { tx ->
+            tx.type == TransactionType.EXPENSE &&
+                !tx.isAutoGeneratedFixed &&
+                tx.merchantName.equals(merchant, ignoreCase = true) &&
+                tx.amountCents >= absCents &&
+                // A refund can only belong to a purchase made before it
+                tx.dateKey <= dateKey
+        }
+        .maxByOrNull { it.dateKey }
+
+    /** The cash account an ATM withdrawal moves the money to; a placeholder id creates one on import. */
+    private fun cashWithdrawalTarget(): Long =
+        primaryCashAccount?.id?.takeIf { it != targetAccount.id } ?: CashDepositMatcher.AUTO_CREATE_CASH_ACCOUNT_ID
+
+    /**
+     * Deterministic hash that prevents a double import (especially PayPal exports with overlapping dates). The bank's
+     * booking id is the best key; without one it is account, day, amount and merchant.
+     */
+    private fun rowHash(texts: RowTexts, isInterest: Boolean, dateKey: Int, signedCents: Long): String {
+        if (texts.txCode.isNotBlank()) return CsvDuplicateDetection.sha256Short(txCodeHashBasis(format, texts.txCode))
+        val merchantBasis = (if (isInterest) "zinsen" else texts.baseName.ifBlank { texts.typeText }).lowercase()
+        val basis = "${targetAccount.id}_${dateKey}_${signedCents}_$merchantBasis"
+        // 1st occurrence keeps the legacy hash (stays compatible with already imported data),
+        // every further identical row in the same file gets a stable occurrence suffix.
+        val occurrence = (occurrencesByBasisInFile[basis] ?: 0) + 1
+        occurrencesByBasisInFile[basis] = occurrence
+        return CsvDuplicateDetection.sha256Short(if (occurrence == 1) basis else "$basis#$occurrence")
+    }
+
+    private fun txCodeHashBasis(format: BankCsvFormat, txCode: String) = "${format.name}_${targetAccount.id}_$txCode"
+
+    /**
+     * Learned merchant rules via precompiled whole-word regexes (ignoring technical CSV type tokens like
+     * `card_transaction` so a rule for "Action" never hijacks every card purchase!). Rules learned before the name
+     * recognition was improved still contain the longer bank name, hence the second try with the base name.
+     */
+    private fun matchRule(texts: RowTexts, kind: RowKind): RuleMatch {
+        val byMerchant = CsvMerchantRuleMatching.findRuleInMerchant(compiledRules, kind.merchant)
+            ?: texts.baseName.takeIf { it.isNotBlank() && !kind.isInterest }?.let { CsvMerchantRuleMatching.findRuleInMerchant(compiledRules, it) }
+        return RuleMatch(byMerchant, byMerchant ?: CsvMerchantRuleMatching.findRuleInPurpose(compiledRules, texts.descriptivePurpose))
+    }
+
+    private fun displayMerchant(texts: RowTexts, kind: RowKind, ruleMatch: RuleMatch): String {
+        // A rule found only in the purpose may rename a real merchant only if the names belong together
+        val ruleOverride = ruleMatch.rule?.displayNameOverride?.trim().orEmpty()
+        val canApplyRuleOverride = ruleOverride.isNotBlank() && (
+            !texts.hasRealMerchantText ||
+                ruleMatch.byMerchant != null ||
+                ruleOverride.contains(kind.merchant, ignoreCase = true) ||
+                kind.merchant.contains(ruleOverride, ignoreCase = true)
+            )
+        return when {
+            kind.isInterest -> "Zinsen"
+            canApplyRuleOverride -> kind.merchant.takeIf { it == MerchantNameRefiner.refine(ruleOverride) } ?: ruleOverride
+            kind.isCashWithdrawal -> "Geld abheben"
+            texts.hasRealMerchantText -> kind.merchant
+            kind.isCashDeposit -> "Bargeldeinzahlung"
+            else -> MerchantNameExtractor.friendlyLabelForTechnicalType(
+                rawType = texts.typeText.ifBlank { texts.descriptiveValues.firstOrNull().orEmpty() },
+                isRefund = kind.isRefund
+            )
+        }
+    }
+
+    /**
+     * Duplicate detection in tiers, so re-importing overlapping or duplicate statements ALWAYS strips duplicates.
+     * Each stored booking is matched to at most one row ([consumedExistingTxIds]).
+     */
+    private fun checkDuplicate(
+        hash: String,
+        texts: RowTexts,
+        kind: RowKind,
+        dateKey: Int,
+        absCents: Long,
+        signedCents: Long,
+        displayMerchant: String
+    ): DuplicateCheck {
+        // Tier 1: Exact hash match (including cross-format txCode hashes & duplicates within the same file).
+        // A hash found in the stored bookings is not remembered for the file.
+        val storedHash = findStoredHash(hash, texts.txCode)
+        if (storedHash != null || !seenHashesInFile.add(hash)) {
+            val stored = storedHash?.let { existingTxByHash[it] }
+            stored?.let { consumedExistingTxIds.add(it.id) }
+            return DuplicateCheck(isDuplicate = true, duplicateOf = stored)
+        }
+
+        // Tier 2a: a booking captured live from a push notification. The bank settles card payments one or more
+        // days after the purchase and often names the shop differently, so the date window and the text check
+        // are looser than for imported bookings (see CsvLiveCaptureMatching.findLiveCaptureMatch).
+        val liveCapture = if (matchLiveCaptures) {
+            CsvLiveCaptureMatching.findLiveCaptureMatch(
+                existingTransactions = liveCaptureCandidates,
+                consumedExistingIds = consumedExistingTxIds,
+                accountId = targetAccount.id,
+                dateKey = dateKey,
+                amountCents = absCents,
+                signedCents = signedCents,
+                candidateMerchants = listOf(displayMerchant, kind.merchant, texts.bestMerchantSource),
+                candidatePurpose = texts.fullRawPurpose,
+                reservedForTextMatchIds = liveIdsNamedInFile
+            )
+        } else {
+            null
+        }
+        if (liveCapture != null) {
+            consumedExistingTxIds.add(liveCapture.id)
+            return DuplicateCheck(isDuplicate = true, duplicateOf = liveCapture, upgradesLiveTx = liveCapture)
+        }
+
+        // Tier 2b: Content-based 1-to-1 match against already-imported bookings on the same account and day
+        // (catches re-imports even if merchant names, booking types, or detected CSV format changed)
+        val contentDuplicate = CsvDuplicateDetection.findMatchingExistingDuplicate(
+            existingTransactions = existingImportedByBucket[Triple(targetAccount.id, dateKey, absCents)].orEmpty(),
+            consumedExistingIds = consumedExistingTxIds,
+            accountId = targetAccount.id,
+            dateKey = dateKey,
+            amountCents = absCents,
+            signedCents = signedCents,
+            candidateMerchant = displayMerchant,
+            candidatePreliminaryMerchant = kind.merchant,
+            candidatePurpose = texts.fullRawPurpose,
+            candidateType = kind.type,
+            isInterest = kind.isInterest
+        ) ?: return DuplicateCheck(isDuplicate = false)
+        consumedExistingTxIds.add(contentDuplicate.id)
+        return DuplicateCheck(
+            isDuplicate = true,
+            duplicateOf = contentDuplicate,
+            // A stored live booking with the bank's date (imported once before) is confirmed as well
+            upgradesLiveTx = contentDuplicate.takeIf {
+                it.externalHash?.startsWith(CsvLiveCaptureMatching.LIVE_CAPTURE_HASH_PREFIX) == true
+            }
+        )
+    }
+
+    /** The stored hash this row repeats: its own, or the txCode hash an import as another bank format would have made. */
+    private fun findStoredHash(hash: String, txCode: String): String? {
+        if (existingHashes.contains(hash)) return hash
+        if (txCode.isBlank()) return null
+        return BankCsvFormat.entries
+            .map { fmt -> CsvDuplicateDetection.sha256Short(txCodeHashBasis(fmt, txCode)) }
+            .firstOrNull { existingHashes.contains(it) }
+    }
+
+    /**
+     * Automatic reconciliation against previously entered manual (rounded) bookings, manually logged cash
+     * deposits, manual Bargeld->Konto transfers, and manual ATM withdrawals.
+     */
+    private fun reconcileWithManualBooking(
+        displayMerchant: String,
+        texts: RowTexts,
+        absCents: Long,
+        kind: RowKind,
+        dateKey: Int
+    ): TransactionEntity? {
+        val match = CsvCashAndManualMatching.findBestManualReconciliationMatch(
+            candidates = manualCandidates,
+            alreadyMatchedIds = matchedManualIds,
+            merchantName = displayMerchant,
+            rawPurpose = texts.fullRawPurpose,
+            amountCents = absCents,
+            txType = kind.type,
+            dateKey = dateKey,
+            accountId = targetAccount.id,
+            accountById = accountById,
+            isCashDeposit = kind.isCashDeposit,
+            isCashWithdrawal = kind.isCashWithdrawal
+        ) ?: return null
+        matchedManualIds.add(match.id)
+        reconciledCount++
+        return match
+    }
+
+    /** Category in priority order; transfers have none. Without any source it is guessed from the merchant. */
+    private fun resolveCategory(
+        kind: RowKind,
+        manualMatch: TransactionEntity?,
+        rule: MerchantRuleEntity?,
+        fixedItem: FixedItemEntity?,
+        displayMerchant: String,
+        texts: RowTexts
+    ): Long? {
+        if (kind.type == TransactionType.TRANSFER) return null
+        return when {
+            kind.isInterest -> zinsenCategory?.id
+            manualMatch?.categoryId != null -> manualMatch.categoryId
+            kind.refundedExpense?.categoryId != null -> kind.refundedExpense.categoryId
+            rule != null && rule.categoryId > 0L -> rule.categoryId
+            fixedItem?.categoryId != null -> fixedItem.categoryId
+            else -> MerchantNameExtractor.guessCategoryName(displayMerchant, texts.fullRawPurpose)
+                ?.let { categoryByName[it.lowercase()]?.id }
+        }
+    }
+
+    /**
+     * PayPal rule: money a person sent repeatedly (>= PAYPAL_REPEAT_SENDER_MIN times, existing + current file) is
+     * suggested as "Freizeit & Sport" – only a suggestion, the row stays marked for review.
+     */
+    private fun suggestFreizeitForRepeatSenders(previews: List<ImportPreviewItem>): List<ImportPreviewItem> {
+        if (!isPayPalImport || freizeitCategory == null) return previews
+        // Placeholders like "Buchung (ohne Händler)" are no sender
+        val existingSenderCounts = existingTransactions
+            .filter {
+                it.accountId == targetAccount.id && it.type == TransactionType.INCOME &&
+                    !MerchantNameExtractor.isGenericTechnicalLabel(it.merchantName)
+            }
+            .groupingBy { it.merchantName.trim().lowercase() }
+            .eachCount()
+        val fileSenderCounts = previews
+            .filter { !it.isDuplicate && it.type == TransactionType.INCOME && !it.hasGenericMerchantName }
+            .groupingBy { it.merchantName.trim().lowercase() }
+            .eachCount()
+
+        return previews.map { item ->
+            val senderKey = item.merchantName.trim().lowercase()
+            val totalFromSender = (existingSenderCounts[senderKey] ?: 0) + (fileSenderCounts[senderKey] ?: 0)
+            // Only a fallback: a category from a rule or a reconciled manual booking is the user's choice
+            val suggest = item.type == TransactionType.INCOME &&
+                item.categoryId == null &&
+                !item.hasGenericMerchantName &&
+                !item.isRefundDetected &&
+                item.linkedFixedItemId == null &&
+                senderKey.isNotBlank() &&
+                totalFromSender >= CsvBankImporter.PAYPAL_REPEAT_SENDER_MIN
+            if (suggest) item.copy(categoryId = freizeitCategory.id, needsCategoryReview = true) else item
+        }
+    }
+
+    /**
+     * Live bookings that some row of the file names by shop. Without this the only candidate went to whichever
+     * row with the same amount came first in the file: Netflix took the REWE push and REWE was imported twice.
+     * Deliberately looser than the row reading: pending, PayPal bookkeeping and foreign currency rows count too.
+     */
+    private fun liveCapturesNamedIn(dataRows: List<List<String>>): Set<Long> = buildSet {
+        for (cols in dataRows) {
+            if (cols.size <= columns.date) continue
+            val date = reader.date(cols) ?: continue
+            val signed = reader.amountCents(cols)?.let { reader.applySignColumn(cols, it) } ?: continue
+            val rowDateKey = DateUtils.makeDateKey(date.first, date.second)
+            val texts = reader.descriptiveValues(cols)
+            val purpose = (texts + reader.typeText(cols)).filter { it.isNotBlank() }.joinToString(" · ")
+            liveCaptureCandidates
+                .filter {
+                    CsvLiveCaptureMatching.isLiveCaptureWindowMatch(it, targetAccount.id, rowDateKey, abs(signed), signed) &&
+                        CsvLiveCaptureMatching.liveCaptureTextScore(it, texts, purpose) > 0
+                }
+                .forEach { add(it.id) }
+        }
+    }
+
+    /**
+     * Already-imported bookings by (accountId, dateKey, amountCents) — also under the original pre-offset or
+     * pre-split bank amount — so duplicate detection runs in O(1) per CSV row even after splits/offsets.
+     */
+    private fun indexImportedByDayAndAmount(
+        transactions: List<TransactionEntity>
+    ): Map<Triple<Long, Int, Long>, List<TransactionEntity>> {
+        val index = mutableMapOf<Triple<Long, Int, Long>, MutableList<TransactionEntity>>()
+        for (tx in transactions) {
+            if (tx.isAutoGeneratedFixed || tx.externalHash.isNullOrBlank()) continue
+            index.getOrPut(Triple(tx.accountId, tx.dateKey, tx.amountCents)) { mutableListOf() }.add(tx)
+            val origCents = CashDepositMatcher.originalBankAmountCents(tx)
+            if (origCents != null && origCents != tx.amountCents) {
+                index.getOrPut(Triple(tx.accountId, tx.dateKey, origCents)) { mutableListOf() }.add(tx)
+            }
+        }
+        return index
     }
 }

@@ -111,7 +111,107 @@ object CsvFormatDetection {
         return records
     }
 
-    internal fun normalizeHeader(raw: String): String {
+    /**
+     * Where each value sits in the rows. A header row is the first row with a date and an amount header; banks
+     * like Commerzbank put several metadata lines before it. Without a recognisable header (e.g. a headerless
+     * Commerzbank export) the date, amount and purpose columns are guessed from the content.
+     */
+    internal fun detectColumns(records: List<List<String>>): CsvColumns {
+        val headerIdx = records.indexOfFirst { isHeaderRow(it) }
+        val hasExplicitHeader = headerIdx >= 0
+        val rawHeaders = if (hasExplicitHeader) records[headerIdx].map { it.trim().replace("\"", "").replace("﻿", "") } else emptyList()
+        val dataStartIdx = if (hasExplicitHeader) headerIdx + 1 else 0
+        val dataRows = records.drop(dataStartIdx)
+
+        var columns = columnsFromHeaders(rawHeaders, hasExplicitHeader, dataStartIdx)
+        if (!columns.hasDateAndAmount) columns = guessColumnsFromContent(columns, dataRows.take(15))
+        // A debit/credit column without a header (e.g. Volksbank "S"/"H"): found by its content
+        if (columns.sign < 0) columns = columns.copy(sign = findSignColumnByContent(columns, dataRows.take(50)))
+        return columns.copy(orderedText = orderedTextColumns(columns))
+    }
+
+    private fun isHeaderRow(row: List<String>): Boolean {
+        val lowerCells = row.map { normalizeHeader(it) }
+        val hasDateHeader = lowerCells.any { isDateHeader(it) }
+        val hasAmountHeader = lowerCells.any { isAmountHeader(it) || isDebitHeader(it) || isCreditHeader(it) }
+        return hasDateHeader && hasAmountHeader
+    }
+
+    /** Columns named by the header; all -1 without a header row. */
+    private fun columnsFromHeaders(rawHeaders: List<String>, hasExplicitHeader: Boolean, dataStartIdx: Int): CsvColumns {
+        val headers = rawHeaders.map { normalizeHeader(it) }
+        return CsvColumns(
+            hasExplicitHeader = hasExplicitHeader,
+            rawHeaders = rawHeaders,
+            headers = headers,
+            dataStartIdx = dataStartIdx,
+            date = findDateColumn(headers),
+            // Fallback to Wertstellung if Buchungstag is empty (e.g. pending Commerzbank bookings)
+            valueDate = headers.indexOfFirst { it.contains("wertstellung") || it.contains("valuta") },
+            amount = findAmountColumn(headers),
+            debit = headers.indexOfFirst { isDebitHeader(it) },
+            credit = headers.indexOfFirst { isCreditHeader(it) },
+            name = findNameColumn(headers),
+            purpose = findPurposeColumn(headers),
+            type = findTypeColumn(headers),
+            status = headers.indexOfFirst { it == "status" || it == "state" },
+            // Only real per-booking ids. A "Mandatsreferenz" is the same for every debit of a creditor and a
+            // "Kundenreferenz" is often "NOTPROVIDED": as a hash key every later month counted as a duplicate.
+            // Plain "Referenz" is the unique key written by BankTransactionParser.
+            txCode = headers.indexOfFirst {
+                it.contains("transaktionscode") ||
+                    it == "referenz" ||
+                    it.contains("transaction id") ||
+                    it.contains("transaction_id") ||
+                    it == "id" ||
+                    it == "tx_id"
+            },
+            sign = headers.indexOfFirst { it == "soll/haben" || it == "s/h" || it == "vorzeichen" || it == "direction" },
+            payPalTime = headers.indexOfFirst { it == "uhrzeit" || it == "time" },
+            payPalRelatedCode = headers.indexOfFirst {
+                it.contains("zugehörig") || it.contains("zugehoerig") || it.contains("reference txn")
+            }
+        )
+    }
+
+    /** Date, amount and purpose column found by what most sample rows contain (headerless or unusual exports). */
+    private fun guessColumnsFromContent(columns: CsvColumns, sampleRows: List<List<String>>): CsvColumns {
+        val maxCols = sampleRows.maxOfOrNull { it.size } ?: 0
+        // The column that holds a date / an amount in most sample rows, not the first one with a single hit
+        // (one booking text with a date in it would otherwise become the date column)
+        fun bestColumn(exclude: Int, hit: (String) -> Boolean): Int {
+            val counts = (0 until maxCols).filter { it != exclude }.associateWith { col -> sampleRows.count { r -> col < r.size && hit(r[col]) } }
+            val best = counts.maxByOrNull { it.value } ?: return -1
+            return if (best.value >= 1) counts.entries.first { it.value == best.value }.key else -1
+        }
+        val date = if (columns.date >= 0) columns.date else bestColumn(-1) { DateUtils.parseDateStringToYearMonthAndDay(it) != null }
+        val amount = if (columns.hasAmount) columns.amount else bestColumn(date) { CsvAmountParsing.looksLikeAmountCell(it) }
+        // The purpose is the column with the most text
+        val purpose = if (columns.purpose >= 0) columns.purpose else (0 until maxCols).maxByOrNull { col ->
+            if (col == date || col == amount || col == columns.type) 0
+            else sampleRows.sumOf { r -> r.getOrNull(col)?.length ?: 0 }
+        } ?: -1
+        return columns.copy(date = date, amount = amount, purpose = purpose)
+    }
+
+    private fun findSignColumnByContent(columns: CsvColumns, sample: List<List<String>>): Int {
+        val width = sample.maxOfOrNull { it.size } ?: 0
+        return (0 until width).firstOrNull { col ->
+            col != columns.date && col != columns.amount && col != columns.type &&
+                sample.mapNotNull { it.getOrNull(col)?.trim()?.uppercase()?.takeIf { v -> v.isNotEmpty() } }.let { vals ->
+                    vals.size >= 2 && vals.all { it == "S" || it == "H" }
+                }
+        } ?: -1
+    }
+
+    /** All descriptive text columns (no numbers, dates, types or balances), most important first. */
+    private fun orderedTextColumns(columns: CsvColumns): List<Int> {
+        if (!columns.hasExplicitHeader) return listOf(columns.name, columns.purpose).filter { it >= 0 }.distinct()
+        val excluded = with(columns) { setOf(date, amount, debit, credit, type, status, txCode, sign) }
+        return findOrderedDescriptiveTextColumns(columns.headers, excluded, columns.name, columns.purpose)
+    }
+
+    private fun normalizeHeader(raw: String): String {
         return raw.trim()
             .replace("\"", "")
             .replace("\uFEFF", "")
@@ -119,7 +219,7 @@ object CsvFormatDetection {
             .lowercase()
     }
 
-    internal fun isDateHeader(h: String): Boolean {
+    private fun isDateHeader(h: String): Boolean {
         return h == "buchungstag" ||
             h.contains("buchungstag") ||
             h.contains("buchungsdatum") ||
@@ -133,7 +233,7 @@ object CsvFormatDetection {
             h == "zeitpunkt"
     }
 
-    internal fun isAmountHeader(h: String): Boolean {
+    private fun isAmountHeader(h: String): Boolean {
         if (h.contains("wertstellung") || h.contains("saldo") || h.contains("balance")) return false
         return h == "betrag" ||
             h.contains("betrag") ||
@@ -148,7 +248,7 @@ object CsvFormatDetection {
             h == "gesamt"
     }
 
-    internal fun isDebitHeader(h: String): Boolean {
+    private fun isDebitHeader(h: String): Boolean {
         if (h.contains("saldo") || h.contains("balance")) return false
         return h == "soll" ||
             h.contains("sollbetrag") ||
@@ -163,7 +263,7 @@ object CsvFormatDetection {
             h == "abgang"
     }
 
-    internal fun isCreditHeader(h: String): Boolean {
+    private fun isCreditHeader(h: String): Boolean {
         if (h.contains("saldo") || h.contains("balance")) return false
         return h == "haben" ||
             h.contains("habenbetrag") ||
@@ -178,7 +278,7 @@ object CsvFormatDetection {
             h == "zugang"
     }
 
-    internal fun findDateColumn(headers: List<String>): Int {
+    private fun findDateColumn(headers: List<String>): Int {
         return headers.indexOfFirst { it.contains("buchungstag") || it.contains("buchungsdatum") }
             .takeIf { it >= 0 }
             ?: headers.indexOfFirst { it == "datum" || it == "date" || it == "timestamp" }
@@ -186,7 +286,7 @@ object CsvFormatDetection {
             ?: headers.indexOfFirst { isDateHeader(it) }
     }
 
-    internal fun findAmountColumn(headers: List<String>): Int {
+    private fun findAmountColumn(headers: List<String>): Int {
         return headers.indexOfFirst { it == "betrag" || it.startsWith("betrag") || it == "amount" || it == "value" }
             .takeIf { it >= 0 }
             // PayPal: "Netto" is what reached or left the balance, "Brutto" still includes the fee
@@ -197,7 +297,7 @@ object CsvFormatDetection {
             ?: headers.indexOfFirst { isAmountHeader(it) }
     }
 
-    internal fun findTypeColumn(headers: List<String>): Int {
+    private fun findTypeColumn(headers: List<String>): Int {
         return headers.indexOfFirst {
             it == "typ" ||
                 it == "type" ||
@@ -211,7 +311,7 @@ object CsvFormatDetection {
         }
     }
 
-    internal fun findNameColumn(headers: List<String>): Int {
+    private fun findNameColumn(headers: List<String>): Int {
         return headers.indexOfFirst {
             it == "name" ||
                 it == "merchant" ||
@@ -234,7 +334,7 @@ object CsvFormatDetection {
         }
     }
 
-    internal fun findPurposeColumn(headers: List<String>): Int {
+    private fun findPurposeColumn(headers: List<String>): Int {
         return headers.indexOfFirst {
             it.contains("buchungstext") ||
                 it.contains("verwendungszweck") ||
@@ -279,7 +379,7 @@ object CsvFormatDetection {
             h == "uuid"
     }
 
-    internal fun findOrderedDescriptiveTextColumns(
+    private fun findOrderedDescriptiveTextColumns(
         headers: List<String>,
         excludedCols: Set<Int>,
         nameCol: Int,
@@ -376,4 +476,39 @@ object CsvFormatDetection {
             else -> BankCsvFormat.GENERIC
         }
     }
+}
+
+/** Where each value sits in the rows of a bank export ([CsvFormatDetection.detectColumns]); -1 = no such column. */
+internal data class CsvColumns(
+    val hasExplicitHeader: Boolean,
+    /** Header cells as written (labels of the raw details in the preview); empty without a header row. */
+    val rawHeaders: List<String>,
+    /** Normalized header cells (lowercase, single spaces); empty without a header row. */
+    val headers: List<String>,
+    /** Index of the first data row in the records. */
+    val dataStartIdx: Int,
+    val date: Int,
+    /** Wertstellung/Valuta: the date of pending rows whose booking day is still blank. */
+    val valueDate: Int,
+    /** Signed amount; banks without one have separate [debit] and [credit] columns. */
+    val amount: Int,
+    val debit: Int,
+    val credit: Int,
+    val name: Int,
+    val purpose: Int,
+    /** Booking type (Umsatzart, PayPal "Typ", Trade Republic event type). */
+    val type: Int,
+    val status: Int,
+    /** Unique id of a booking at the bank (PayPal Transaktionscode, transaction_id, ...). */
+    val txCode: Int,
+    /** Soll/Haben or direction marker that decides the sign of [amount]. */
+    val sign: Int,
+    val payPalTime: Int,
+    /** PayPal "Zugehöriger Transaktionscode": links currency conversion rows to their purchase. */
+    val payPalRelatedCode: Int,
+    /** Descriptive text columns, most important first. */
+    val orderedText: List<Int> = emptyList()
+) {
+    val hasAmount: Boolean get() = amount >= 0 || debit >= 0 || credit >= 0
+    val hasDateAndAmount: Boolean get() = date >= 0 && hasAmount
 }
