@@ -270,287 +270,233 @@ object BackupSerializer {
         // Timestamps are missing in older backups. The duplicate search tells import runs apart by them.
         val now = System.currentTimeMillis()
 
-        fun JSONObject.optLongOrNull(key: String): Long? =
-            if (isNull(key) || !has(key)) null else optLong(key)
-
-        fun JSONObject.optIntOrNull(key: String): Int? =
-            if (isNull(key) || !has(key)) null else optInt(key)
-
-        fun JSONObject.optBooleanOrNull(key: String): Boolean? =
-            if (isNull(key) || !has(key)) null else optBoolean(key)
-
-        val accounts = buildList {
-            val arr = root.optJSONArray("accounts") ?: JSONArray()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                add(AccountEntity(
-                    id = o.optLong("id"), name = o.getString("name"),
-                    accountType = o.optString("accountType", "CHECKING"),
-                    initialBalanceCents = o.optLong("initialBalanceCents"),
-                    iconKey = o.optString("iconKey", "account_balance"),
-                    colorHex = o.optString("colorHex", "#00A89D"),
-                    sortOrder = o.optInt("sortOrder", i),
-                    balanceAnchorCents = if (o.has("balanceAnchorCents")) o.getLong("balanceAnchorCents") else null,
-                    balanceAnchorDateKey = o.optInt("balanceAnchorDateKey", 0),
-                    balanceAnchorMillis = o.optLong("balanceAnchorMillis", 0L),
-                    balanceAnchorSource = o.optString("balanceAnchorSource", "")
-                ))
-            }
-        }
-
-        val budgets = buildList {
-            val arr = root.optJSONArray("budgets") ?: JSONArray()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                add(BudgetEntity(
-                    id = o.optLong("id"), name = o.getString("name"),
-                    categoryId = o.optLong("categoryId"), limitCents = o.optLong("limitCents"),
-                    period = o.optString("period", BudgetPeriod.MONTHLY),
-                    iconKey = o.optString("iconKey", "pie_chart"),
-                    colorHex = o.optString("colorHex", "#857AF5")
-                ))
-            }
-        }
+        val accounts = root.mapObjects("accounts") { o, index -> parseAccount(o, index) }
+        val budgets = root.mapObjects("budgets") { o, _ -> parseBudget(o) }
         val annualBudgetCatIds = budgets.filter { it.period == BudgetPeriod.ANNUAL }.map { it.categoryId }.toSet()
-
-        val categories = buildList {
-            val arr = root.optJSONArray("categories") ?: JSONArray()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val catId = o.optLong("id")
-                val catName = o.getString("name")
-                val rawPeriod = if (o.has("budgetPeriod") && !o.isNull("budgetPeriod")) {
-                    o.optString("budgetPeriod", BudgetPeriod.MONTHLY)
-                } else null
-                val period = resolveRestoredCategoryBudgetPeriod(
-                    rawBudgetPeriod = rawPeriod,
-                    categoryId = catId,
-                    categoryName = catName,
-                    annualBudgetCatIds = annualBudgetCatIds
-                )
-                add(CategoryEntity(
-                    id = catId, name = catName,
-                    iconKey = o.optString("iconKey", "category"),
-                    colorHex = o.optString("colorHex", "#857AF5"),
-                    isIncome = o.optBoolean("isIncome", false),
-                    isDefault = o.optBoolean("isDefault", false),
-                    budgetPeriod = period,
-                    sortOrder = o.optInt("sortOrder", i)
-                ))
-            }
-        }
-
-        val allocations = buildList {
-            val arr = root.optJSONArray("allocations") ?: JSONArray()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                add(BudgetAllocationEntity(
-                    id = o.optLong("id"), year = o.optInt("year", DateUtils.currentYear()),
-                    targetYearMonth = o.optString("targetYearMonth", ""),
-                    budgetId = o.optLong("budgetId"), amountCents = o.optLong("amountCents"),
-                    note = o.optString("note", ""),
-                    createdAt = o.optLong("createdAt", now)
-                ))
-            }
-        }
-
-        val fixedIdsWithoutStart = mutableSetOf<Long>()
-        val parsedFixedItems = buildList {
-            val arr = root.optJSONArray("fixedItems") ?: JSONArray()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                if (!o.has("startYearMonth")) fixedIdsWithoutStart.add(o.optLong("id"))
-                add(FixedItemEntity(
-                    id = o.optLong("id"), title = o.getString("title"),
-                    type = o.optString("type", "EXPENSE"), amountCents = o.optLong("amountCents"),
-                    interval = o.optString("interval", "MONTHLY"), dayOfMonth = o.optInt("dayOfMonth", 1),
-                    categoryId = o.optLongOrNull("categoryId"), accountId = o.optLongOrNull("accountId"),
-                    isContract = o.optBoolean("isContract", false),
-                    providerName = o.optString("providerName", ""),
-                    cancellationNoticeDays = o.optInt("cancellationNoticeDays", 30),
-                    contractEndDate = o.optString("contractEndDate", ""),
-                    isActive = o.optBoolean("isActive", true),
-                    startYearMonth = o.optString("startYearMonth", ""),
-                    tariffDetails = o.optString("tariffDetails", ""),
-                    switchDisadvantages = o.optString("switchDisadvantages", ""),
-                    bestTariffConfirmedAt = o.optLong("bestTariffConfirmedAt", 0L),
-                    isCancelled = o.optBoolean("isCancelled", false),
-                    cancellationNoticeMonths = o.optInt("cancellationNoticeMonths", 0)
-                ))
-            }
-        }
-
-        val transactions = buildList {
-            val arr = root.optJSONArray("transactions") ?: JSONArray()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val rawType = o.optString("type", TransactionType.EXPENSE)
-                if (rawType == "INTERNAL_TRANSFER") continue
-                add(TransactionEntity(
-                    id = o.optLong("id"), merchantName = o.getString("merchantName"),
-                    rawPurpose = o.optString("rawPurpose", ""), amountCents = o.optLong("amountCents"),
-                    type = rawType, yearMonth = o.getString("yearMonth"),
-                    dayOfMonth = o.optInt("dayOfMonth", 1), dateKey = o.optInt("dateKey"),
-                    accountId = o.optLong("accountId"),
-                    categoryId = o.optLongOrNull("categoryId"),
-                    fixedItemId = o.optLongOrNull("fixedItemId"),
-                    allocationMode = o.optString("allocationMode", "SINGLE_MONTH"),
-                    spreadStartYearMonth = o.optString("spreadStartYearMonth", ""),
-                    spreadMonthsCount = o.optInt("spreadMonthsCount", 1),
-                    incomeAllocationScope = o.optString("incomeAllocationScope", "MONTHLY"),
-                    externalHash = if (o.isNull("externalHash") || !o.has("externalHash")) null else o.optString("externalHash"),
-                    linkedRefundTxId = o.optLongOrNull("linkedRefundTxId"),
-                    refundTargetYearMonth = if (o.isNull("refundTargetYearMonth") || !o.has("refundTargetYearMonth")) {
-                        null
-                    } else {
-                        o.optString("refundTargetYearMonth").takeIf { it.isNotBlank() }
-                    },
-                    isAutoGeneratedFixed = o.optBoolean("isAutoGeneratedFixed", false),
-                    isHidden = o.optBoolean("isHidden", false),
-                    isCategoryManual = o.optBoolean("isCategoryManual", false),
-                    transferAccountId = o.optLongOrNull("transferAccountId"),
-                    isTransferReviewed = o.optBoolean("isTransferReviewed", false),
-                    splitParentTxId = o.optLongOrNull("splitParentTxId"),
-                    costOfIncomeTxId = o.optLongOrNull("costOfIncomeTxId"),
-                    savingsGoalId = o.optLongOrNull("savingsGoalId"),
-                    createdAt = o.optLong("createdAt", now)
-                ))
-            }
-        }
-
-        // Older backups have no "startYearMonth": derive it like DB migration 4->5 does (earliest linked
-        // booking, otherwise the current month) so restoring doesn't re-enable retroactive auto-bookings.
-        val firstLinkedMonthByFixedId = transactions
-            .filter { it.fixedItemId != null }
-            .groupBy { it.fixedItemId!! }
-            .mapValues { (_, txs) -> txs.minOf { it.yearMonth } }
-        val fixedItems = parsedFixedItems.map { f ->
-            if (f.id in fixedIdsWithoutStart) {
-                f.copy(startYearMonth = firstLinkedMonthByFixedId[f.id] ?: DateUtils.currentYearMonth())
-            } else f
-        }
-
-        val rules = buildList {
-            val arr = root.optJSONArray("rules") ?: JSONArray()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                if (o.optBoolean("isInternalTransferRule", false)) continue
-                add(MerchantRuleEntity(
-                    id = o.optLong("id"), pattern = o.getString("pattern"),
-                    displayNameOverride = o.optString("displayNameOverride", ""),
-                    categoryId = o.optLong("categoryId"),
-                    linkedFixedItemId = o.optLongOrNull("linkedFixedItemId"),
-                    createdAt = o.optLong("createdAt", now)
-                ))
-            }
-        }
-
-        val savings = buildList {
-            val arr = root.optJSONArray("monthlySavings") ?: JSONArray()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                add(MonthlySavingsEntity(
-                    yearMonth = o.getString("yearMonth"), savedCents = o.optLong("savedCents"),
-                    targetAccountId = o.optLongOrNull("targetAccountId"),
-                    targetGoalId = o.optLongOrNull("targetGoalId"),
-                    confirmedAt = o.optLong("confirmedAt", now)
-                ))
-            }
-        }
-
-        val goals = buildList {
-            val arr = root.optJSONArray("savingsGoals") ?: JSONArray()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                add(SavingsGoalEntity(
-                    id = o.optLong("id"), name = o.getString("name"),
-                    targetCents = o.optLong("targetCents"), currentCents = o.optLong("currentCents"),
-                    iconKey = o.optString("iconKey", "savings"), colorHex = o.optString("colorHex", "#34D3C5")
-                ))
-            }
-        }
-
-        val insurances = buildList {
-            val arr = root.optJSONArray("insuranceChecks") ?: JSONArray()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                add(InsuranceCheckEntity(
-                    id = o.optLong("id"), insuranceType = o.getString("insuranceType"),
-                    description = o.optString("description", ""),
-                    recommendedPriority = o.optString("recommendedPriority", "RECOMMENDED"),
-                    status = o.optString("status", "UNCHECKED"),
-                    linkedFixedItemId = o.optLongOrNull("linkedFixedItemId"),
-                    aiAssessment = o.optString("aiAssessment", ""),
-                    aiSavingsHintCents = o.optLong("aiSavingsHintCents", 0L),
-                    lastCheckedAt = o.optLong("lastCheckedAt", 0L)
-                ))
-            }
-        }
-
-        val profile = root.optJSONObject("lifeProfile")?.let { p ->
-            UserLifeProfileEntity(
-                id = 1,
-                housingType = p.optString("housingType", ""),
-                employmentStatus = p.optString("employmentStatus", ""),
-                householdSize = p.optString("householdSize", ""),
-                hasCar = p.optBooleanOrNull("hasCar"),
-                hasPets = p.optBooleanOrNull("hasPets"),
-                livingAreaSqm = p.optIntOrNull("livingAreaSqm"),
-                annualCarKm = p.optIntOrNull("annualCarKm"),
-                extraAnswersJson = p.optString("extraAnswersJson", "{}")
-            )
-        }
-
-        val tariffAlerts = buildList {
-            val arr = root.optJSONArray("tariffAlerts") ?: JSONArray() // missing in older backups
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                add(TariffAlertEntity(
-                    id = o.optLong("id"),
-                    fixedItemId = o.optLongOrNull("fixedItemId"),
-                    title = o.optString("title", ""),
-                    summary = o.optString("summary", ""),
-                    estimatedMonthlySavingsCents = o.optLong("estimatedMonthlySavingsCents", 0L),
-                    createdAt = o.optLong("createdAt", System.currentTimeMillis()),
-                    isDismissed = o.optBoolean("isDismissed", false)
-                ))
-            }
-        }
-
-        val iouShares = buildList {
-            val arr = root.optJSONArray("iouShares") ?: JSONArray()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                add(IouShareEntity(
-                    id = o.optLong("id"),
-                    expenseTransactionId = o.optLong("expenseTransactionId"),
-                    personName = o.optString("personName", ""),
-                    amountCents = o.optLong("amountCents", 0L),
-                    isSettled = o.optBoolean("isSettled", false),
-                    settledByTransactionId = o.optLongOrNull("settledByTransactionId"),
-                    settledAt = o.optLong("settledAt", 0L),
-                    createdAt = o.optLong("createdAt", now)
-                ))
-            }
+        val categories = root.mapObjects("categories") { o, index -> parseCategory(o, index, annualBudgetCatIds) }
+        val allocations = root.mapObjects("allocations") { o, _ -> parseAllocation(o, now) }
+        // Paired with "has no startYearMonth" (older backups): derived from the bookings below
+        val fixedItemsAsStored = root.mapObjects("fixedItems") { o, _ -> parseFixedItem(o) to !o.has("startYearMonth") }
+        val transactions = root.mapObjects("transactions") { o, _ ->
+            // Legacy "Aktivtausch" bookings no longer exist
+            if (o.optString("type", TransactionType.EXPENSE) == "INTERNAL_TRANSFER") null else parseTransaction(o, now)
         }
 
         return FullBackupPayload(
-            tariffAlerts = tariffAlerts,
-            iouShares = iouShares,
             accounts = accounts,
             categories = categories,
             budgets = budgets,
             allocations = allocations,
-            fixedItems = fixedItems,
+            fixedItems = withDerivedStartMonth(fixedItemsAsStored, transactions),
             transactions = transactions,
-            rules = rules,
-            monthlySavings = savings,
-            savingsGoals = goals,
-            insuranceChecks = insurances,
-            lifeProfile = profile
+            rules = root.mapObjects("rules") { o, _ ->
+                // Legacy "Aktivtausch" rules no longer exist
+                if (o.optBoolean("isInternalTransferRule", false)) null else parseRule(o, now)
+            },
+            monthlySavings = root.mapObjects("monthlySavings") { o, _ -> parseMonthlySavings(o, now) },
+            savingsGoals = root.mapObjects("savingsGoals") { o, _ -> parseSavingsGoal(o) },
+            insuranceChecks = root.mapObjects("insuranceChecks") { o, _ -> parseInsuranceCheck(o) },
+            lifeProfile = root.optJSONObject("lifeProfile")?.let(::parseLifeProfile),
+            tariffAlerts = root.mapObjects("tariffAlerts") { o, _ -> parseTariffAlert(o) }, // missing in older backups
+            iouShares = root.mapObjects("iouShares") { o, _ -> parseIouShare(o, now) }
         )
     }
+
+    /**
+     * Older backups have no "startYearMonth": derive it like DB migration 4->5 does (earliest linked
+     * booking, otherwise the current month) so restoring doesn't re-enable retroactive auto-bookings.
+     */
+    private fun withDerivedStartMonth(
+        fixedItemsAsStored: List<Pair<FixedItemEntity, Boolean>>,
+        transactions: List<TransactionEntity>
+    ): List<FixedItemEntity> {
+        val idsWithoutStart = fixedItemsAsStored.filter { (_, hasNoStart) -> hasNoStart }.map { (f, _) -> f.id }.toSet()
+        val firstLinkedMonthByFixedId = transactions
+            .filter { it.fixedItemId != null }
+            .groupBy { it.fixedItemId!! }
+            .mapValues { (_, txs) -> txs.minOf { it.yearMonth } }
+        return fixedItemsAsStored.map { (f, _) ->
+            if (f.id in idsWithoutStart) {
+                f.copy(startYearMonth = firstLinkedMonthByFixedId[f.id] ?: DateUtils.currentYearMonth())
+            } else f
+        }
+    }
+
+    // --- One parser per table; defaults are those of rows written before the field existed ---
+
+    private fun parseAccount(o: JSONObject, index: Int) = AccountEntity(
+        id = o.optLong("id"), name = o.getString("name"),
+        accountType = o.optString("accountType", "CHECKING"),
+        initialBalanceCents = o.optLong("initialBalanceCents"),
+        iconKey = o.optString("iconKey", "account_balance"),
+        colorHex = o.optString("colorHex", "#00A89D"),
+        sortOrder = o.optInt("sortOrder", index),
+        balanceAnchorCents = if (o.has("balanceAnchorCents")) o.getLong("balanceAnchorCents") else null,
+        balanceAnchorDateKey = o.optInt("balanceAnchorDateKey", 0),
+        balanceAnchorMillis = o.optLong("balanceAnchorMillis", 0L),
+        balanceAnchorSource = o.optString("balanceAnchorSource", "")
+    )
+
+    private fun parseBudget(o: JSONObject) = BudgetEntity(
+        id = o.optLong("id"), name = o.getString("name"),
+        categoryId = o.optLong("categoryId"), limitCents = o.optLong("limitCents"),
+        period = o.optString("period", BudgetPeriod.MONTHLY),
+        iconKey = o.optString("iconKey", "pie_chart"),
+        colorHex = o.optString("colorHex", "#857AF5")
+    )
+
+    private fun parseCategory(o: JSONObject, index: Int, annualBudgetCatIds: Set<Long>): CategoryEntity {
+        val id = o.optLong("id")
+        val name = o.getString("name")
+        val rawPeriod = if (o.has("budgetPeriod") && !o.isNull("budgetPeriod")) o.optString("budgetPeriod", BudgetPeriod.MONTHLY) else null
+        return CategoryEntity(
+            id = id, name = name,
+            iconKey = o.optString("iconKey", "category"),
+            colorHex = o.optString("colorHex", "#857AF5"),
+            isIncome = o.optBoolean("isIncome", false),
+            isDefault = o.optBoolean("isDefault", false),
+            budgetPeriod = resolveRestoredCategoryBudgetPeriod(
+                rawBudgetPeriod = rawPeriod,
+                categoryId = id,
+                categoryName = name,
+                annualBudgetCatIds = annualBudgetCatIds
+            ),
+            sortOrder = o.optInt("sortOrder", index)
+        )
+    }
+
+    private fun parseAllocation(o: JSONObject, now: Long) = BudgetAllocationEntity(
+        id = o.optLong("id"), year = o.optInt("year", DateUtils.currentYear()),
+        targetYearMonth = o.optString("targetYearMonth", ""),
+        budgetId = o.optLong("budgetId"), amountCents = o.optLong("amountCents"),
+        note = o.optString("note", ""),
+        createdAt = o.optLong("createdAt", now)
+    )
+
+    private fun parseFixedItem(o: JSONObject) = FixedItemEntity(
+        id = o.optLong("id"), title = o.getString("title"),
+        type = o.optString("type", "EXPENSE"), amountCents = o.optLong("amountCents"),
+        interval = o.optString("interval", "MONTHLY"), dayOfMonth = o.optInt("dayOfMonth", 1),
+        categoryId = o.optLongOrNull("categoryId"), accountId = o.optLongOrNull("accountId"),
+        isContract = o.optBoolean("isContract", false),
+        providerName = o.optString("providerName", ""),
+        cancellationNoticeDays = o.optInt("cancellationNoticeDays", 30),
+        contractEndDate = o.optString("contractEndDate", ""),
+        isActive = o.optBoolean("isActive", true),
+        startYearMonth = o.optString("startYearMonth", ""),
+        tariffDetails = o.optString("tariffDetails", ""),
+        switchDisadvantages = o.optString("switchDisadvantages", ""),
+        bestTariffConfirmedAt = o.optLong("bestTariffConfirmedAt", 0L),
+        isCancelled = o.optBoolean("isCancelled", false),
+        cancellationNoticeMonths = o.optInt("cancellationNoticeMonths", 0)
+    )
+
+    private fun parseTransaction(o: JSONObject, now: Long) = TransactionEntity(
+        id = o.optLong("id"), merchantName = o.getString("merchantName"),
+        rawPurpose = o.optString("rawPurpose", ""), amountCents = o.optLong("amountCents"),
+        type = o.optString("type", TransactionType.EXPENSE), yearMonth = o.getString("yearMonth"),
+        dayOfMonth = o.optInt("dayOfMonth", 1), dateKey = o.optInt("dateKey"),
+        accountId = o.optLong("accountId"),
+        categoryId = o.optLongOrNull("categoryId"),
+        fixedItemId = o.optLongOrNull("fixedItemId"),
+        allocationMode = o.optString("allocationMode", "SINGLE_MONTH"),
+        spreadStartYearMonth = o.optString("spreadStartYearMonth", ""),
+        spreadMonthsCount = o.optInt("spreadMonthsCount", 1),
+        incomeAllocationScope = o.optString("incomeAllocationScope", "MONTHLY"),
+        externalHash = o.optStringOrNull("externalHash"),
+        linkedRefundTxId = o.optLongOrNull("linkedRefundTxId"),
+        refundTargetYearMonth = o.optStringOrNull("refundTargetYearMonth")?.takeIf { it.isNotBlank() },
+        isAutoGeneratedFixed = o.optBoolean("isAutoGeneratedFixed", false),
+        isHidden = o.optBoolean("isHidden", false),
+        isCategoryManual = o.optBoolean("isCategoryManual", false),
+        transferAccountId = o.optLongOrNull("transferAccountId"),
+        isTransferReviewed = o.optBoolean("isTransferReviewed", false),
+        splitParentTxId = o.optLongOrNull("splitParentTxId"),
+        costOfIncomeTxId = o.optLongOrNull("costOfIncomeTxId"),
+        savingsGoalId = o.optLongOrNull("savingsGoalId"),
+        createdAt = o.optLong("createdAt", now)
+    )
+
+    private fun parseRule(o: JSONObject, now: Long) = MerchantRuleEntity(
+        id = o.optLong("id"), pattern = o.getString("pattern"),
+        displayNameOverride = o.optString("displayNameOverride", ""),
+        categoryId = o.optLong("categoryId"),
+        linkedFixedItemId = o.optLongOrNull("linkedFixedItemId"),
+        createdAt = o.optLong("createdAt", now)
+    )
+
+    private fun parseMonthlySavings(o: JSONObject, now: Long) = MonthlySavingsEntity(
+        yearMonth = o.getString("yearMonth"), savedCents = o.optLong("savedCents"),
+        targetAccountId = o.optLongOrNull("targetAccountId"),
+        targetGoalId = o.optLongOrNull("targetGoalId"),
+        confirmedAt = o.optLong("confirmedAt", now)
+    )
+
+    private fun parseSavingsGoal(o: JSONObject) = SavingsGoalEntity(
+        id = o.optLong("id"), name = o.getString("name"),
+        targetCents = o.optLong("targetCents"), currentCents = o.optLong("currentCents"),
+        iconKey = o.optString("iconKey", "savings"), colorHex = o.optString("colorHex", "#34D3C5")
+    )
+
+    private fun parseInsuranceCheck(o: JSONObject) = InsuranceCheckEntity(
+        id = o.optLong("id"), insuranceType = o.getString("insuranceType"),
+        description = o.optString("description", ""),
+        recommendedPriority = o.optString("recommendedPriority", "RECOMMENDED"),
+        status = o.optString("status", "UNCHECKED"),
+        linkedFixedItemId = o.optLongOrNull("linkedFixedItemId"),
+        aiAssessment = o.optString("aiAssessment", ""),
+        aiSavingsHintCents = o.optLong("aiSavingsHintCents", 0L),
+        lastCheckedAt = o.optLong("lastCheckedAt", 0L)
+    )
+
+    private fun parseLifeProfile(p: JSONObject) = UserLifeProfileEntity(
+        id = 1,
+        housingType = p.optString("housingType", ""),
+        employmentStatus = p.optString("employmentStatus", ""),
+        householdSize = p.optString("householdSize", ""),
+        hasCar = p.optBooleanOrNull("hasCar"),
+        hasPets = p.optBooleanOrNull("hasPets"),
+        livingAreaSqm = p.optIntOrNull("livingAreaSqm"),
+        annualCarKm = p.optIntOrNull("annualCarKm"),
+        extraAnswersJson = p.optString("extraAnswersJson", "{}")
+    )
+
+    private fun parseTariffAlert(o: JSONObject) = TariffAlertEntity(
+        id = o.optLong("id"),
+        fixedItemId = o.optLongOrNull("fixedItemId"),
+        title = o.optString("title", ""),
+        summary = o.optString("summary", ""),
+        estimatedMonthlySavingsCents = o.optLong("estimatedMonthlySavingsCents", 0L),
+        createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+        isDismissed = o.optBoolean("isDismissed", false)
+    )
+
+    private fun parseIouShare(o: JSONObject, now: Long) = IouShareEntity(
+        id = o.optLong("id"),
+        expenseTransactionId = o.optLong("expenseTransactionId"),
+        personName = o.optString("personName", ""),
+        amountCents = o.optLong("amountCents", 0L),
+        isSettled = o.optBoolean("isSettled", false),
+        settledByTransactionId = o.optLongOrNull("settledByTransactionId"),
+        settledAt = o.optLong("settledAt", 0L),
+        createdAt = o.optLong("createdAt", now)
+    )
 }
+
+/**
+ * The objects of array [key] (missing or no array: none), each turned into a row by [parse] in file order;
+ * [parse] returns null to leave an object out. Every entry must be an object.
+ */
+private inline fun <T : Any> JSONObject.mapObjects(key: String, parse: (JSONObject, Int) -> T?): List<T> {
+    val array = optJSONArray(key) ?: return emptyList()
+    return (0 until array.length()).mapNotNull { index -> parse(array.getJSONObject(index), index) }
+}
+
+// Missing and JSON null both mean "no value"
+private fun JSONObject.optLongOrNull(key: String): Long? = if (isNull(key) || !has(key)) null else optLong(key)
+private fun JSONObject.optIntOrNull(key: String): Int? = if (isNull(key) || !has(key)) null else optInt(key)
+private fun JSONObject.optBooleanOrNull(key: String): Boolean? = if (isNull(key) || !has(key)) null else optBoolean(key)
+private fun JSONObject.optStringOrNull(key: String): String? = if (isNull(key) || !has(key)) null else optString(key)
 
 /** A JSON file that is no usable FinTrack backup; the message is meant for the user. */
 class BackupFormatException(message: String) : IllegalArgumentException(message)
