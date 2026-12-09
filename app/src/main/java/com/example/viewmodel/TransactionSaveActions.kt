@@ -11,6 +11,7 @@ import com.example.data.model.MerchantRuleEntity
 import com.example.data.model.SavingsGoalEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
+import com.example.data.repository.ImportCommitter
 import com.example.data.model.isProratedFixedShare
 import com.example.data.model.isTransferCounterpart
 import com.example.domain.BookingImpactCalculations
@@ -107,8 +108,9 @@ class TransactionSaveActions(
     }
 
     suspend fun saveTransactionNow(request: TransactionSaveRequest) {
-        // All writes of one save (booking, split part, rule, fixed item, placeholders) land together or not at all
-        repository.atomically {
+        // All writes of one save (booking, split part, rule, fixed item, placeholders) land together or not at all.
+        // Undo entries and budget warnings follow only once they have landed: a failing step rolls everything back.
+        val outcome = repository.atomically {
             val undo = SaveUndoLog()
             val booking = resolveBooking(request, undo)
             val tx = booking.tx
@@ -128,15 +130,22 @@ class TransactionSaveActions(
             replaceBackPayPlaceholders(booking, undo, affectedMonths)
             resyncPreviousFixedItem(request.existing, tx.fixedItemId, undo)
 
-            core.pushUndo(undoLabel(request.existing, tx.merchantName, booking.split, updatedDayOfMonth, undo)) {
-                undo.revert(request.existing, savedId)
-            }
+            val undoSteps = mutableListOf(
+                ImportCommitter.UndoStep(undoLabel(request.existing, tx.merchantName, booking.split, updatedDayOfMonth, undo)) {
+                    undo.revert(request.existing, savedId)
+                }
+            )
             if ((tx.type == TransactionType.INCOME && tx.savingsGoalId == null) || booking.split?.splitType == TransactionType.INCOME) {
-                importCommitter.offsetCashDeposits()?.let { core.pushUndo(it.label, it.revert) }
+                importCommitter.offsetCashDeposits()?.let { undoSteps += it }
             }
-            affectedMonths.forEach { ym -> core.checkAndNotifyBudgets(ym) }
+            SaveOutcome(undoSteps, affectedMonths)
         }
+        outcome.undoSteps.forEach { core.pushUndo(it.label, it.revert) }
+        outcome.affectedMonths.forEach { ym -> core.checkAndNotifyBudgets(ym) }
     }
+
+    /** What a committed save still has to announce: its undo steps (in order) and the months to check budgets for. */
+    private class SaveOutcome(val undoSteps: List<ImportCommitter.UndoStep>, val affectedMonths: Set<String>)
 
     // --- Phase 1: what the booking looks like ---
 
