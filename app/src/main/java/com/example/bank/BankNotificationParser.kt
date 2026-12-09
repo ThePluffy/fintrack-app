@@ -303,10 +303,13 @@ object BankNotificationParser {
     private fun readEuroAmount(note: NotificationText): EuroAmount? {
         // A title like "Kontostand 1.234,56 €" is a balance, not a booking
         val titleForAmount = note.title.replace(balanceClauseRegex, " ")
-        val amountMatch = euroAmountRegex.find(note.text) ?: euroAmountRegex.find(titleForAmount) ?: return null
+        val textMatch = euroAmountRegex.find(note.text)
+        val source = if (textMatch != null) note.text else titleForAmount
+        val amountMatch = textMatch ?: euroAmountRegex.find(titleForAmount) ?: return null
         // A payment in a foreign currency: the first amount is not in euro, a euro amount after it is only a fee
         // ("50,00 USD … Gebühr 0,50 €"). The euro debit comes with the bank's statement, nothing is booked here.
-        val foreignMatch = foreignAmountRegex.find(note.text)
+        // Positions only compare within the string the euro amount came from (the title is read before the text).
+        val foreignMatch = foreignAmountRegex.find(source)
         if (foreignMatch != null && foreignMatch.range.first < amountMatch.range.first) return null
         val token = amountMatch.value
         val absCents = CurrencyUtils.parseEuroInputToCents(token.replace('−', '-').replace("-", ""))
