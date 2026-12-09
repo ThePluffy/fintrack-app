@@ -5,33 +5,48 @@ import com.example.bank.SyncTrigger
 import com.example.data.model.BalanceAnchorSource
 import com.example.domain.AccountBalanceCalculations
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * The "Kontostände übernehmen" dialog of [FinanzKompassViewModel]: proposes the real account balances and
  * applies the chosen ones.
  */
-interface BalanceTakeoverActions : ViewModelCore, TransferActions, BankConnectionActions {
+class BalanceTakeoverActions(
+    private val core: ViewModelCore,
+    private val transferActions: TransferActions,
+    private val bankStatus: BankStatus
+) {
+    private val repository = core.repository
+    private val bankStore = core.bankStore
+    private val bankSync = core.bankSync
+
+    private val _balanceTakeover = MutableStateFlow<BalanceTakeoverState?>(null)
+
+    /** The open dialog, null while it is closed. */
+    val state: StateFlow<BalanceTakeoverState?> = _balanceTakeover.asStateFlow()
 
     // --- Kontostände übernehmen ---
 
     /** Opens the dialog: fetches fresh bank balances first, then shows what would be taken over per account. */
     fun openBalanceTakeover() {
         _balanceTakeover.value = BalanceTakeoverState(isLoading = true)
-        launchIo {
+        core.launchIo {
             var notice = ""
             val hasBank = bankStore.load().connections.any { c -> c.accounts.any { it.firstImportDone && it.localAccountId != null } }
-            if (hasBank && _aiState.value.csvPreview == null) {
+            if (hasBank && core.aiState.value.csvPreview == null) {
                 try {
                     val summary = bankSync.sync(SyncTrigger.MANUAL)
-                    summary.undoSteps.forEach { pushUndo(it.label, it.revert) }
-                    if (summary.importedCount > 0) markCertainTransfers()
+                    summary.undoSteps.forEach { core.pushUndo(it.label, it.revert) }
+                    if (summary.importedCount > 0) transferActions.markCertainTransfers()
                     notice = summary.errors.distinct().joinToString("\n")
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     notice = BankSyncManager.germanMessage(e)
                 }
-                runCatching { refreshBankState() }
+                runCatching { bankStatus.refresh() }
             }
             _balanceTakeover.value = BalanceTakeoverState(isLoading = false, rows = buildBalanceTakeoverRows(), notice = notice)
         }
@@ -44,7 +59,7 @@ interface BalanceTakeoverActions : ViewModelCore, TransferActions, BankConnectio
     private suspend fun buildBalanceTakeoverRows(): List<BalanceTakeoverRow> {
         val accounts = repository.getAccountsOnce().sortedBy { it.sortOrder }
         val transactions = repository.getAllTransactionsOnce()
-        val today = _todayDateKey.value
+        val today = core.todayDateKey.value
         val balances = AccountBalanceCalculations.computeAccountBalances(accounts, transactions, today).associateBy { it.account.id }
         val linked = bankStore.load().connections.flatMap { it.accounts }
         return accounts.map { acc ->
@@ -83,7 +98,7 @@ interface BalanceTakeoverActions : ViewModelCore, TransferActions, BankConnectio
     fun applyBalanceTakeover(fromSourceIds: Set<Long>, typedCents: Map<Long, Long>) {
         val rows = _balanceTakeover.value?.rows.orEmpty()
         _balanceTakeover.value = null
-        launchIo {
+        core.launchIo {
             val before = repository.getAccountsOnce()
             var changed = 0
             for (row in rows) {
@@ -91,7 +106,7 @@ interface BalanceTakeoverActions : ViewModelCore, TransferActions, BankConnectio
                 when {
                     typed != null -> {
                         BankSyncManager.adoptBalance(
-                            repository, row.account.id, typed, _todayDateKey.value, System.currentTimeMillis(), BalanceAnchorSource.MANUAL
+                            repository, row.account.id, typed, core.todayDateKey.value, System.currentTimeMillis(), BalanceAnchorSource.MANUAL
                         )
                         changed++
                     }
@@ -104,7 +119,7 @@ interface BalanceTakeoverActions : ViewModelCore, TransferActions, BankConnectio
                 }
             }
             if (changed == 0) return@launchIo
-            pushUndo(if (changed == 1) "1 Kontostand übernommen" else "$changed Kontostände übernommen") {
+            core.pushUndo(if (changed == 1) "1 Kontostand übernommen" else "$changed Kontostände übernommen") {
                 before.forEach { repository.upsertAccount(it) }
             }
         }

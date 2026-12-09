@@ -9,7 +9,11 @@ import com.example.domain.CsvPreviewEditing
 /**
  * Merchant rules of [FinanzKompassViewModel]: save, apply to existing bookings and delete.
  */
-interface MerchantRuleActions : ViewModelCore, TransactionHelpers {
+class MerchantRuleActions(
+    private val core: ViewModelCore,
+    private val transactionHelpers: TransactionHelpers
+) {
+    private val repository = core.repository
 
     private data class RuleApplicationResult(
         val updatedTxSnapshots: List<TransactionEntity>,
@@ -22,10 +26,10 @@ interface MerchantRuleActions : ViewModelCore, TransactionHelpers {
         pattern: String,
         displayNameOverride: String,
         categoryId: Long,
-        applyToExisting: Boolean = false,
-        linkedFixedItemId: Long? = existing?.linkedFixedItemId
+        applyToExisting: Boolean,
+        linkedFixedItemId: Long?
     ) {
-        launchIo {
+        core.launchIo {
             val entity = MerchantRuleEntity(
                 id = existing?.id ?: 0L,
                 pattern = pattern.trim(),
@@ -48,7 +52,7 @@ interface MerchantRuleActions : ViewModelCore, TransactionHelpers {
                     append(" · ${applied.updatedTxSnapshots.size} Buchungen angepasst")
                 }
             }
-            pushUndo(msg) {
+            core.pushUndo(msg) {
                 if (existing == null) repository.deleteMerchantRule(savedRule)
                 else repository.upsertMerchantRule(existing)
                 applied.updatedTxSnapshots.forEach { repository.upsertTransaction(it) }
@@ -59,12 +63,12 @@ interface MerchantRuleActions : ViewModelCore, TransactionHelpers {
     }
 
     fun applyMerchantRuleToExistingTransactions(rule: MerchantRuleEntity) {
-        launchIo {
+        core.launchIo {
             val applied = applyRulesInternal(listOf(rule))
             if (applied.updatedTxSnapshots.isEmpty() && applied.deletedAutoPlaceholders.isEmpty()) {
-                emitMessage("Keine passenden Buchungen für „${rule.pattern}“ gefunden.")
+                core.emitMessage("Keine passenden Buchungen für „${rule.pattern}“ gefunden.")
             } else {
-                pushUndo("${applied.updatedTxSnapshots.size} Buchungen nach Regel „${rule.pattern}“ aktualisiert") {
+                core.pushUndo("${applied.updatedTxSnapshots.size} Buchungen nach Regel „${rule.pattern}“ aktualisiert") {
                     applied.updatedTxSnapshots.forEach { repository.upsertTransaction(it) }
                     applied.deletedAutoPlaceholders.forEach { repository.upsertTransaction(it) }
                     applied.fixedDaySnapshots.values.forEach { repository.upsertFixedItem(it) }
@@ -74,17 +78,17 @@ interface MerchantRuleActions : ViewModelCore, TransactionHelpers {
     }
 
     fun applyAllMerchantRulesToExistingTransactions() {
-        launchIo {
+        core.launchIo {
             val rules = repository.getMerchantRulesOnce()
             if (rules.isEmpty()) {
-                emitMessage("Keine Händler-Regeln vorhanden.")
+                core.emitMessage("Keine Händler-Regeln vorhanden.")
                 return@launchIo
             }
             val applied = applyRulesInternal(rules)
             if (applied.updatedTxSnapshots.isEmpty() && applied.deletedAutoPlaceholders.isEmpty()) {
-                emitMessage("Alle bestehenden Buchungen entsprechen bereits deinen Regeln.")
+                core.emitMessage("Alle bestehenden Buchungen entsprechen bereits deinen Regeln.")
             } else {
-                pushUndo("${applied.updatedTxSnapshots.size} Buchungen nach deinen Regeln aktualisiert") {
+                core.pushUndo("${applied.updatedTxSnapshots.size} Buchungen nach deinen Regeln aktualisiert") {
                     applied.updatedTxSnapshots.forEach { repository.upsertTransaction(it) }
                     applied.deletedAutoPlaceholders.forEach { repository.upsertTransaction(it) }
                     applied.fixedDaySnapshots.values.forEach { repository.upsertFixedItem(it) }
@@ -125,20 +129,20 @@ interface MerchantRuleActions : ViewModelCore, TransactionHelpers {
 
             if (updatedTx.fixedItemId != null) {
                 touchedFixedIds.add(updatedTx.fixedItemId)
-                removeAutoPlaceholdersForFixed(updatedTx.fixedItemId, tx.yearMonth, updatedTx.type, deletedAuto)
+                transactionHelpers.removeAutoPlaceholdersForFixed(updatedTx.fixedItemId, tx.yearMonth, updatedTx.type, deletedAuto)
             }
         }
 
         for (fixedId in touchedFixedIds) {
-            syncFixedItemDayOfMonth(fixedId, fixedDaySnapshots)
+            transactionHelpers.syncFixedItemDayOfMonth(fixedId, fixedDaySnapshots)
         }
         return RuleApplicationResult(snapshots, deletedAuto, fixedDaySnapshots)
     }
 
     fun deleteMerchantRule(rule: MerchantRuleEntity) {
-        launchIo {
+        core.launchIo {
             repository.deleteMerchantRule(rule)
-            pushUndo("Regel „${rule.pattern}“ gelöscht") {
+            core.pushUndo("Regel „${rule.pattern}“ gelöscht") {
                 repository.upsertMerchantRule(rule)
             }
         }

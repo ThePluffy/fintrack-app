@@ -8,7 +8,6 @@ import com.example.data.prefs.UserSettings
 import com.example.data.repository.syncSavingsGoalsForChanges
 import com.example.domain.CsvDuplicateDetection
 import com.example.domain.DateUtils
-import com.example.domain.PlannerCalculations
 import com.example.system.AppErrorLogger
 import com.example.system.TariffCheckJobService
 import kotlinx.coroutines.CancellationException
@@ -18,13 +17,28 @@ import kotlinx.coroutines.sync.withLock
 /**
  * Error log, duplicate cleanup and the delete / reset actions of [FinanzKompassViewModel].
  */
-interface DataMaintenanceActions : ViewModelCore, TransactionHelpers, CsvImportActions, SettingsActions, BankConnectionActions {
+class DataMaintenanceActions(
+    private val core: ViewModelCore,
+    private val transactionHelpers: TransactionHelpers,
+    private val csvImportActions: CsvImportActions,
+    private val settingsActions: SettingsActions,
+    private val bankStatus: BankStatus,
+    private val aiAssistActions: AiAssistActions,
+    private val contractActions: ContractActions,
+    private val balanceTakeoverActions: BalanceTakeoverActions,
+    private val plannerActions: PlannerActions
+) {
+    private val repository = core.repository
+    private val preferences = core.preferences
+    private val bankStore = core.bankStore
+    private val bankSync = core.bankSync
+    private val db = core.db
 
     // --- Error Log Management ---
 
     fun clearErrorLogs() {
         AppErrorLogger.clearAll()
-        emitMessage("Fehler-Protokoll bereinigt")
+        core.emitMessage("Fehler-Protokoll bereinigt")
     }
 
     fun removeErrorLogEntry(id: String) {
@@ -35,10 +49,10 @@ interface DataMaintenanceActions : ViewModelCore, TransactionHelpers, CsvImportA
 
     /** Removes the bookings that are certainly stored twice (same bank booking); possible ones need the user. */
     fun removeDuplicateTransactions() {
-        launchIo {
+        core.launchIo {
             val pairs = CsvDuplicateDetection.findDuplicates(repository.getAllTransactionsOnce()).certain
             if (pairs.isEmpty()) {
-                emitMessage("Keine doppelten Buchungen gefunden.")
+                core.emitMessage("Keine doppelten Buchungen gefunden.")
                 return@launchIo
             }
             deleteDuplicatePairsNow(pairs, "${pairs.size} doppelte Buchung(en) entfernt")
@@ -51,7 +65,7 @@ interface DataMaintenanceActions : ViewModelCore, TransactionHelpers, CsvImportA
      */
     fun resolvePossibleDuplicates(duplicates: List<TransactionEntity>, remove: Boolean) {
         if (duplicates.isEmpty()) return
-        launchIo { resolvePossibleDuplicatesNow(duplicates.map { it.id }.toSet(), remove) }
+        core.launchIo { resolvePossibleDuplicatesNow(duplicates.map { it.id }.toSet(), remove) }
     }
 
     suspend fun resolvePossibleDuplicatesNow(duplicateIds: Set<Long>, remove: Boolean) {
@@ -66,7 +80,7 @@ interface DataMaintenanceActions : ViewModelCore, TransactionHelpers, CsvImportA
         } else {
             val keys = pairs.map { it.key }
             preferences.addKeptDuplicatePairs(keys)
-            pushUndo("${pairs.size} Buchung(en) als echt behalten") { preferences.removeKeptDuplicatePairs(keys) }
+            core.pushUndo("${pairs.size} Buchung(en) als echt behalten") { preferences.removeKeptDuplicatePairs(keys) }
         }
     }
 
@@ -120,10 +134,10 @@ interface DataMaintenanceActions : ViewModelCore, TransactionHelpers, CsvImportA
         }
         val removed = pairs.map { it.duplicate }
         removed.forEach { repository.deleteTransactionById(it.id) }
-        val goalSnapshots = syncSavingsGoalsForChanges(
+        val goalSnapshots = transactionHelpers.syncSavingsGoalsForChanges(
             linkedBefore.zip(linkedAfter) + removed.map { (currentById[it.id] ?: it) to null }
         )
-        pushUndo(label) {
+        core.pushUndo(label) {
             repository.insertTransactions(removed)
             linkedBefore.forEach { repository.upsertTransaction(it) }
             if (sharesBefore.isNotEmpty()) repository.upsertIouShares(sharesBefore)
@@ -132,7 +146,7 @@ interface DataMaintenanceActions : ViewModelCore, TransactionHelpers, CsvImportA
     }
 
     fun deleteAllTransactionsOnly() {
-        launchIo { deleteAllTransactionsOnlyNow() }
+        core.launchIo { deleteAllTransactionsOnlyNow() }
     }
 
     suspend fun deleteAllTransactionsOnlyNow() {
@@ -141,37 +155,37 @@ interface DataMaintenanceActions : ViewModelCore, TransactionHelpers, CsvImportA
         val bankSnapshot = bankStore.load()
         val previousBudgetKeys = preferences.getNotifiedBudgetKeys()
         repository.clearTransactionsOnly()
-        resetBankImports(keepAssignments = true)
+        bankStatus.resetImports(keepAssignments = true)
         preferences.clearNotifiedBudgetKeys()
-        pushUndo("Alle Buchungen (${backup.size}) gelöscht") {
+        core.pushUndo("Alle Buchungen (${backup.size}) gelöscht") {
             if (backup.isNotEmpty()) repository.insertTransactions(backup)
             if (iouBackup.isNotEmpty()) repository.upsertIouShares(iouBackup)
-            restoreBankState(bankSnapshot)
+            bankStatus.restore(bankSnapshot)
             preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
         }
     }
 
     fun deleteEverythingAndReset() {
-        launchIo { deleteEverythingAndResetNow() }
+        core.launchIo { deleteEverythingAndResetNow() }
     }
 
     suspend fun deleteEverythingAndResetNow() {
-        val snapshot = captureFullSnapshot()
+        val snapshot = settingsActions.captureFullSnapshot()
         val bankSnapshot = bankStore.load()
         val previousBudgetKeys = preferences.getNotifiedBudgetKeys()
         val previousSettings = preferences.getSettingsOnce()
         repository.clearAllAndReseed()
-        resetBankImports(keepAssignments = false)
+        bankStatus.resetImports(keepAssignments = false)
         preferences.clearNotifiedBudgetKeys()
         // The accounts are gone and new ones get new ids: live capture would book nowhere and the settings would
         // still show the banks as "Live". Like the Enable Banking assignments, they have to be chosen again.
         preferences.setTradeRepublicAccountId(null)
         preferences.setTradeRepublicReferenceAccountId(null)
         preferences.setLiveCaptureBankAccounts(emptyMap())
-        _selectedYearMonth.value = DateUtils.currentYearMonth()
-        pushUndo("Alle Daten zurückgesetzt") {
-            restoreFullSnapshot(snapshot)
-            restoreBankState(bankSnapshot)
+        core.selectedYearMonth.value = DateUtils.currentYearMonth()
+        core.pushUndo("Alle Daten zurückgesetzt") {
+            settingsActions.restoreFullSnapshot(snapshot)
+            bankStatus.restore(bankSnapshot)
             preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
             // The accounts are back with their old ids, so the old assignments fit again
             preferences.setTradeRepublicAccountId(previousSettings.tradeRepublicAccountId)
@@ -185,66 +199,61 @@ interface DataMaintenanceActions : ViewModelCore, TransactionHelpers, CsvImportA
      * There is no undo – the access data can't be kept around for it.
      */
     fun resetAppCompletely() {
-        launchIo { resetAppCompletelyNow() }
+        core.launchIo { resetAppCompletelyNow() }
     }
 
     suspend fun resetAppCompletelyNow() {
-        if (isCommittingCsvImport.get()) {
-            emitMessage("Ein Import läuft noch. Bitte danach erneut zurücksetzen.")
+        if (csvImportActions.isCommitting) {
+            core.emitMessage("Ein Import läuft noch. Bitte danach erneut zurücksetzen.")
             return
         }
         try {
             // No bank action or sync (also the background job) may write old bookings back in between
-            bankActionLock.withLock {
+            bankStatus.actionLock.withLock {
                 bankSync.exclusive {
-                    csvWebLookupJob?.cancel()
-                    merchantAiJob?.cancel()
-                    contractCheckJob?.cancel()
-                    clearCsvPreview()
+                    csvImportActions.cancelWebLookupJob()
+                    aiAssistActions.cancelMerchantLookupJob()
+                    contractActions.cancelContractCheckJob()
+                    csvImportActions.clearCsvPreview()
                     // End the bank sessions where possible; offline the access data is deleted anyway
                     runCatching { bankStore.load().connections.forEach { bankSync.disconnect(it.sessionId) } }
                     // Data first, access data last: an abort never leaves bank access without the app's data reset
                     repository.clearAllAndReseed()
                     preferences.clearAll()
                     bankStore.clear()
-                    resetBankImports(keepAssignments = false)
+                    bankStatus.resetImports(keepAssignments = false)
                     AppErrorLogger.clearAll()
-                    getApplication<Application>().cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+                    core.app.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
                     // "Wie neu installiert": no Keystore keys, no App Check debug settings, no deleted rows left
                     // in free database pages or the write-ahead log
                     com.example.bank.AndroidKeystoreBox.deleteAppKeys()
-                    deleteFirebaseLocalSettings(getApplication())
+                    deleteFirebaseLocalSettings(core.app)
                     runCatching {
                         val sqlDb = db.openHelper.writableDatabase
                         sqlDb.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
                         sqlDb.execSQL("VACUUM")
                         sqlDb.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
                     }.onFailure { AppErrorLogger.logError("Zurücksetzen", "Datenbank konnte nicht verdichtet werden (${it.javaClass.simpleName})") }
-                    TariffCheckJobService.scheduleMonthlyCheck(getApplication(), UserSettings().let {
+                    TariffCheckJobService.scheduleMonthlyCheck(core.app, UserSettings().let {
                         it.tariffCheckEnabled || it.contractDeadlineAlertsEnabled
                     })
                     // Nothing of the old data may stay visible in memory (planner, AI results, bank dialogs)
-                    _aiState.value = AiAuxiliaryState()
-                    _bankState.value = BankUiState()
-                    refreshBankState()
-                    _balanceTakeover.value = null
-                    _plannerItems.value = emptyList()
-                    _baselinePlannerItems.value = emptyList()
-                    _plannerResult.value = PlannerCalculations.computePlannerResult(emptyList())
-                    _plannerProjection.value =
-                        PlannerCalculations.computePlannerProjection(DateUtils.currentYearMonth(), 0L, emptyList())
-                    _selectedYearMonth.value = DateUtils.currentYearMonth()
+                    core.aiState.value = AiAuxiliaryState()
+                    bankStatus.clear()
+                    balanceTakeoverActions.dismissBalanceTakeover()
+                    plannerActions.reset()
+                    core.selectedYearMonth.value = DateUtils.currentYearMonth()
                     // Last, so that no undo step pushed meanwhile could write old data back
-                    _undoStack.value = emptyList()
+                    core.undoStack.value = emptyList()
                 }
             }
-            NotificationManagerCompat.from(getApplication()).cancelAll()
-            emitMessage("FinTrack wurde vollständig zurückgesetzt")
+            NotificationManagerCompat.from(core.app).cancelAll()
+            core.emitMessage("FinTrack wurde vollständig zurückgesetzt")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             AppErrorLogger.logError("Zurücksetzen", "App konnte nicht vollständig zurückgesetzt werden", e)
-            emitMessage("Zurücksetzen fehlgeschlagen. Bitte erneut versuchen.")
+            core.emitMessage("Zurücksetzen fehlgeschlagen. Bitte erneut versuchen.")
         }
     }
 }

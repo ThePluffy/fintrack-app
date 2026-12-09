@@ -5,11 +5,32 @@ import com.example.domain.DateUtils
 import com.example.domain.FixedItemCalculations
 import com.example.domain.PlannerCalculations
 import com.example.domain.PlannerItem
+import com.example.domain.PlannerProjection
+import com.example.domain.PlannerResult
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * What-if planner sandbox of [FinanzKompassViewModel]: planner items, horizon and the computed projection.
  */
-interface PlannerActions : ViewModelCore {
+class PlannerActions(private val uiState: StateFlow<FinanzKompassUiState>) {
+
+    private val _plannerItems = MutableStateFlow<List<PlannerItem>>(emptyList())
+    val plannerItems: StateFlow<List<PlannerItem>> = _plannerItems.asStateFlow()
+
+    private val _baselinePlannerItems = MutableStateFlow<List<PlannerItem>>(emptyList())
+
+    private val _plannerHorizonMonths = MutableStateFlow(12)
+    val plannerHorizonMonths: StateFlow<Int> = _plannerHorizonMonths.asStateFlow()
+
+    private val _plannerResult = MutableStateFlow(PlannerCalculations.computePlannerResult(emptyList()))
+    val plannerResult: StateFlow<PlannerResult> = _plannerResult.asStateFlow()
+
+    private val _plannerProjection = MutableStateFlow(
+        PlannerCalculations.computePlannerProjection(DateUtils.currentYearMonth(), 0L, emptyList())
+    )
+    val plannerProjection: StateFlow<PlannerProjection> = _plannerProjection.asStateFlow()
 
     // --- What-If Planner Sandbox ---
 
@@ -83,6 +104,15 @@ interface PlannerActions : ViewModelCore {
 
     fun removePlannerItem(id: String) {
         updatePlannerItems(_plannerItems.value.filterNot { it.id == id })
+    }
+
+    /** Forgets the plan (app reset); the horizon stays. */
+    fun reset() {
+        _plannerItems.value = emptyList()
+        _baselinePlannerItems.value = emptyList()
+        _plannerResult.value = PlannerCalculations.computePlannerResult(emptyList())
+        _plannerProjection.value =
+            PlannerCalculations.computePlannerProjection(DateUtils.currentYearMonth(), 0L, emptyList())
     }
 
     private fun updatePlannerItems(list: List<PlannerItem>) {

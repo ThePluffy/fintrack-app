@@ -1,15 +1,10 @@
 package com.example.viewmodel
 
-import android.app.Application
 import android.net.Uri
 import com.example.BuildConfig
 import com.example.bank.BankInfo
-import com.example.bank.BankState
-import com.example.bank.BankSyncJobService
 import com.example.bank.BankSyncManager
-import com.example.bank.FirstImport
 import com.example.bank.SyncTrigger
-import com.example.system.AppErrorLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.withLock
@@ -20,52 +15,25 @@ private const val MAX_KEY_FILE_BYTES = 64 * 1024
  * Bank connection via Enable Banking of [FinanzKompassViewModel]: access setup, authorization, account
  * assignment, first import (shown in the CSV import preview) and sync.
  */
-interface BankConnectionActions : ViewModelCore, TransferActions, CsvImportActions {
-
-    /** Puts the Enable Banking state (first import done, seen bookings, account assignment) back for an undo. */
-    override fun restoreBankState(snapshot: BankState) {
-        runCatching {
-            val current = bankStore.load()
-            // Only the import state of the same connections; access data changed meanwhile stays as it is
-            if (current.connections.map { it.sessionId }.toSet() == snapshot.connections.map { it.sessionId }.toSet()) {
-                bankSync.restoreStateSnapshot(current.copy(connections = snapshot.connections))
-            }
-        }.onFailure { AppErrorLogger.logError("Bankverbindung", "Wiederherstellen fehlgeschlagen", it) }
-        refreshBankState()
-    }
+class BankConnectionActions(
+    private val core: ViewModelCore,
+    private val transferActions: TransferActions,
+    private val csvImportActions: CsvImportActions,
+    private val bankStatus: BankStatus
+) {
+    private val bankStore = core.bankStore
+    private val bankSync = core.bankSync
 
     // --- Bank connection (Enable Banking) ---
-
-    fun refreshBankState() {
-        val stored: BankState = bankStore.load()
-        _bankState.update {
-            it.copy(
-                isConfigured = stored.isConfigured,
-                applicationId = stored.applicationId,
-                connections = stored.connections,
-                isWaitingForReturn = stored.pending != null
-            )
-        }
-        BankSyncJobService.schedule(
-            getApplication(),
-            stored.connections.any { c -> c.accounts.any { it.firstImportDone && it.localAccountId != null } }
-        )
-    }
-
-    fun resetBankImports(keepAssignments: Boolean) {
-        runCatching { bankSync.onAllDataReplaced(keepAssignments) }
-            .onFailure { AppErrorLogger.logError("Bankverbindung", "Zurücksetzen fehlgeschlagen", it) }
-        refreshBankState()
-    }
 
     /**
      * Runs one bank action after the other and shows its result in the bank screen. Nothing is dropped: coming back from
      * the bank also starts the automatic sync, and the one-time code must not get lost because of it.
      */
     private fun bankAction(block: suspend () -> String) {
-        launchIo {
-            bankActionLock.withLock {
-                _bankState.update { it.copy(isBusy = true, message = "") }
+        core.launchIo {
+            bankStatus.actionLock.withLock {
+                bankStatus.state.update { it.copy(isBusy = true, message = "") }
                 val message = try {
                     block()
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -73,14 +41,14 @@ interface BankConnectionActions : ViewModelCore, TransferActions, CsvImportActio
                 } catch (e: Exception) {
                     BankSyncManager.germanMessage(e)
                 }
-                runCatching { refreshBankState() }
-                _bankState.update { it.copy(isBusy = false, message = message) }
+                runCatching { bankStatus.refresh() }
+                bankStatus.state.update { it.copy(isBusy = false, message = message) }
             }
         }
     }
 
     fun configureBankAccess(applicationId: String, keyFile: Uri) = bankAction {
-        val pem = getApplication<Application>().contentResolver.openInputStream(keyFile)?.use { input ->
+        val pem = core.app.contentResolver.openInputStream(keyFile)?.use { input ->
             val bytes = ByteArray(MAX_KEY_FILE_BYTES)
             var size = 0
             while (size < bytes.size) {
@@ -96,18 +64,18 @@ interface BankConnectionActions : ViewModelCore, TransferActions, CsvImportActio
 
     fun loadBanks() = bankAction {
         val banks = bankSync.availableBanks()
-        _bankState.update { it.copy(banks = banks) }
+        bankStatus.state.update { it.copy(banks = banks) }
         ""
     }
 
     fun startBankAuthorization(bank: BankInfo) = bankAction {
         val url = bankSync.startAuthorization(bank, BuildConfig.BANK_REDIRECT_URL)
-        _bankState.update { it.copy(openUrl = url) }
+        bankStatus.state.update { it.copy(openUrl = url) }
         ""
     }
 
     fun onBankUrlOpened(opened: Boolean) {
-        _bankState.update {
+        bankStatus.state.update {
             it.copy(openUrl = null, message = if (opened) it.message else "Auf diesem Handy wurde kein Browser gefunden.")
         }
     }
@@ -117,7 +85,7 @@ interface BankConnectionActions : ViewModelCore, TransferActions, CsvImportActio
         if (connection == null) {
             "Diese Adresse gehört zu keiner offenen Anmeldung. Starte die Verbindung bitte neu."
         } else {
-            emitMessage("${connection.bankName} verbunden")
+            core.emitMessage("${connection.bankName} verbunden")
             "${connection.bankName} verbunden. Ordne jetzt die Konten zu."
         }
     }
@@ -145,34 +113,25 @@ interface BankConnectionActions : ViewModelCore, TransferActions, CsvImportActio
             bankSync.confirmFirstImport(first)
             "Alles schon vorhanden. Neue Buchungen kommen ab jetzt automatisch. ${first.notice}".trim()
         } else {
-            clearCsvPreview()
-            pendingFirstImport = first
-            _aiState.update { it.copy(csvPreview = first.result, isBankPreview = true) }
-            startCsvUnknownMerchantWebLookup(first.result, repository.getCategoriesOnce())
+            csvImportActions.showBankImportPreview(first)
             first.notice
         }
     }
 
-    override fun confirmFirstBankImport(first: FirstImport) {
-        pendingFirstImport = null
-        bankSync.confirmFirstImport(first)
-        refreshBankState()
-    }
-
-    fun syncBanks(trigger: SyncTrigger = SyncTrigger.MANUAL) {
+    fun syncBanks(trigger: SyncTrigger) {
         // Nothing to do without an automatically synced account; don't disturb an open import preview either
-        if (_aiState.value.csvPreview != null) return
-        if (trigger == SyncTrigger.APP_OPENED && _bankState.value.connections.none { c -> c.accounts.any { it.firstImportDone } }) return
+        if (core.aiState.value.csvPreview != null) return
+        if (trigger == SyncTrigger.APP_OPENED && bankStatus.state.value.connections.none { c -> c.accounts.any { it.firstImportDone } }) return
         bankAction {
             val summary = bankSync.sync(trigger)
-            summary.undoSteps.forEach { pushUndo(it.label, it.revert) }
+            summary.undoSteps.forEach { core.pushUndo(it.label, it.revert) }
             if (summary.importedCount > 0) {
-                markCertainTransfers()
-                summary.months.sorted().forEach { checkAndNotifyBudgets(it) }
+                transferActions.markCertainTransfers()
+                summary.months.sorted().forEach { core.checkAndNotifyBudgets(it) }
             }
             when {
                 summary.errors.isNotEmpty() -> {
-                    if (trigger == SyncTrigger.APP_OPENED) emitMessage(summary.errors.first())
+                    if (trigger == SyncTrigger.APP_OPENED) core.emitMessage(summary.errors.first())
                     summary.errors.distinct().joinToString("\n")
                 }
                 trigger != SyncTrigger.MANUAL -> ""

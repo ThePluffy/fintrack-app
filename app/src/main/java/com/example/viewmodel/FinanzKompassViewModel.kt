@@ -1,13 +1,12 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope as androidxViewModelScope
-import com.example.ai.FinanceAiService
-import com.example.bank.BankStore
-import com.example.bank.BankSyncManager
-import com.example.bank.FirstImport
-import com.example.bank.PsuHeaders
+import androidx.lifecycle.viewModelScope
+import com.example.ai.UploadedContractAnalysis
+import com.example.bank.BankInfo
 import com.example.bank.SyncTrigger
 import com.example.data.db.AppDatabase
 import com.example.data.model.AccountEntity
@@ -27,25 +26,24 @@ import com.example.data.model.TariffAlertEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.model.UserLifeProfileEntity
-import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.prefs.UserSettings
-import com.example.data.repository.FinanceRepository
-import com.example.data.repository.ImportCommitter
 import com.example.domain.AccountBalanceCalculations
 import com.example.domain.AnnualPoolCalculations
 import com.example.domain.BookingImpactCalculations
 import com.example.domain.BudgetCalculations
+import com.example.domain.CashDepositMatcher
 import com.example.domain.ContractDeadlines
 import com.example.domain.CsvDuplicateDetection
 import com.example.domain.CsvLiveCaptureMatching
 import com.example.domain.DateUtils
 import com.example.domain.FixedItemCalculations
+import com.example.domain.ImportPreviewItem
+import com.example.domain.IndividualTariff
 import com.example.domain.IouMatcher
 import com.example.domain.MerchantNameRefiner
 import com.example.domain.OverviewCalculations
 import com.example.domain.OwnTransferMatcher
 import com.example.domain.PayPalTransferMatcher
-import com.example.domain.PlannerCalculations
 import com.example.domain.PlannerItem
 import com.example.domain.PlannerProjection
 import com.example.domain.PlannerResult
@@ -56,10 +54,11 @@ import com.example.system.ErrorLogEntry
 import com.example.system.FinanzKompassWidgetProvider
 import com.example.system.NotificationHelper
 import com.example.system.TariffCheckJobService
-import kotlinx.coroutines.Dispatchers
+import com.example.ui.sheets.IouShareInput
+import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -70,8 +69,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.CoroutineScope
 
 /** Raise to run the merge of stored push + bank duplicates again (see mergeStoredLiveCaptureDuplicates). */
 private const val LIVE_CAPTURE_REPAIR_VERSION = 1
@@ -80,12 +77,13 @@ private const val LIVE_CAPTURE_REPAIR_VERSION = 1
 private const val MERCHANT_NAMES_VERSION = 1
 
 /**
- * The app's single ViewModel. This file holds the state, the combined [uiState], the startup work and the month
- * selection. The user actions live in feature interfaces (mixins) in this package, one file per feature, so
- * callers keep using `viewModel.someAction()` unchanged; [ViewModelCore] declares the shared state they use:
+ * The app's single ViewModel. This file holds the combined [uiState], the startup work, the month selection and the
+ * public functions the UI calls. Each of them hands over in one line to a feature class of this package (one file per
+ * feature); the feature classes share [ViewModelCore] and get the other features they need in their constructor:
  *
  * - `UiState.kt`: UI state and event data classes
- * - `ViewModelCore.kt`: shared state contract, IO launcher, undo engine, budget threshold notifications
+ * - `ViewModelCore.kt`: shared state, IO launcher, undo engine, budget threshold notifications
+ * - `BankStatus.kt`: bank connection state shown in the UI and the bank action lock
  * - `TransactionHelpers.kt`: sync helpers used when bookings change
  * - `TransferActions.kt`: transfers between own accounts, PayPal debits and releases
  * - `TransactionSaveActions.kt`: saving a booking (saveTransaction / saveTransactionNow)
@@ -107,90 +105,17 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     application: Application,
     dbOverride: AppDatabase? = null,
     runStartupSync: Boolean = true
-) : AndroidViewModel(application),
-    ViewModelCore,
-    TransactionHelpers,
-    TransferActions,
-    TransactionSaveActions,
-    TransactionActions,
-    IouActions,
-    BudgetActions,
-    FixedItemActions,
-    CategoryActions,
-    AccountActions,
-    MerchantRuleActions,
-    ContractActions,
-    CsvImportActions,
-    AiAssistActions,
-    BalanceTakeoverActions,
-    PlannerActions,
-    SettingsActions,
-    DataMaintenanceActions,
-    BankConnectionActions {
+) : AndroidViewModel(application) {
 
-    /** The lifecycle scope, under the name the feature interfaces use (see [ViewModelCore.viewModelScope]). */
-    override val viewModelScope: CoroutineScope get() = androidxViewModelScope
+    private val core = ViewModelCore(application, dbOverride ?: AppDatabase.getInstance(application), viewModelScope)
+    private val repository = core.repository
 
-    override val db = dbOverride ?: AppDatabase.getInstance(application)
-    override val repository = FinanceRepository(db.dao(), db)
-    override val importCommitter = ImportCommitter(repository)
-    override val preferences = UserPreferencesRepository(application)
-    override val aiService = FinanceAiService.fromPreferences(preferences)
+    /** `internal` so tests can reach the settings. */
+    internal val preferences = core.preferences
 
     val errorLogs: StateFlow<List<ErrorLogEntry>> = AppErrorLogger.logs
-
-    override val _selectedYearMonth = MutableStateFlow(DateUtils.currentYearMonth())
-    override val _todayDateKey = MutableStateFlow(DateUtils.currentDateKey())
-    override val _undoStack = MutableStateFlow<List<UndoEntry>>(emptyList())
-
-    override val _aiState = MutableStateFlow(AiAuxiliaryState())
-    val aiState: StateFlow<AiAuxiliaryState> = _aiState.asStateFlow()
-
-    override val bankStore = BankStore(application)
-    override val bankSync = BankSyncManager(
-        repository = repository,
-        committer = importCommitter,
-        store = bankStore,
-        psuHeaders = { PsuHeaders.build(application, it) }
-    )
-    override val _bankState = MutableStateFlow(BankUiState())
-    val bankState: StateFlow<BankUiState> = _bankState.asStateFlow()
-    override val bankActionLock = Mutex()
-
-    override val _balanceTakeover = MutableStateFlow<BalanceTakeoverState?>(null)
-    val balanceTakeover: StateFlow<BalanceTakeoverState?> = _balanceTakeover.asStateFlow()
-
-    @Volatile
-    override var pendingFirstImport: FirstImport? = null
-
-    override var contractCheckJob: Job? = null
-    override var csvWebLookupJob: Job? = null
-    override val isCommittingCsvImport = java.util.concurrent.atomic.AtomicBoolean(false)
-
-    /** Reading and parsing of the chosen CSV file; cancelled when the preview closes or another import starts. */
-    override var csvParseJob: Job? = null
-
-    /** Merchant lookup started from the booking dialog; cancelled when the dialog closes or a new lookup starts. */
-    override var merchantAiJob: Job? = null
-
-    override val _plannerItems = MutableStateFlow<List<PlannerItem>>(emptyList())
-    val plannerItems: StateFlow<List<PlannerItem>> = _plannerItems.asStateFlow()
-
-    override val _baselinePlannerItems = MutableStateFlow<List<PlannerItem>>(emptyList())
-
-    override val _plannerHorizonMonths = MutableStateFlow(12)
-    val plannerHorizonMonths: StateFlow<Int> = _plannerHorizonMonths.asStateFlow()
-
-    override val _plannerResult = MutableStateFlow(PlannerCalculations.computePlannerResult(emptyList()))
-    val plannerResult: StateFlow<PlannerResult> = _plannerResult.asStateFlow()
-
-    override val _plannerProjection = MutableStateFlow(
-        PlannerCalculations.computePlannerProjection(DateUtils.currentYearMonth(), 0L, emptyList())
-    )
-    val plannerProjection: StateFlow<PlannerProjection> = _plannerProjection.asStateFlow()
-
-    override val _snackbarEvents = MutableSharedFlow<SnackbarEvent>(extraBufferCapacity = 10)
-    val snackbarEvents: SharedFlow<SnackbarEvent> = _snackbarEvents.asSharedFlow()
+    val aiState: StateFlow<AiAuxiliaryState> = core.aiState.asStateFlow()
+    val snackbarEvents: SharedFlow<SnackbarEvent> = core.snackbarEvents.asSharedFlow()
 
     private val _pendingQuickLaunchAction = MutableStateFlow<String?>(null)
     val pendingQuickLaunchAction: StateFlow<String?> = _pendingQuickLaunchAction.asStateFlow()
@@ -237,8 +162,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         repository.lifeProfile,
         repository.activeTariffAlerts,
         preferences.settingsFlow,
-        combine(_selectedYearMonth, _todayDateKey) { ym, today -> ym to today },
-        _undoStack
+        combine(core.selectedYearMonth, core.todayDateKey) { ym, today -> ym to today },
+        core.undoStack
     ) { profile, alerts, settings, ymAndToday, undoStack ->
         MetaDataBundle(
             profile = profile ?: UserLifeProfileEntity(),
@@ -250,7 +175,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         )
     }
 
-    override val uiState: StateFlow<FinanzKompassUiState> = combine(
+    val uiState: StateFlow<FinanzKompassUiState> = combine(
         coreDataFlow,
         secondaryDataFlow,
         metaDataFlow
@@ -426,17 +351,52 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         initialValue = FinanzKompassUiState()
     )
 
+    // --- Feature classes (in dependency order) ---
+
+    private val bankStatus = BankStatus(core)
+    private val transactionHelpers = TransactionHelpers(core)
+    private val transferActions = TransferActions(core)
+    private val transactionActions = TransactionActions(core, transactionHelpers, transferActions)
+    private val transactionSaveActions = TransactionSaveActions(core, transactionHelpers, transferActions, transactionActions)
+    private val iouActions = IouActions(core)
+    private val budgetActions = BudgetActions(core, uiState)
+    private val fixedItemActions = FixedItemActions(core, transactionHelpers, uiState)
+    private val categoryActions = CategoryActions(core)
+    private val accountActions = AccountActions(core, bankStatus, uiState)
+    private val merchantRuleActions = MerchantRuleActions(core, transactionHelpers)
+    private val contractActions = ContractActions(core, transactionHelpers, fixedItemActions, uiState)
+    private val aiAssistActions = AiAssistActions(core)
+    private val csvImportActions = CsvImportActions(core, transferActions, aiAssistActions, bankStatus, uiState)
+    private val bankConnectionActions = BankConnectionActions(core, transferActions, csvImportActions, bankStatus)
+    private val balanceTakeoverActions = BalanceTakeoverActions(core, transferActions, bankStatus)
+    private val plannerActions = PlannerActions(uiState)
+    private val settingsActions = SettingsActions(core, bankStatus)
+    private val dataMaintenanceActions = DataMaintenanceActions(
+        core, transactionHelpers, csvImportActions, settingsActions, bankStatus,
+        aiAssistActions, contractActions, balanceTakeoverActions, plannerActions
+    )
+
+    val bankState: StateFlow<BankUiState> = bankStatus.state.asStateFlow()
+    val balanceTakeover: StateFlow<BalanceTakeoverState?> = balanceTakeoverActions.state
+    val plannerItems: StateFlow<List<PlannerItem>> = plannerActions.plannerItems
+    val plannerHorizonMonths: StateFlow<Int> = plannerActions.plannerHorizonMonths
+    val plannerResult: StateFlow<PlannerResult> = plannerActions.plannerResult
+    val plannerProjection: StateFlow<PlannerProjection> = plannerActions.plannerProjection
+
+    /** For tests: the running CSV parse, see [CsvImportActions]. */
+    internal val csvParseJob: Job? get() = csvImportActions.csvParseJob
+
     init {
         if (runStartupSync) {
             viewModelScope.launch(Dispatchers.IO) {
                 // Each step on its own: one failing repair must not keep the others (or the bank sync) from running
                 startupStep("Gemini-Key") { preferences.prepareGeminiApiKey() }
                 startupStep("Grunddaten") { repository.initializeDefaults() }
-                startupStep("Einrichtung") { markOnboardingDoneForExistingData() }
+                startupStep("Einrichtung") { settingsActions.markOnboardingDoneForExistingData() }
                 startupStep("Fixposten") { repository.ensureAutoFixedTransactionsForMonth(DateUtils.currentYearMonth()) }
                 startupStep("Händlernamen") { refreshStoredMerchantNames() }
                 startupStep("Live-Duplikate") { mergeStoredLiveCaptureDuplicates() }
-                startupStep("Umbuchungen") { markCertainTransfers() }
+                startupStep("Umbuchungen") { transferActions.markCertainTransfers() }
                 startupStep("Erinnerungen") {
                     val settings = preferences.getSettingsOnce()
                     NotificationHelper.ensureChannels(getApplication())
@@ -446,10 +406,10 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                     )
                     BudgetAlerts.checkAndNotifyContractDeadlines(getApplication(), repository, preferences)
                 }
-                startupStep("Bankstatus") { refreshBankState() }
-                startupStep("Banksync") { syncBanks(SyncTrigger.APP_OPENED) }
+                startupStep("Bankstatus") { bankStatus.refresh() }
+                startupStep("Banksync") { bankConnectionActions.syncBanks(SyncTrigger.APP_OPENED) }
             }
-            launchIo {
+            core.launchIo {
                 uiState.collect { st ->
                     if (st.isInitialized) {
                         runCatching { FinanzKompassWidgetProvider.updateAllWidgets(getApplication()) }
@@ -459,7 +419,6 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         }
     }
 
-    /** Applies an improved merchant recognition once to the imported bookings and learned rules (undoable). */
     /**
      * One-time repair: bank rows stored twice next to the push-notification booking they confirm (before the import
      * recognised them) are merged into one booking with the date of purchase.
@@ -490,6 +449,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         }
     }
 
+    /** Applies an improved merchant recognition once to the imported bookings and learned rules (undoable). */
     private suspend fun refreshStoredMerchantNames() {
         if (preferences.getMerchantNamesVersion() >= MERCHANT_NAMES_VERSION) return
         val rules = repository.getMerchantRulesOnce()
@@ -522,25 +482,25 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     // --- Month Selection (strictly data months) ---
 
     fun selectYearMonth(yearMonth: String) {
-        _selectedYearMonth.value = yearMonth
-        launchIo {
+        core.selectedYearMonth.value = yearMonth
+        core.launchIo {
             repository.ensureAutoFixedTransactionsForMonth(yearMonth)
         }
     }
 
     /** Refreshes the current day/month whenever the app returns to the foreground (e.g. after midnight or month rollover). */
     fun onAppForegrounded() {
-        val prevToday = _todayDateKey.value
+        val prevToday = core.todayDateKey.value
         val nowToday = DateUtils.currentDateKey()
         if (nowToday != prevToday) {
             val prevYm = DateUtils.formatYearMonthKey(prevToday / 10000, (prevToday / 100) % 100)
             val nowYm = DateUtils.formatYearMonthKey(nowToday / 10000, (nowToday / 100) % 100)
-            _todayDateKey.value = nowToday
-            if (nowYm != prevYm && _selectedYearMonth.value == prevYm) {
+            core.todayDateKey.value = nowToday
+            if (nowYm != prevYm && core.selectedYearMonth.value == prevYm) {
                 selectYearMonth(nowYm)
             }
         }
-        launchIo {
+        core.launchIo {
             BudgetAlerts.checkAndNotifyContractDeadlines(getApplication(), repository, preferences)
             runCatching { FinanzKompassWidgetProvider.updateAllWidgets(getApplication()) }
         }
@@ -565,6 +525,446 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             AppErrorLogger.logError("App-Start", "Schritt \"$name\" fehlgeschlagen (${e.javaClass.simpleName})", e)
         }
     }
+
+    // --- Snackbar and undo ---
+
+    fun emitMessage(message: String) = core.emitMessage(message)
+
+    /** For tests and the startup repairs above. */
+    internal fun pushUndo(label: String, revert: suspend () -> Unit) = core.pushUndo(label, revert)
+
+    fun undoLastAction() = core.undoLastAction()
+
+    suspend fun undoLastActionNow() = core.undoLastActionNow()
+
+    // --- TransferActions ---
+    fun resolveHiddenTransfers(pairs: List<OwnTransferMatcher.TransferPair>, asTransfer: Boolean) =
+        transferActions.resolveHiddenTransfers(pairs, asTransfer)
+    fun resolvePayPalDebits(debits: List<TransactionEntity>, asTransfer: Boolean) =
+        transferActions.resolvePayPalDebits(debits, asTransfer)
+    fun resolvePayPalReleases(releases: List<TransactionEntity>, isRealIncome: Boolean) =
+        transferActions.resolvePayPalReleases(releases, isRealIncome)
+
+    // --- TransactionSaveActions ---
+    fun saveTransaction(
+        existing: TransactionEntity?,
+        merchantInput: String,
+        rawPurpose: String,
+        amountCents: Long,
+        type: String,
+        yearMonth: String,
+        dayOfMonth: Int,
+        accountId: Long,
+        categoryId: Long?,
+        allocationMode: String,
+        spreadMonthsCount: Int,
+        incomeAllocationScope: String,
+        fixedItemId: Long?,
+        rememberMerchantRule: Boolean,
+        fixedItemAdjustmentCents: Long? = null, // If non-null, updates linked FixedItem amount
+        createNewFixedItemTitle: String? = null, // If non-null, creates new annual Fixposten and links it
+        linkedRefundTxId: Long? = existing?.linkedRefundTxId,
+        refundTargetYearMonth: String? = existing?.refundTargetYearMonth,
+        applyFixedRuleToAll: Boolean = false,
+        spreadStartYearMonth: String? = null, // First month of a spread cost, null = month of the booking
+        savingsGoalId: Long? = existing?.savingsGoalId,
+        transferAccountId: Long? = existing?.transferAccountId,
+        isManualCashDeposit: Boolean = existing?.let(CashDepositMatcher::hasManualCashDepositMarker) ?: false,
+        splitSpec: TransactionSplitSpec? = null,
+        linkedCostExpenseIds: List<Long>? = null // Costs of an income ("Versand"); null keeps the current ones
+    ) = transactionSaveActions.saveTransaction(
+        TransactionSaveRequest(
+            existing = existing,
+            merchantInput = merchantInput,
+            rawPurpose = rawPurpose,
+            amountCents = amountCents,
+            type = type,
+            yearMonth = yearMonth,
+            dayOfMonth = dayOfMonth,
+            accountId = accountId,
+            categoryId = categoryId,
+            allocationMode = allocationMode,
+            spreadMonthsCount = spreadMonthsCount,
+            incomeAllocationScope = incomeAllocationScope,
+            fixedItemId = fixedItemId,
+            rememberMerchantRule = rememberMerchantRule,
+            fixedItemAdjustmentCents = fixedItemAdjustmentCents,
+            createNewFixedItemTitle = createNewFixedItemTitle,
+            linkedRefundTxId = linkedRefundTxId,
+            refundTargetYearMonth = refundTargetYearMonth,
+            applyFixedRuleToAll = applyFixedRuleToAll,
+            spreadStartYearMonth = spreadStartYearMonth,
+            savingsGoalId = savingsGoalId,
+            transferAccountId = transferAccountId,
+            isManualCashDeposit = isManualCashDeposit,
+            splitSpec = splitSpec,
+            linkedCostExpenseIds = linkedCostExpenseIds
+        )
+    )
+    suspend fun linkedBookingsHint(tx: TransactionEntity, all: List<TransactionEntity>): String? =
+        transactionSaveActions.linkedBookingsHint(tx, all)
+    suspend fun saveTransactionNow(
+        existing: TransactionEntity?,
+        merchantInput: String,
+        rawPurpose: String,
+        amountCents: Long,
+        type: String,
+        yearMonth: String,
+        dayOfMonth: Int,
+        accountId: Long,
+        categoryId: Long?,
+        allocationMode: String,
+        spreadMonthsCount: Int,
+        incomeAllocationScope: String,
+        fixedItemId: Long?,
+        rememberMerchantRule: Boolean,
+        fixedItemAdjustmentCents: Long? = null,
+        createNewFixedItemTitle: String? = null,
+        linkedRefundTxId: Long? = existing?.linkedRefundTxId,
+        refundTargetYearMonth: String? = existing?.refundTargetYearMonth,
+        applyFixedRuleToAll: Boolean = false,
+        spreadStartYearMonth: String? = null,
+        savingsGoalId: Long? = existing?.savingsGoalId,
+        transferAccountId: Long? = existing?.transferAccountId,
+        isManualCashDeposit: Boolean = existing?.let(CashDepositMatcher::hasManualCashDepositMarker) ?: false,
+        splitSpec: TransactionSplitSpec? = null,
+        linkedCostExpenseIds: List<Long>? = null // Costs of an income ("Versand"); null keeps the current ones
+    ) = transactionSaveActions.saveTransactionNow(
+        TransactionSaveRequest(
+            existing = existing,
+            merchantInput = merchantInput,
+            rawPurpose = rawPurpose,
+            amountCents = amountCents,
+            type = type,
+            yearMonth = yearMonth,
+            dayOfMonth = dayOfMonth,
+            accountId = accountId,
+            categoryId = categoryId,
+            allocationMode = allocationMode,
+            spreadMonthsCount = spreadMonthsCount,
+            incomeAllocationScope = incomeAllocationScope,
+            fixedItemId = fixedItemId,
+            rememberMerchantRule = rememberMerchantRule,
+            fixedItemAdjustmentCents = fixedItemAdjustmentCents,
+            createNewFixedItemTitle = createNewFixedItemTitle,
+            linkedRefundTxId = linkedRefundTxId,
+            refundTargetYearMonth = refundTargetYearMonth,
+            applyFixedRuleToAll = applyFixedRuleToAll,
+            spreadStartYearMonth = spreadStartYearMonth,
+            savingsGoalId = savingsGoalId,
+            transferAccountId = transferAccountId,
+            isManualCashDeposit = isManualCashDeposit,
+            splitSpec = splitSpec,
+            linkedCostExpenseIds = linkedCostExpenseIds
+        )
+    )
+
+    // --- TransactionActions ---
+    fun quickConvertToRefund(
+        tx: TransactionEntity,
+        categoryId: Long?,
+        linkedRefundTxId: Long?,
+        refundTargetYearMonth: String?
+    ) = transactionActions.quickConvertToRefund(tx, categoryId, linkedRefundTxId, refundTargetYearMonth)
+    fun deleteTransactionWithSplitParts(tx: TransactionEntity) = transactionActions.deleteTransactionWithSplitParts(tx)
+    fun deleteTransaction(tx: TransactionEntity) = transactionActions.deleteTransaction(tx)
+    suspend fun deleteTransactionNow(tx: TransactionEntity) = transactionActions.deleteTransactionNow(tx)
+    fun hideTransaction(tx: TransactionEntity) = transactionActions.hideTransaction(tx)
+    fun unhideTransaction(tx: TransactionEntity) = transactionActions.unhideTransaction(tx)
+    fun quickAssignTransactionCategory(tx: TransactionEntity, categoryId: Long, rememberRule: Boolean) =
+        transactionActions.quickAssignTransactionCategory(tx, categoryId, rememberRule)
+
+    // --- IouActions ---
+    fun saveIouSharesForExpense(expenseTx: TransactionEntity, inputs: List<IouShareInput>) =
+        iouActions.saveIouSharesForExpense(expenseTx, inputs)
+    fun settleIouShareDirect(share: IouShareEntity, creditCashAccount: Boolean = false) =
+        iouActions.settleIouShareDirect(share, creditCashAccount)
+    fun settleIouShareWithTransaction(share: IouShareEntity, repaymentTx: TransactionEntity) =
+        iouActions.settleIouShareWithTransaction(share, repaymentTx)
+
+    // --- BudgetActions ---
+    fun saveBudget(
+        existing: BudgetEntity?,
+        name: String,
+        categoryId: Long?,
+        limitCents: Long,
+        period: String,
+        iconKey: String,
+        colorHex: String
+    ) = budgetActions.saveBudget(existing, name, categoryId, limitCents, period, iconKey, colorHex)
+    fun saveBudgetReallocation(
+        reduceBudget: BudgetEntity,
+        newReduceLimitCents: Long,
+        increaseCategoryId: Long,
+        newIncreaseLimitCents: Long,
+        period: String
+    ) =
+        budgetActions.saveBudgetReallocation(
+            reduceBudget, newReduceLimitCents, increaseCategoryId, newIncreaseLimitCents, period
+        )
+    fun deleteBudget(budget: BudgetEntity) = budgetActions.deleteBudget(budget)
+    fun allocateFreeYearMoneyToBudget(budget: BudgetEntity, partAmountCents: Long, note: String = "") =
+        budgetActions.allocateFreeYearMoneyToBudget(budget, partAmountCents, note)
+    fun removeBudgetAllocation(allocation: BudgetAllocationEntity) = budgetActions.removeBudgetAllocation(allocation)
+    fun saveMonthlySavingsDecision(yearMonth: String, savedCents: Long, targetGoalId: Long? = null) =
+        budgetActions.saveMonthlySavingsDecision(yearMonth, savedCents, targetGoalId)
+    fun saveSavingsGoal(
+        existing: SavingsGoalEntity?,
+        name: String,
+        targetCents: Long,
+        currentCents: Long,
+        iconKey: String,
+        colorHex: String
+    ) =
+        budgetActions.saveSavingsGoal(existing, name, targetCents, currentCents, iconKey, colorHex)
+    fun deleteSavingsGoal(goal: SavingsGoalEntity) = budgetActions.deleteSavingsGoal(goal)
+    fun loadBudgetSuggestions() = budgetActions.loadBudgetSuggestions()
+
+    // --- FixedItemActions ---
+    fun saveFixedItem(
+        existing: FixedItemEntity?,
+        title: String,
+        type: String,
+        amountCents: Long,
+        interval: String,
+        dayOfMonth: Int,
+        categoryId: Long?,
+        accountId: Long?,
+        isContract: Boolean,
+        providerName: String,
+        cancellationNoticeDays: Int,
+        cancellationNoticeMonths: Int = 0,
+        contractEndDate: String,
+        startYearMonthInput: String = "",
+        tariffDetails: String = existing?.tariffDetails.orEmpty(),
+        switchDisadvantages: String = existing?.switchDisadvantages.orEmpty(),
+        isBestTariff: Boolean = existing?.let { IndividualTariff.isConfirmedBest(it) } ?: false
+    ) =
+        fixedItemActions.saveFixedItem(
+            existing, title, type, amountCents, interval, dayOfMonth, categoryId, accountId, isContract,
+            providerName, cancellationNoticeDays, cancellationNoticeMonths, contractEndDate, startYearMonthInput,
+            tariffDetails, switchDisadvantages, isBestTariff
+        )
+    fun confirmBestTariff(fixedItemId: Long, reason: String) = fixedItemActions.confirmBestTariff(fixedItemId, reason)
+    fun markContractCancelled(fixedItemId: Long) = fixedItemActions.markContractCancelled(fixedItemId)
+    fun extendContractNextCycle(fixedItemId: Long) = fixedItemActions.extendContractNextCycle(fixedItemId)
+    fun deleteFixedItem(item: FixedItemEntity) = fixedItemActions.deleteFixedItem(item)
+
+    // --- CategoryActions ---
+    fun saveCategory(
+        existing: CategoryEntity?,
+        name: String,
+        iconKey: String,
+        colorHex: String,
+        isIncome: Boolean,
+        budgetPeriod: String = existing?.budgetPeriod ?: BudgetPeriod.MONTHLY,
+        onSaved: ((Long) -> Unit)? = null
+    ) = categoryActions.saveCategory(existing, name, iconKey, colorHex, isIncome, budgetPeriod, onSaved)
+    fun moveCategoryOrder(category: CategoryEntity, direction: Int) =
+        categoryActions.moveCategoryOrder(category, direction)
+    fun sortCategoriesByUsage() = categoryActions.sortCategoriesByUsage()
+    fun deleteCategoryAndReassign(category: CategoryEntity, targetCategoryId: Long) =
+        categoryActions.deleteCategoryAndReassign(category, targetCategoryId)
+
+    // --- AccountActions ---
+    fun saveAccount(
+        existing: AccountEntity?,
+        name: String,
+        accountType: String,
+        targetCurrentBalanceCents: Long?,
+        iconKey: String,
+        colorHex: String,
+        /**
+         * The typed balance of a new account is its real balance of today (setup wizard): Fixposten placeholders due
+         * up to today, e.g. salary and rent on the 1st, are already part of it and don't shift it again.
+         */
+        anchorNewBalance: Boolean = false
+    ) =
+        accountActions.saveAccount(
+            existing, name, accountType, targetCurrentBalanceCents, iconKey, colorHex, anchorNewBalance
+        )
+    fun deleteAccount(account: AccountEntity, moveBookingsToAccountId: Long? = null) =
+        accountActions.deleteAccount(account, moveBookingsToAccountId)
+
+    // --- MerchantRuleActions ---
+    fun saveMerchantRule(
+        existing: MerchantRuleEntity?,
+        pattern: String,
+        displayNameOverride: String,
+        categoryId: Long,
+        applyToExisting: Boolean = false,
+        linkedFixedItemId: Long? = existing?.linkedFixedItemId
+    ) =
+        merchantRuleActions.saveMerchantRule(
+            existing, pattern, displayNameOverride, categoryId, applyToExisting, linkedFixedItemId
+        )
+    fun applyMerchantRuleToExistingTransactions(rule: MerchantRuleEntity) =
+        merchantRuleActions.applyMerchantRuleToExistingTransactions(rule)
+    fun applyAllMerchantRulesToExistingTransactions() =
+        merchantRuleActions.applyAllMerchantRulesToExistingTransactions()
+    fun deleteMerchantRule(rule: MerchantRuleEntity) = merchantRuleActions.deleteMerchantRule(rule)
+
+    // --- ContractActions ---
+    fun linkInsuranceToFixedItem(insurance: InsuranceCheckEntity, fixedItemId: Long) =
+        contractActions.linkInsuranceToFixedItem(insurance, fixedItemId)
+    fun adoptInsuranceAsFixedItem(
+        insurance: InsuranceCheckEntity,
+        amountCents: Long,
+        interval: String,
+        provider: String
+    ) =
+        contractActions.adoptInsuranceAsFixedItem(insurance, amountCents, interval, provider)
+    fun updateInsuranceStatus(insurance: InsuranceCheckEntity, newStatus: String) =
+        contractActions.updateInsuranceStatus(insurance, newStatus)
+    fun saveLifeProfile(profile: UserLifeProfileEntity) = contractActions.saveLifeProfile(profile)
+    fun dismissTariffAlert(alertId: Long) = contractActions.dismissTariffAlert(alertId)
+    fun analyzeUploadedContract(fileBytes: ByteArray, mimeType: String, fileName: String) =
+        contractActions.analyzeUploadedContract(fileBytes, mimeType, fileName)
+    fun clearUploadedContractAnalysis() = contractActions.clearUploadedContractAnalysis()
+    fun saveUploadedContractAsFixedItem(
+        analysis: UploadedContractAnalysis,
+        title: String,
+        type: String,
+        amountCents: Long,
+        interval: String,
+        dayOfMonth: Int,
+        categoryId: Long?,
+        accountId: Long?,
+        isContract: Boolean,
+        providerName: String,
+        cancellationNoticeDays: Int,
+        cancellationNoticeMonths: Int = 0,
+        contractEndDate: String,
+        startYearMonthInput: String = "",
+        tariffDetails: String = analysis.individualDetails,
+        switchDisadvantages: String = analysis.switchDisadvantages,
+        isBestTariff: Boolean = false
+    ) =
+        contractActions.saveUploadedContractAsFixedItem(
+            analysis, title, type, amountCents, interval, dayOfMonth, categoryId, accountId, isContract,
+            providerName, cancellationNoticeDays, cancellationNoticeMonths, contractEndDate, startYearMonthInput,
+            tariffDetails, switchDisadvantages, isBestTariff
+        )
+    fun cancelContractCheck() = contractActions.cancelContractCheck()
+    fun runContractAndInsuranceCheck() = contractActions.runContractAndInsuranceCheck()
+    fun submitLifeFollowUpAnswers(answers: Map<String, String>) = contractActions.submitLifeFollowUpAnswers(answers)
+
+    // --- CsvImportActions ---
+    fun parseCsvFromUri(uri: Uri, targetAccountId: Long?) = csvImportActions.parseCsvFromUri(uri, targetAccountId)
+    fun parseCsvText(csvContent: String, targetAccount: AccountEntity) =
+        csvImportActions.parseCsvText(csvContent, targetAccount)
+    fun cancelCsvWebLookup() = csvImportActions.cancelCsvWebLookup()
+    fun clearCsvPreview() = csvImportActions.clearCsvPreview()
+    fun updateCsvPreviewItemCategory(itemId: String, categoryId: Long?) =
+        csvImportActions.updateCsvPreviewItemCategory(itemId, categoryId)
+    fun updateCsvPreviewItemDetails(
+        itemId: String,
+        newMerchantName: String,
+        newType: String,
+        newCategoryId: Long?,
+        applyToSameGroup: Boolean,
+        linkedRefundTxId: Long? = null,
+        linkedRefundPreviewItemId: String? = null,
+        refundTargetYearMonth: String? = null,
+        linkedFixedItemId: Long? = null,
+        transferAccountId: Long? = null
+    ) =
+        csvImportActions.updateCsvPreviewItemDetails(
+            itemId, newMerchantName, newType, newCategoryId, applyToSameGroup, linkedRefundTxId,
+            linkedRefundPreviewItemId, refundTargetYearMonth, linkedFixedItemId, transferAccountId
+        )
+    fun setAllCsvPreviewItemsSelected(selected: Boolean) = csvImportActions.setAllCsvPreviewItemsSelected(selected)
+    fun toggleCsvPreviewItemSelected(itemId: String) = csvImportActions.toggleCsvPreviewItemSelected(itemId)
+    fun commitCsvImport(items: List<ImportPreviewItem>, rememberCategoriesAsRules: Boolean) =
+        csvImportActions.commitCsvImport(items, rememberCategoriesAsRules)
+
+    // --- AiAssistActions ---
+    fun categorizeMerchantWithAi(merchantInput: String, rawPurpose: String) =
+        aiAssistActions.categorizeMerchantWithAi(merchantInput, rawPurpose)
+    fun clearMerchantAiSuggestion() = aiAssistActions.clearMerchantAiSuggestion()
+    fun scanReceiptBitmap(bitmap: Bitmap) = aiAssistActions.scanReceiptBitmap(bitmap)
+    fun clearScannedReceipt() = aiAssistActions.clearScannedReceipt()
+
+    // --- BalanceTakeoverActions ---
+    fun openBalanceTakeover() = balanceTakeoverActions.openBalanceTakeover()
+    fun dismissBalanceTakeover() = balanceTakeoverActions.dismissBalanceTakeover()
+    fun applyBalanceTakeover(fromSourceIds: Set<Long>, typedCents: Map<Long, Long>) =
+        balanceTakeoverActions.applyBalanceTakeover(fromSourceIds, typedCents)
+
+    // --- PlannerActions ---
+    fun initializePlannerFromCurrentData() = plannerActions.initializePlannerFromCurrentData()
+    fun setPlannerHorizonMonths(months: Int) = plannerActions.setPlannerHorizonMonths(months)
+    fun addPlannerItem(title: String, amountCents: Long, divisor: Int, isIncome: Boolean, isBudget: Boolean) =
+        plannerActions.addPlannerItem(title, amountCents, divisor, isIncome, isBudget)
+    fun updatePlannerItem(updated: PlannerItem) = plannerActions.updatePlannerItem(updated)
+    fun removePlannerItem(id: String) = plannerActions.removePlannerItem(id)
+
+    // --- SettingsActions ---
+    fun setThemeMode(mode: ThemeMode) = settingsActions.setThemeMode(mode)
+    fun setTransactionSortMode(modeName: String) = settingsActions.setTransactionSortMode(modeName)
+    fun setHideAnnualTransactions(hide: Boolean) = settingsActions.setHideAnnualTransactions(hide)
+    fun setOnboardingDone(done: Boolean) = settingsActions.setOnboardingDone(done)
+    fun setBudgetAlertsEnabled(enabled: Boolean) = settingsActions.setBudgetAlertsEnabled(enabled)
+    fun setBudgetAlertThreshold(percent: Int) = settingsActions.setBudgetAlertThreshold(percent)
+    fun setFinancialMonthStartDay(day: Int) = settingsActions.setFinancialMonthStartDay(day)
+    fun setAppLockEnabled(enabled: Boolean) = settingsActions.setAppLockEnabled(enabled)
+    fun setSavingsGoalsEnabled(enabled: Boolean) = settingsActions.setSavingsGoalsEnabled(enabled)
+    fun setGeminiApiKey(apiKey: String) = settingsActions.setGeminiApiKey(apiKey)
+    fun setAutoMerchantLookupEnabled(enabled: Boolean) = settingsActions.setAutoMerchantLookupEnabled(enabled)
+    fun setAiFeaturesEnabled(enabled: Boolean) = settingsActions.setAiFeaturesEnabled(enabled)
+    fun setAiWebSearchEnabled(enabled: Boolean) = settingsActions.setAiWebSearchEnabled(enabled)
+    fun applyOnboardingAiChoices(
+        aiEnabled: Boolean,
+        webSearchEnabled: Boolean,
+        tariffCheckEnabled: Boolean,
+        apiKey: String
+    ) =
+        settingsActions.applyOnboardingAiChoices(aiEnabled, webSearchEnabled, tariffCheckEnabled, apiKey)
+    fun setTariffCheckEnabled(enabled: Boolean) = settingsActions.setTariffCheckEnabled(enabled)
+    fun setContractDeadlineAlertsEnabled(enabled: Boolean) = settingsActions.setContractDeadlineAlertsEnabled(enabled)
+    fun setContractDeadlineLeadDays(days: Int) = settingsActions.setContractDeadlineLeadDays(days)
+    fun setHideWidgetAmountsWhenLocked(hide: Boolean) = settingsActions.setHideWidgetAmountsWhenLocked(hide)
+    fun setLiveCaptureEnabled(enabled: Boolean) = settingsActions.setLiveCaptureEnabled(enabled)
+    fun setLiveCaptureBankAccount(bankId: String, accountId: Long?) =
+        settingsActions.setLiveCaptureBankAccount(bankId, accountId)
+    fun setTradeRepublicAccountId(accountId: Long?) = settingsActions.setTradeRepublicAccountId(accountId)
+    fun setTradeRepublicReferenceAccountId(accountId: Long?) =
+        settingsActions.setTradeRepublicReferenceAccountId(accountId)
+    suspend fun buildCsvExportString(): String = settingsActions.buildCsvExportString()
+    suspend fun buildFullJsonBackupString(): String = settingsActions.buildFullJsonBackupString()
+    fun restoreFromJsonBackup(jsonText: String) = settingsActions.restoreFromJsonBackup(jsonText)
+    suspend fun restoreFromJsonBackupNow(jsonText: String) = settingsActions.restoreFromJsonBackupNow(jsonText)
+
+    // --- DataMaintenanceActions ---
+    fun clearErrorLogs() = dataMaintenanceActions.clearErrorLogs()
+    fun removeErrorLogEntry(id: String) = dataMaintenanceActions.removeErrorLogEntry(id)
+    fun formatErrorLogsForClipboard(): String = dataMaintenanceActions.formatErrorLogsForClipboard()
+    fun removeDuplicateTransactions() = dataMaintenanceActions.removeDuplicateTransactions()
+    fun resolvePossibleDuplicates(duplicates: List<TransactionEntity>, remove: Boolean) =
+        dataMaintenanceActions.resolvePossibleDuplicates(duplicates, remove)
+    suspend fun resolvePossibleDuplicatesNow(duplicateIds: Set<Long>, remove: Boolean) =
+        dataMaintenanceActions.resolvePossibleDuplicatesNow(duplicateIds, remove)
+    fun deleteAllTransactionsOnly() = dataMaintenanceActions.deleteAllTransactionsOnly()
+    suspend fun deleteAllTransactionsOnlyNow() = dataMaintenanceActions.deleteAllTransactionsOnlyNow()
+    fun deleteEverythingAndReset() = dataMaintenanceActions.deleteEverythingAndReset()
+    suspend fun deleteEverythingAndResetNow() = dataMaintenanceActions.deleteEverythingAndResetNow()
+    fun resetAppCompletely() = dataMaintenanceActions.resetAppCompletely()
+    suspend fun resetAppCompletelyNow() = dataMaintenanceActions.resetAppCompletelyNow()
+
+    // --- BankConnectionActions ---
+    fun configureBankAccess(applicationId: String, keyFile: Uri) =
+        bankConnectionActions.configureBankAccess(applicationId, keyFile)
+    fun loadBanks() = bankConnectionActions.loadBanks()
+    fun startBankAuthorization(bank: BankInfo) = bankConnectionActions.startBankAuthorization(bank)
+    fun onBankUrlOpened(opened: Boolean) = bankConnectionActions.onBankUrlOpened(opened)
+    fun finishBankAuthorization(url: String) = bankConnectionActions.finishBankAuthorization(url)
+    fun assignBankAccount(identificationHash: String, localAccountId: Long?) =
+        bankConnectionActions.assignBankAccount(identificationHash, localAccountId)
+    fun disconnectBank(sessionId: String) = bankConnectionActions.disconnectBank(sessionId)
+    fun removeBankAccess() = bankConnectionActions.removeBankAccess()
+    fun prepareFirstBankImport(identificationHash: String) =
+        bankConnectionActions.prepareFirstBankImport(identificationHash)
+    fun syncBanks(trigger: SyncTrigger = SyncTrigger.MANUAL) = bankConnectionActions.syncBanks(trigger)
 
     private data class CoreDataBundle(
         val accounts: List<AccountEntity>,

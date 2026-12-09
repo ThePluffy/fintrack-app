@@ -15,17 +15,23 @@ import kotlinx.coroutines.withContext
 /**
  * Settings toggles and the CSV / JSON backup (export, snapshot, restore) of [FinanzKompassViewModel].
  */
-interface SettingsActions : ViewModelCore, BankConnectionActions {
+class SettingsActions(
+    private val core: ViewModelCore,
+    private val bankStatus: BankStatus
+) {
+    private val repository = core.repository
+    private val preferences = core.preferences
+    private val bankStore = core.bankStore
 
     // --- Settings Toggles, Backup & Delete ---
 
-    fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { preferences.setThemeMode(mode) }
+    fun setThemeMode(mode: ThemeMode) = core.scope.launch { preferences.setThemeMode(mode) }
 
-    fun setTransactionSortMode(modeName: String) = viewModelScope.launch { preferences.setTransactionSortMode(modeName) }
+    fun setTransactionSortMode(modeName: String) = core.scope.launch { preferences.setTransactionSortMode(modeName) }
 
-    fun setHideAnnualTransactions(hide: Boolean) = viewModelScope.launch { preferences.setHideAnnualTransactions(hide) }
+    fun setHideAnnualTransactions(hide: Boolean) = core.scope.launch { preferences.setHideAnnualTransactions(hide) }
 
-    fun setOnboardingDone(done: Boolean) = viewModelScope.launch { preferences.setOnboardingDone(done) }
+    fun setOnboardingDone(done: Boolean) = core.scope.launch { preferences.setOnboardingDone(done) }
 
     /** Installs that already hold accounts or bookings never see the setup wizard. */
     suspend fun markOnboardingDoneForExistingData() {
@@ -35,109 +41,109 @@ interface SettingsActions : ViewModelCore, BankConnectionActions {
         }
     }
 
-    fun setBudgetAlertsEnabled(enabled: Boolean) = viewModelScope.launch { preferences.setBudgetAlertsEnabled(enabled) }
+    fun setBudgetAlertsEnabled(enabled: Boolean) = core.scope.launch { preferences.setBudgetAlertsEnabled(enabled) }
 
-    fun setBudgetAlertThreshold(percent: Int) = viewModelScope.launch { preferences.setBudgetAlertThreshold(percent) }
+    fun setBudgetAlertThreshold(percent: Int) = core.scope.launch { preferences.setBudgetAlertThreshold(percent) }
 
-    fun setFinancialMonthStartDay(day: Int) = viewModelScope.launch { preferences.setFinancialMonthStartDay(day) }
+    fun setFinancialMonthStartDay(day: Int) = core.scope.launch { preferences.setFinancialMonthStartDay(day) }
 
-    fun setAppLockEnabled(enabled: Boolean) = viewModelScope.launch { preferences.setAppLockEnabled(enabled) }
+    fun setAppLockEnabled(enabled: Boolean) = core.scope.launch { preferences.setAppLockEnabled(enabled) }
 
-    fun setSavingsGoalsEnabled(enabled: Boolean) = viewModelScope.launch { preferences.setSavingsGoalsEnabled(enabled) }
+    fun setSavingsGoalsEnabled(enabled: Boolean) = core.scope.launch { preferences.setSavingsGoalsEnabled(enabled) }
 
     fun setGeminiApiKey(apiKey: String) {
-        viewModelScope.launch {
+        core.scope.launch {
             val cleaned = apiKey.trim()
             try {
                 preferences.setGeminiApiKey(cleaned)
-                emitMessage(
+                core.emitMessage(
                     if (cleaned.isEmpty()) "Gemini API Key entfernt"
                     else "Gemini API Key verschlüsselt gespeichert"
                 )
             } catch (e: Exception) {
                 AppErrorLogger.logError("Einstellungen", "Gemini API Key konnte nicht verschlüsselt werden.", e)
-                emitMessage("Gemini API Key konnte nicht sicher gespeichert werden (Android Keystore).")
+                core.emitMessage("Gemini API Key konnte nicht sicher gespeichert werden (Android Keystore).")
             }
         }
     }
 
     fun setAutoMerchantLookupEnabled(enabled: Boolean) =
-        viewModelScope.launch { preferences.setAutoMerchantLookupEnabled(enabled) }
+        core.scope.launch { preferences.setAutoMerchantLookupEnabled(enabled) }
 
-    fun setAiFeaturesEnabled(enabled: Boolean) = viewModelScope.launch {
+    fun setAiFeaturesEnabled(enabled: Boolean) = core.scope.launch {
         preferences.setAiFeaturesEnabled(enabled)
-        emitMessage(if (enabled) "KI-Funktionen eingeschaltet" else "KI-Funktionen ausgeschaltet – es wird nichts mehr an Google gesendet")
+        core.emitMessage(if (enabled) "KI-Funktionen eingeschaltet" else "KI-Funktionen ausgeschaltet – es wird nichts mehr an Google gesendet")
     }
 
-    fun setAiWebSearchEnabled(enabled: Boolean) = viewModelScope.launch {
+    fun setAiWebSearchEnabled(enabled: Boolean) = core.scope.launch {
         preferences.setAiWebSearchEnabled(enabled)
         if (!enabled) preferences.setAutoMerchantLookupEnabled(false)
     }
 
     /** Answers of the setup wizard's AI step; an entered key is stored encrypted like in the settings. */
     fun applyOnboardingAiChoices(aiEnabled: Boolean, webSearchEnabled: Boolean, tariffCheckEnabled: Boolean, apiKey: String) {
-        viewModelScope.launch {
+        core.scope.launch {
             preferences.setAiChoices(aiEnabled, webSearchEnabled, tariffCheckEnabled)
             val s = preferences.getSettingsOnce()
-            TariffCheckJobService.scheduleMonthlyCheck(getApplication(), s.tariffCheckEnabled || s.contractDeadlineAlertsEnabled)
+            TariffCheckJobService.scheduleMonthlyCheck(core.app, s.tariffCheckEnabled || s.contractDeadlineAlertsEnabled)
             if (aiEnabled && apiKey.isNotBlank()) {
                 try {
                     preferences.setGeminiApiKey(apiKey.trim())
                 } catch (e: Exception) {
                     AppErrorLogger.logError("Einrichtung", "Gemini API Key konnte nicht verschlüsselt werden.", e)
-                    emitMessage("Gemini API Key konnte nicht sicher gespeichert werden (Android Keystore).")
+                    core.emitMessage("Gemini API Key konnte nicht sicher gespeichert werden (Android Keystore).")
                 }
             }
         }
     }
 
     fun setTariffCheckEnabled(enabled: Boolean) {
-        viewModelScope.launch {
+        core.scope.launch {
             preferences.setTariffCheckEnabled(enabled)
             val s = preferences.getSettingsOnce()
-            TariffCheckJobService.scheduleMonthlyCheck(getApplication(), enabled || s.contractDeadlineAlertsEnabled)
+            TariffCheckJobService.scheduleMonthlyCheck(core.app, enabled || s.contractDeadlineAlertsEnabled)
         }
     }
 
     fun setContractDeadlineAlertsEnabled(enabled: Boolean) {
-        launchIo {
+        core.launchIo {
             preferences.setContractDeadlineAlertsEnabled(enabled)
             val s = preferences.getSettingsOnce()
-            TariffCheckJobService.scheduleMonthlyCheck(getApplication(), s.tariffCheckEnabled || enabled)
+            TariffCheckJobService.scheduleMonthlyCheck(core.app, s.tariffCheckEnabled || enabled)
             if (enabled) {
-                BudgetAlerts.checkAndNotifyContractDeadlines(getApplication(), repository, preferences)
+                BudgetAlerts.checkAndNotifyContractDeadlines(core.app, repository, preferences)
             }
         }
     }
 
     fun setContractDeadlineLeadDays(days: Int) {
-        launchIo {
+        core.launchIo {
             preferences.setContractDeadlineLeadDays(days)
-            BudgetAlerts.checkAndNotifyContractDeadlines(getApplication(), repository, preferences)
+            BudgetAlerts.checkAndNotifyContractDeadlines(core.app, repository, preferences)
         }
     }
 
     fun setHideWidgetAmountsWhenLocked(hide: Boolean) {
-        launchIo {
+        core.launchIo {
             preferences.setHideWidgetAmountsWhenLocked(hide)
-            runCatching { FinanzKompassWidgetProvider.updateAllWidgets(getApplication()) }
+            runCatching { FinanzKompassWidgetProvider.updateAllWidgets(core.app) }
         }
     }
 
     fun setLiveCaptureEnabled(enabled: Boolean) {
-        viewModelScope.launch {
+        core.scope.launch {
             preferences.setLiveCaptureEnabled(enabled)
         }
     }
 
     fun setLiveCaptureBankAccount(bankId: String, accountId: Long?) {
-        viewModelScope.launch {
+        core.scope.launch {
             preferences.setLiveCaptureBankAccount(bankId, accountId)
         }
     }
 
     fun setTradeRepublicAccountId(accountId: Long?) {
-        viewModelScope.launch {
+        core.scope.launch {
             preferences.setTradeRepublicAccountId(accountId)
             val currentRef = preferences.getSettingsOnce().tradeRepublicReferenceAccountId
             if (accountId != null && currentRef == accountId) {
@@ -147,7 +153,7 @@ interface SettingsActions : ViewModelCore, BankConnectionActions {
     }
 
     fun setTradeRepublicReferenceAccountId(accountId: Long?) {
-        viewModelScope.launch {
+        core.scope.launch {
             preferences.setTradeRepublicReferenceAccountId(accountId)
         }
     }
@@ -201,7 +207,7 @@ interface SettingsActions : ViewModelCore, BankConnectionActions {
     }
 
     fun restoreFromJsonBackup(jsonText: String) {
-        launchIo { restoreFromJsonBackupNow(jsonText) }
+        core.launchIo { restoreFromJsonBackupNow(jsonText) }
     }
 
     suspend fun restoreFromJsonBackupNow(jsonText: String) {
@@ -210,7 +216,7 @@ interface SettingsActions : ViewModelCore, BankConnectionActions {
         } catch (e: com.example.domain.BackupFormatException) {
             // Own texts without file content
             AppErrorLogger.logError("Backup-Wiederherstellung", e.message.orEmpty())
-            emitMessage("Backup-Import fehlgeschlagen: ${e.message}")
+            core.emitMessage("Backup-Import fehlgeschlagen: ${e.message}")
             return
         } catch (e: Exception) {
             // org.json puts the input into its messages ("… at character N of <whole file>"), i.e. every booking of
@@ -219,13 +225,13 @@ interface SettingsActions : ViewModelCore, BankConnectionActions {
                 "Backup-Wiederherstellung",
                 "Datei ist kein gültiges FinTrack-Backup (${e.javaClass.simpleName})"
             )
-            emitMessage("Backup-Import fehlgeschlagen: Die Datei ist kein gültiges FinTrack-Backup.")
+            core.emitMessage("Backup-Import fehlgeschlagen: Die Datei ist kein gültiges FinTrack-Backup.")
             return
         }
         try {
             // Any foreign/empty JSON file would otherwise wipe all data and leave only the defaults
             if (payload.accounts.isEmpty() && payload.categories.isEmpty() && payload.transactions.isEmpty()) {
-                emitMessage("Backup-Import abgebrochen: Die Datei enthält keine FinTrack-Daten.")
+                core.emitMessage("Backup-Import abgebrochen: Die Datei enthält keine FinTrack-Daten.")
                 return
             }
             // Restoring replaces ALL current data – keep a snapshot so the user can undo a wrong file pick
@@ -233,11 +239,11 @@ interface SettingsActions : ViewModelCore, BankConnectionActions {
             val bankSnapshot = bankStore.load()
             val previousBudgetKeys = preferences.getNotifiedBudgetKeys()
             restoreFullSnapshot(payload)
-            resetBankImports(keepAssignments = true)
+            bankStatus.resetImports(keepAssignments = true)
             preferences.clearNotifiedBudgetKeys()
-            pushUndo("Backup wiederhergestellt (${payload.transactions.size} Buchungen)") {
+            core.pushUndo("Backup wiederhergestellt (${payload.transactions.size} Buchungen)") {
                 restoreFullSnapshot(previousData)
-                restoreBankState(bankSnapshot)
+                bankStatus.restore(bankSnapshot)
                 // The old data is back, so are its warnings already sent – otherwise they would all come again
                 preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
             }
@@ -245,7 +251,7 @@ interface SettingsActions : ViewModelCore, BankConnectionActions {
             throw e
         } catch (e: Exception) {
             AppErrorLogger.logError("Backup-Wiederherstellung", "Wiederherstellung fehlgeschlagen (${e.javaClass.simpleName})")
-            emitMessage("Backup-Import fehlgeschlagen: ${e.localizedMessage ?: "Ungültiges Format"}")
+            core.emitMessage("Backup-Import fehlgeschlagen: ${e.localizedMessage ?: "Ungültiges Format"}")
         }
     }
 }

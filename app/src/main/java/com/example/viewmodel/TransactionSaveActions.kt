@@ -8,11 +8,11 @@ import com.example.data.model.FixedItemEntity
 import com.example.data.model.FixedItemType
 import com.example.data.model.IncomeAllocationScope
 import com.example.data.model.MerchantRuleEntity
+import com.example.data.model.SavingsGoalEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.model.isProratedFixedShare
 import com.example.data.model.isTransferCounterpart
-import com.example.data.repository.syncSavingsGoalsForChanges
 import com.example.domain.BookingImpactCalculations
 import com.example.domain.CashDepositMatcher
 import com.example.domain.CsvFixedItemMatching
@@ -21,84 +21,76 @@ import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.MerchantNameExtractor
 import com.example.domain.PayPalTransferMatcher
-import kotlinx.coroutines.flow.update
+
+/** Everything the booking dialog hands over when a booking is saved, see [FinanzKompassViewModel.saveTransaction]. */
+data class TransactionSaveRequest(
+    val existing: TransactionEntity?,
+    val merchantInput: String,
+    val rawPurpose: String,
+    val amountCents: Long,
+    val type: String,
+    val yearMonth: String,
+    val dayOfMonth: Int,
+    val accountId: Long,
+    val categoryId: Long?,
+    val allocationMode: String,
+    val spreadMonthsCount: Int,
+    val incomeAllocationScope: String,
+    val fixedItemId: Long?,
+    val rememberMerchantRule: Boolean,
+    /** If non-null, the linked Fixposten gets this amount. */
+    val fixedItemAdjustmentCents: Long?,
+    /** If non-null, a new annual Fixposten with this title is created and linked. */
+    val createNewFixedItemTitle: String?,
+    val linkedRefundTxId: Long?,
+    val refundTargetYearMonth: String?,
+    /** Link every booking of this merchant to the Fixposten (and learn a rule for it). */
+    val applyFixedRuleToAll: Boolean,
+    /** First month of a spread cost, null = month of the booking. */
+    val spreadStartYearMonth: String?,
+    val savingsGoalId: Long?,
+    val transferAccountId: Long?,
+    val isManualCashDeposit: Boolean,
+    val splitSpec: TransactionSplitSpec?,
+    /** Costs of an income ("Versand"); null keeps the current ones. */
+    val linkedCostExpenseIds: List<Long>?
+)
 
 /**
  * Saving a booking from the booking dialog ([saveTransaction] / [saveTransactionNow]) with smart refund, merchant
  * rule, Fixposten, split and transfer handling. Part of [FinanzKompassViewModel].
+ *
+ * A save runs in two phases: [resolveBooking] decides what the booking looks like (and stores what it needs first:
+ * a new cash account or Fixposten), then the booking is stored and the follow-up changes run one after the other.
+ * Every change is recorded in a [SaveUndoLog], so one undo step reverts the whole save.
  */
-interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferActions, TransactionActions {
+class TransactionSaveActions(
+    private val core: ViewModelCore,
+    private val transactionHelpers: TransactionHelpers,
+    private val transferActions: TransferActions,
+    private val transactionActions: TransactionActions
+) {
 
-    // --- Transactions CRUD + Smart Refund / Rule / Fixed-Cost Handling ---
+    private val repository = core.repository
+    private val importCommitter = core.importCommitter
 
-    fun saveTransaction(
-        existing: TransactionEntity?,
-        merchantInput: String,
-        rawPurpose: String,
-        amountCents: Long,
-        type: String,
-        yearMonth: String,
-        dayOfMonth: Int,
-        accountId: Long,
-        categoryId: Long?,
-        allocationMode: String,
-        spreadMonthsCount: Int,
-        incomeAllocationScope: String,
-        fixedItemId: Long?,
-        rememberMerchantRule: Boolean,
-        fixedItemAdjustmentCents: Long? = null, // If non-null, updates linked FixedItem amount
-        createNewFixedItemTitle: String? = null, // If non-null, creates new annual Fixposten and links it
-        linkedRefundTxId: Long? = existing?.linkedRefundTxId,
-        refundTargetYearMonth: String? = existing?.refundTargetYearMonth,
-        applyFixedRuleToAll: Boolean = false,
-        spreadStartYearMonth: String? = null, // First month of a spread cost, null = month of the booking
-        savingsGoalId: Long? = existing?.savingsGoalId,
-        transferAccountId: Long? = existing?.transferAccountId,
-        isManualCashDeposit: Boolean = existing?.let(CashDepositMatcher::hasManualCashDepositMarker) ?: false,
-        splitSpec: TransactionSplitSpec? = null,
-        linkedCostExpenseIds: List<Long>? = null // Costs of an income ("Versand"); null keeps the current ones
-    ) {
-        launchIo {
+    fun saveTransaction(request: TransactionSaveRequest) {
+        core.launchIo {
             // The form may be older than the booking (a sync or the duplicate check changed it meanwhile): the edits
             // are applied to its current state, and a booking deleted meanwhile is not brought back
             val all = repository.getAllTransactionsOnce()
+            val existing = request.existing
             val fresh = existing?.let { old -> all.firstOrNull { it.id == old.id } }
             if (existing != null && fresh == null) {
-                emitMessage("Die Buchung wurde inzwischen gelöscht – nichts gespeichert.")
+                core.emitMessage("Die Buchung wurde inzwischen gelöscht – nichts gespeichert.")
                 return@launchIo
             }
             val linkHint = fresh?.let { old ->
-                val changed = old.amountCents != amountCents || old.type != type || old.yearMonth != yearMonth
+                val changed = old.amountCents != request.amountCents || old.type != request.type || old.yearMonth != request.yearMonth
                 if (changed) linkedBookingsHint(old, all) else null
             }
-            saveTransactionNow(
-                existing = fresh,
-                merchantInput = merchantInput,
-                rawPurpose = rawPurpose,
-                amountCents = amountCents,
-                type = type,
-                yearMonth = yearMonth,
-                dayOfMonth = dayOfMonth,
-                accountId = accountId,
-                categoryId = categoryId,
-                allocationMode = allocationMode,
-                spreadMonthsCount = spreadMonthsCount,
-                incomeAllocationScope = incomeAllocationScope,
-                fixedItemId = fixedItemId,
-                rememberMerchantRule = rememberMerchantRule,
-                fixedItemAdjustmentCents = fixedItemAdjustmentCents,
-                createNewFixedItemTitle = createNewFixedItemTitle,
-                linkedRefundTxId = linkedRefundTxId,
-                refundTargetYearMonth = refundTargetYearMonth,
-                applyFixedRuleToAll = applyFixedRuleToAll,
-                spreadStartYearMonth = spreadStartYearMonth,
-                savingsGoalId = savingsGoalId,
-                transferAccountId = transferAccountId,
-                isManualCashDeposit = isManualCashDeposit,
-                splitSpec = splitSpec,
-                linkedCostExpenseIds = linkedCostExpenseIds
-            )
-            linkHint?.let { emitMessage(it) }
+            saveTransactionNow(request.copy(existing = fresh))
+            linkHint?.let { core.emitMessage(it) }
         }
     }
 
@@ -114,621 +106,689 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
         return "Hinweis: Mit dieser Buchung sind ${parts.joinToString(", ")} verknüpft – bitte prüfen, ob sie noch passen."
     }
 
-    suspend fun saveTransactionNow(
-        existing: TransactionEntity?,
-        merchantInput: String,
-        rawPurpose: String,
-        amountCents: Long,
-        type: String,
-        yearMonth: String,
-        dayOfMonth: Int,
-        accountId: Long,
-        categoryId: Long?,
-        allocationMode: String,
-        spreadMonthsCount: Int,
-        incomeAllocationScope: String,
-        fixedItemId: Long?,
-        rememberMerchantRule: Boolean,
-        fixedItemAdjustmentCents: Long? = null,
-        createNewFixedItemTitle: String? = null,
-        linkedRefundTxId: Long? = existing?.linkedRefundTxId,
-        refundTargetYearMonth: String? = existing?.refundTargetYearMonth,
-        applyFixedRuleToAll: Boolean = false,
-        spreadStartYearMonth: String? = null,
-        savingsGoalId: Long? = existing?.savingsGoalId,
-        transferAccountId: Long? = existing?.transferAccountId,
-        isManualCashDeposit: Boolean = existing?.let(CashDepositMatcher::hasManualCashDepositMarker) ?: false,
-        splitSpec: TransactionSplitSpec? = null,
-        linkedCostExpenseIds: List<Long>? = null // Costs of an income ("Versand"); null keeps the current ones
-    ) {
+    suspend fun saveTransactionNow(request: TransactionSaveRequest) {
         // All writes of one save (booking, split part, rule, fixed item, placeholders) land together or not at all
         repository.atomically {
-            val createdAccountsForUndo = mutableListOf<AccountEntity>()
-            val resolvedAccountId = ensureAccountId(accountId, createdAccountsForUndo)
-            val trimmedMerchant = merchantInput.trim()
-            val safeDay = dayOfMonth.coerceIn(1, DateUtils.daysInMonth(yearMonth))
-            val dateKey = DateUtils.makeDateKey(yearMonth, safeDay)
+            val undo = SaveUndoLog()
+            val booking = resolveBooking(request, undo)
+            val tx = booking.tx
+            val savedId = repository.upsertTransaction(tx)
+            val saved = tx.copy(id = savedId)
 
-            val validSplit = splitSpec?.takeIf { it.splitAmountCents in 1L until amountCents }
-            val effectiveMainAmountCents = if (validSplit != null) {
-                amountCents - validSplit.splitAmountCents
-            } else {
-                amountCents
+            booking.split?.let { saveSplitPart(request, booking, it, savedId, undo) }
+            undo.costLinkChanges = relinkIncomeCosts(request, saved)
+            undo.goalSnapshots = transactionHelpers.syncSavingsGoalsForChanges(listOf(request.existing to saved) + undo.costLinkChanges)
+            undo.releasedPartner = updateTransferPartner(request.existing, tx)
+
+            val affectedMonths = mutableSetOf(request.yearMonth)
+            tx.refundTargetYearMonth?.let { affectedMonths.add(it) }
+            val updatedDayOfMonth = linkToFixedItem(request, booking, savedId, undo, affectedMonths)
+            learnMerchantRule(request, tx, savedId, undo, affectedMonths)
+            moveLinkedRefunds(request.existing, tx, undo, affectedMonths)
+            replaceBackPayPlaceholders(booking, undo, affectedMonths)
+            resyncPreviousFixedItem(request.existing, tx.fixedItemId, undo)
+
+            core.pushUndo(undoLabel(request.existing, tx.merchantName, booking.split, updatedDayOfMonth, undo)) {
+                undo.revert(request.existing, savedId)
             }
+            if ((tx.type == TransactionType.INCOME && tx.savingsGoalId == null) || booking.split?.splitType == TransactionType.INCOME) {
+                importCommitter.offsetCashDeposits()?.let { core.pushUndo(it.label, it.revert) }
+            }
+            affectedMonths.forEach { ym -> core.checkAndNotifyBudgets(ym) }
+        }
+    }
 
-            var resolvedFixedId = fixedItemId
-            var createdFixedForUndo: FixedItemEntity? = null
-            var syncedPlaceholdersForUndo = emptyList<TransactionEntity>()
-            val fixedSnapshotsForUndo = mutableMapOf<Long, FixedItemEntity>()
+    // --- Phase 1: what the booking looks like ---
 
-            if (!createNewFixedItemTitle.isNullOrBlank()) {
-                val newFixed = FixedItemEntity(
-                    title = createNewFixedItemTitle.trim(),
-                    type = if (type == TransactionType.INCOME) FixedItemType.INCOME else FixedItemType.EXPENSE,
-                    amountCents = effectiveMainAmountCents,
-                    interval = BillingInterval.ANNUAL,
-                    dayOfMonth = safeDay,
-                    categoryId = categoryId,
-                    accountId = resolvedAccountId,
-                    isContract = false,
-                    startYearMonth = minOf(yearMonth, DateUtils.currentYearMonth())
-                )
-                val id = repository.upsertFixedItem(newFixed)
-                resolvedFixedId = id
-                createdFixedForUndo = newFixed.copy(id = id)
-            } else if (resolvedFixedId != null && fixedItemAdjustmentCents != null) {
-                val targetFixed = repository.getFixedItemsOnce().firstOrNull { it.id == resolvedFixedId }
-                if (targetFixed != null) {
-                    fixedSnapshotsForUndo.putIfAbsent(targetFixed.id, targetFixed)
-                    val adjustedFixed = targetFixed.copy(amountCents = fixedItemAdjustmentCents)
-                    repository.upsertFixedItem(adjustedFixed)
-                    // Otherwise e.g. the November auto-booking keeps the old amount after adjusting it via October
-                    syncedPlaceholdersForUndo = syncAutoPlaceholders(adjustedFixed, exceptTxId = existing?.id)
+    /** The booking to store and what the follow-up changes need to know about it. */
+    private class ResolvedBooking(
+        val tx: TransactionEntity,
+        /** Fixposten the booking belongs to (null if none). */
+        val linkedFixed: FixedItemEntity?,
+        /** The valid part to split off, null if nothing is split. */
+        val split: TransactionSplitSpec?,
+        /** Back payment of an income for several months. */
+        val isIncomeBackPay: Boolean
+    )
+
+    /** Type, category and refund link after the automatic recognition of a new income. */
+    private data class Recognition(val type: String, val categoryId: Long?, val linkedRefundTxId: Long?)
+
+    private suspend fun resolveBooking(r: TransactionSaveRequest, undo: SaveUndoLog): ResolvedBooking {
+        val existing = r.existing
+        val accountId = transactionHelpers.ensureAccountId(r.accountId, undo.createdAccounts)
+        val trimmedMerchant = r.merchantInput.trim()
+        val day = r.dayOfMonth.coerceIn(1, DateUtils.daysInMonth(r.yearMonth))
+        val split = r.splitSpec?.takeIf { it.splitAmountCents in 1L until r.amountCents }
+        val mainCents = if (split != null) r.amountCents - split.splitAmountCents else r.amountCents
+
+        val chosenFixedId = createOrAdjustFixedItem(r, accountId, day, mainCents, undo)
+        val preliminaryName = trimmedMerchant.ifBlank {
+            MerchantNameExtractor.extractCleanName(rawText = r.rawPurpose, fallbackMerchant = r.merchantInput)
+        }
+        val recognized = recognizeNewIncome(r, accountId, preliminaryName, mainCents, chosenFixedId, undo)
+        // Only expenses and incomes can belong to a Fixposten
+        val fixedId = chosenFixedId.takeIf {
+            recognized.type == TransactionType.EXPENSE || recognized.type == TransactionType.INCOME
+        }
+        val (type, transferAccountId) = resolveTransferTarget(r, recognized.type, accountId, undo)
+
+        val accountsById = repository.getAccountsOnce().associateBy { it.id }
+        val cleanName = when {
+            trimmedMerchant.isNotBlank() -> trimmedMerchant
+            type == TransactionType.TRANSFER -> defaultTransferTitle(accountsById[accountId], transferAccountId?.let { accountsById[it] })
+            else -> preliminaryName
+        }
+        val linkedFixed = fixedId?.let { fid -> repository.getFixedItemsOnce().firstOrNull { it.id == fid } }
+        // A transfer has no category; otherwise an empty category comes from the Fixposten
+        val categoryId = if (type == TransactionType.TRANSFER) null else recognized.categoryId ?: linkedFixed?.categoryId
+
+        // A monthly share stays a share when e.g. only its category changes; another amount is the real payment
+        val isShare = existing != null && existing.isProratedFixedShare
+        val keepsShare = isShare && mainCents == existing.amountCents && fixedId == existing.fixedItemId
+        val (fixedAllocMode, fixedSpreadCount) = transactionHelpers.resolveAllocationForFixedItem(
+            fixed = linkedFixed.takeIf { !keepsShare },
+            requestedMode = r.allocationMode,
+            requestedSpreadCount = r.spreadMonthsCount
+        )
+        val savingsGoalId = r.savingsGoalId.takeIf { type == TransactionType.INCOME && fixedId == null }
+        // Back payment of an income for several months (savings-goal incomes stay in their month)
+        val isIncomeBackPay = type == TransactionType.INCOME &&
+            r.allocationMode == ExpenseAllocationMode.CUSTOM_RANGE &&
+            savingsGoalId == null
+        val isSpread = (type == TransactionType.EXPENSE && fixedAllocMode != ExpenseAllocationMode.SINGLE_MONTH) || isIncomeBackPay
+
+        // A manual cash deposit is marked in the purpose of a typed income on a non-cash account
+        val wasManualCashDepositBefore = existing?.let(CashDepositMatcher::hasManualCashDepositMarker) == true
+        val canMarkCashDeposit = type == TransactionType.INCOME &&
+            existing?.externalHash.isNullOrBlank() &&
+            accountsById[accountId]?.let(CashDepositMatcher::isCashAccount) != true
+        val newlyMarkedManualCashDeposit = canMarkCashDeposit && r.isManualCashDeposit && !wasManualCashDepositBefore
+
+        val tx = TransactionEntity(
+            id = existing?.id ?: 0L,
+            merchantName = cleanName,
+            rawPurpose = bookingPurpose(r, isShare && !keepsShare, canMarkCashDeposit, wasManualCashDepositBefore, split),
+            amountCents = mainCents,
+            type = type,
+            yearMonth = r.yearMonth,
+            dayOfMonth = day,
+            dateKey = DateUtils.makeDateKey(r.yearMonth, day),
+            accountId = accountId,
+            categoryId = categoryId,
+            fixedItemId = fixedId,
+            allocationMode = when {
+                type == TransactionType.EXPENSE -> fixedAllocMode
+                isIncomeBackPay -> ExpenseAllocationMode.CUSTOM_RANGE
+                else -> ExpenseAllocationMode.SINGLE_MONTH
+            },
+            spreadStartYearMonth = r.spreadStartYearMonth?.takeIf { isSpread } ?: r.yearMonth,
+            spreadMonthsCount = when {
+                type == TransactionType.EXPENSE -> fixedSpreadCount
+                isIncomeBackPay -> r.spreadMonthsCount.coerceIn(1, 60)
+                else -> 1
+            },
+            incomeAllocationScope = when {
+                fixedId != null -> IncomeAllocationScope.MONTHLY
+                savingsGoalId != null -> IncomeAllocationScope.SAVINGS_GOAL
+                r.incomeAllocationScope == IncomeAllocationScope.SAVINGS_GOAL -> IncomeAllocationScope.MONTHLY
+                else -> r.incomeAllocationScope
+            },
+            externalHash = existing?.externalHash?.takeUnless { isShare && !keepsShare && fixedId == existing.fixedItemId },
+            linkedRefundTxId = recognized.linkedRefundTxId.takeIf { type == TransactionType.REFUND },
+            refundTargetYearMonth = r.refundTargetYearMonth.takeIf {
+                type == TransactionType.REFUND && !it.isNullOrBlank() && it != r.yearMonth
+            },
+            isAutoGeneratedFixed = existing?.isAutoGeneratedFixed == true && (keepsShare || !isShare),
+            isHidden = existing?.isHidden ?: false,
+            isCategoryManual = isCategoryManual(r, categoryId),
+            transferAccountId = transferAccountId,
+            isTransferReviewed = !newlyMarkedManualCashDeposit && (
+                existing?.isTransferReviewed == true ||
+                    existing?.type == TransactionType.TRANSFER ||
+                    type == TransactionType.TRANSFER
+                ),
+            savingsGoalId = savingsGoalId,
+            splitParentTxId = existing?.splitParentTxId,
+            costOfIncomeTxId = existing?.costOfIncomeTxId?.takeIf { type == TransactionType.EXPENSE && fixedId == null },
+            createdAt = existing?.createdAt ?: System.currentTimeMillis()
+        )
+        return ResolvedBooking(tx, linkedFixed, split, isIncomeBackPay)
+    }
+
+    /**
+     * "Als neuen Fixposten anlegen" or "Fixposten-Betrag anpassen" of the dialog. Returns the Fixposten the booking is
+     * linked to (the new one, or the one chosen in the dialog).
+     */
+    private suspend fun createOrAdjustFixedItem(
+        r: TransactionSaveRequest,
+        accountId: Long,
+        day: Int,
+        mainCents: Long,
+        undo: SaveUndoLog
+    ): Long? {
+        if (!r.createNewFixedItemTitle.isNullOrBlank()) {
+            val newFixed = FixedItemEntity(
+                title = r.createNewFixedItemTitle.trim(),
+                type = if (r.type == TransactionType.INCOME) FixedItemType.INCOME else FixedItemType.EXPENSE,
+                amountCents = mainCents,
+                interval = BillingInterval.ANNUAL,
+                dayOfMonth = day,
+                categoryId = r.categoryId,
+                accountId = accountId,
+                isContract = false,
+                startYearMonth = minOf(r.yearMonth, DateUtils.currentYearMonth())
+            )
+            val id = repository.upsertFixedItem(newFixed)
+            undo.createdFixed = newFixed.copy(id = id)
+            return id
+        }
+        val fixedId = r.fixedItemId ?: return null
+        val newAmount = r.fixedItemAdjustmentCents ?: return fixedId
+        val target = repository.getFixedItemsOnce().firstOrNull { it.id == fixedId } ?: return fixedId
+        undo.fixedSnapshots.putIfAbsent(target.id, target)
+        val adjusted = target.copy(amountCents = newAmount)
+        repository.upsertFixedItem(adjusted)
+        // Otherwise e.g. the November auto-booking keeps the old amount after adjusting it via October
+        undo.syncedPlaceholders = transactionHelpers.syncAutoPlaceholders(adjusted, exceptTxId = r.existing?.id)
+        return fixedId
+    }
+
+    /**
+     * A new income typed by hand may be recognised: Trade Republic interest gets "Zinsen", an Amazon / AliExpress
+     * payment becomes a refund of the latest matching purchase, and money from the same PayPal sender a second time
+     * goes to "Freizeit" (together with the earlier uncategorized ones).
+     */
+    private suspend fun recognizeNewIncome(
+        r: TransactionSaveRequest,
+        accountId: Long,
+        merchantName: String,
+        mainCents: Long,
+        fixedId: Long?,
+        undo: SaveUndoLog
+    ): Recognition {
+        val asTyped = Recognition(r.type, r.categoryId.takeUnless { r.type == TransactionType.TRANSFER }, r.linkedRefundTxId)
+        if (r.existing != null || r.type != TransactionType.INCOME || r.isManualCashDeposit) return asTyped
+
+        val allTx = repository.getAllTransactionsOnce()
+        val account = repository.getAccountsOnce().firstOrNull { it.id == accountId }
+        val categories = repository.getCategoriesOnce()
+        val isTrInterest = account != null && MerchantNameExtractor.isTradeRepublicInterest(
+            sourceAccountName = account.name,
+            merchantOrCounterparty = merchantName,
+            rawPurpose = r.rawPurpose,
+            signedCents = mainCents
+        )
+        if (isTrInterest) {
+            val zinsenId = categories.firstOrNull { it.name.equals("Zinsen", ignoreCase = true) }?.id
+            return asTyped.copy(categoryId = asTyped.categoryId ?: zinsenId)
+        }
+        if (r.savingsGoalId == null && MerchantNameExtractor.isAutoRefundMerchant(merchantName, "${r.merchantInput} ${r.rawPurpose}")) {
+            val matchedExpense = allTx
+                .filter {
+                    it.type == TransactionType.EXPENSE &&
+                        !it.isAutoGeneratedFixed &&
+                        it.merchantName.equals(merchantName, ignoreCase = true) &&
+                        it.amountCents >= mainCents
                 }
-            }
+                .maxByOrNull { it.dateKey }
+            return Recognition(
+                type = TransactionType.REFUND,
+                categoryId = asTyped.categoryId ?: matchedExpense?.categoryId,
+                linkedRefundTxId = asTyped.linkedRefundTxId ?: matchedExpense?.id
+            )
+        }
+        if (account == null || !account.name.contains("paypal", ignoreCase = true) || fixedId != null) return asTyped
 
-            val preliminaryCleanName = if (trimmedMerchant.isNotBlank()) {
-                trimmedMerchant
-            } else {
-                MerchantNameExtractor.extractCleanName(
-                    rawText = rawPurpose,
-                    fallbackMerchant = merchantInput
-                )
-            }
+        // PayPal rule: >= 2x from the same person on PayPal -> Freizeit & Sport
+        val previousFromSameSender = allTx.filter {
+            it.accountId == accountId &&
+                it.type == TransactionType.INCOME &&
+                it.merchantName.equals(merchantName, ignoreCase = true)
+        }
+        if (previousFromSameSender.isEmpty()) return asTyped
+        val freizeitId = categories.firstOrNull { it.name.contains("freizeit", ignoreCase = true) }?.id ?: return asTyped
+        val uncategorizedEarlier = previousFromSameSender.filter { it.categoryId == null }
+        if (uncategorizedEarlier.isNotEmpty()) {
+            undo.retroPayPal = uncategorizedEarlier
+            uncategorizedEarlier.forEach { oldTx -> repository.upsertTransaction(oldTx.copy(categoryId = freizeitId)) }
+        }
+        return asTyped.copy(categoryId = asTyped.categoryId ?: freizeitId)
+    }
 
-            // Auto-detect refund if user logged positive income matching recent expense or refund keyword
-            var resolvedType = type
-            var resolvedCategoryId = if (type == TransactionType.TRANSFER) null else categoryId
-            var resolvedLinkedRefundTxId = linkedRefundTxId
-            var retroactivelyUpdatedPayPal = emptyList<TransactionEntity>()
-            if (existing == null && type == TransactionType.INCOME && !isManualCashDeposit) {
-                val allTx = repository.getAllTransactionsOnce()
-                val acc = repository.getAccountsOnce().firstOrNull { it.id == resolvedAccountId }
-                val cats = repository.getCategoriesOnce()
-                val isTrInterest = acc != null && MerchantNameExtractor.isTradeRepublicInterest(
-                    sourceAccountName = acc.name,
-                    merchantOrCounterparty = preliminaryCleanName,
-                    rawPurpose = rawPurpose,
-                    signedCents = effectiveMainAmountCents
-                )
-                if (isTrInterest) {
-                    if (resolvedCategoryId == null) {
-                        resolvedCategoryId = cats.firstOrNull { it.name.equals("Zinsen", ignoreCase = true) }?.id
-                    }
-                } else {
-                    if (savingsGoalId == null && MerchantNameExtractor.isAutoRefundMerchant(preliminaryCleanName, "$merchantInput $rawPurpose")) {
-                        val matchedExpense = allTx
-                            .filter {
-                                it.type == TransactionType.EXPENSE &&
-                                    !it.isAutoGeneratedFixed &&
-                                    it.merchantName.equals(preliminaryCleanName, ignoreCase = true) &&
-                                    it.amountCents >= effectiveMainAmountCents
-                            }
-                            .maxByOrNull { it.dateKey }
-                        resolvedType = TransactionType.REFUND
-                        if (resolvedCategoryId == null) resolvedCategoryId = matchedExpense?.categoryId
-                        if (resolvedLinkedRefundTxId == null) resolvedLinkedRefundTxId = matchedExpense?.id
-                    } else if (acc != null && acc.name.contains("paypal", ignoreCase = true) && resolvedFixedId == null) {
-                        // PayPal rule: >= 2x from the same person on PayPal -> Freizeit & Sport
-                        val previousFromSameSender = allTx.filter {
-                            it.accountId == resolvedAccountId &&
-                                it.type == TransactionType.INCOME &&
-                                it.merchantName.equals(preliminaryCleanName, ignoreCase = true)
-                        }
-                        if (previousFromSameSender.isNotEmpty()) {
-                            val freizeitId = cats.firstOrNull { it.name.contains("freizeit", ignoreCase = true) }?.id
-                            if (freizeitId != null) {
-                                if (resolvedCategoryId == null) resolvedCategoryId = freizeitId
-                                val uncategorizedEarlier = previousFromSameSender.filter { it.categoryId == null }
-                                if (uncategorizedEarlier.isNotEmpty()) {
-                                    retroactivelyUpdatedPayPal = uncategorizedEarlier
-                                    uncategorizedEarlier.forEach { oldTx ->
-                                        repository.upsertTransaction(oldTx.copy(categoryId = freizeitId))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    /**
+     * Target account of a transfer: the chosen one, the previous one or the PayPal account. A transfer without a
+     * (different) target account is an expense. Returns the final type and target.
+     */
+    private suspend fun resolveTransferTarget(
+        r: TransactionSaveRequest,
+        type: String,
+        accountId: Long,
+        undo: SaveUndoLog
+    ): Pair<String, Long?> {
+        if (type != TransactionType.TRANSFER) return type to null
+        val existing = r.existing
+        // The receiving side of a transfer has no target of its own and stays the receiving side
+        val isUnchangedCounterpart = existing?.isTransferCounterpart == true &&
+            existing.accountId == accountId &&
+            r.transferAccountId == null
+        if (isUnchangedCounterpart) return TransactionType.TRANSFER to null
 
-            if (resolvedType != TransactionType.EXPENSE && resolvedType != TransactionType.INCOME) {
-                resolvedFixedId = null
-            }
+        val rawTargetId = r.transferAccountId
+            ?: existing?.transferAccountId
+            ?: PayPalTransferMatcher.findPayPalAccount(repository.getAccountsOnce())?.id
+        val targetId = rawTargetId
+            ?.let { transactionHelpers.ensureAccountId(it, undo.createdAccounts) }
+            ?.takeIf { it != accountId }
+            ?: return TransactionType.EXPENSE to null
+        return TransactionType.TRANSFER to targetId
+    }
 
-            var resolvedTransferAccountId: Long? = null
-            val isUnchangedCounterpart = existing?.isTransferCounterpart == true &&
-                existing.accountId == resolvedAccountId &&
-                transferAccountId == null
-            if (resolvedType == TransactionType.TRANSFER && !isUnchangedCounterpart) {
-                val rawTargetId = transferAccountId
-                    ?: existing?.transferAccountId
-                    ?: PayPalTransferMatcher.findPayPalAccount(repository.getAccountsOnce())?.id
-                val ensuredTargetId = rawTargetId?.let { ensureAccountId(it, createdAccountsForUndo) }
-                resolvedTransferAccountId = ensuredTargetId?.takeIf { it != resolvedAccountId }
-                if (resolvedTransferAccountId == null) resolvedType = TransactionType.EXPENSE
-            }
-            if (resolvedType == TransactionType.TRANSFER) {
-                resolvedCategoryId = null
-            }
+    /** Default title of a transfer without a name: cash withdrawal, cash deposit or transfer between accounts. */
+    private fun defaultTransferTitle(from: AccountEntity?, to: AccountEntity?): String {
+        val fromCash = from?.let(CashDepositMatcher::isCashAccount) == true
+        val toCash = to?.let(CashDepositMatcher::isCashAccount) == true
+        return when {
+            toCash && !fromCash -> "Geld abheben"
+            fromCash && !toCash -> "Bareinzahlung"
+            else -> "Umbuchung"
+        }
+    }
 
+    /** A category chosen for this booking only is "manual"; one remembered as merchant rule is not. */
+    private fun isCategoryManual(r: TransactionSaveRequest, categoryId: Long?): Boolean = when {
+        categoryId == null -> false
+        r.rememberMerchantRule -> false
+        r.existing == null -> true
+        r.existing.categoryId != categoryId -> true
+        else -> r.existing.isCategoryManual
+    }
+
+    /** The purpose text with the manual cash deposit marker and the split note. */
+    private fun bookingPurpose(
+        r: TransactionSaveRequest,
+        becomesRealPayment: Boolean,
+        canMarkCashDeposit: Boolean,
+        wasManualCashDepositBefore: Boolean,
+        split: TransactionSplitSpec?
+    ): String {
+        // A monthly share turned into the real payment drops the "monatlicher Anteil" text
+        var purpose = if (becomesRealPayment) "" else r.rawPurpose.ifBlank { r.existing?.rawPurpose.orEmpty() }
+        if (canMarkCashDeposit) {
+            purpose = CashDepositMatcher.withManualCashDepositMarker(purpose, r.isManualCashDeposit)
+        } else if (wasManualCashDepositBefore) {
+            purpose = CashDepositMatcher.withManualCashDepositMarker(purpose, false)
+        }
+        if (split != null) {
+            purpose = CashDepositMatcher.appendSplitNote(
+                rawPurpose = purpose,
+                currentBeforeSplitCents = r.amountCents,
+                newlySplitCents = split.splitAmountCents
+            )
+        }
+        return purpose
+    }
+
+    // --- Phase 2: follow-up changes after storing the booking ---
+
+    /** Stores the part split off the booking ("Teil einer Buchung ändern / aufteilen") as its own booking. */
+    private suspend fun saveSplitPart(
+        r: TransactionSaveRequest,
+        booking: ResolvedBooking,
+        split: TransactionSplitSpec,
+        savedId: Long,
+        undo: SaveUndoLog
+    ) {
+        val main = booking.tx
+        val partPurpose = "Teilbetrag von ${main.merchantName} (${CurrencyUtils.formatEuro(r.amountCents)})"
+        val part = if (split.splitType == TransactionType.TRANSFER) {
+            val otherAccountId = split.splitTransferTargetAccountId
+                ?.let { transactionHelpers.ensureAccountId(it, undo.createdAccounts) }
+                ?.takeIf { it != main.accountId }
             val accountsById = repository.getAccountsOnce().associateBy { it.id }
-            val cleanName = when {
-                trimmedMerchant.isNotBlank() -> trimmedMerchant
-                resolvedType == TransactionType.TRANSFER -> {
-                    val srcIsCash = accountsById[resolvedAccountId]?.let(CashDepositMatcher::isCashAccount) == true
-                    val dstIsCash = resolvedTransferAccountId?.let { accountsById[it]?.let(CashDepositMatcher::isCashAccount) } == true
-                    when {
-                        dstIsCash && !srcIsCash -> "Geld abheben"
-                        srcIsCash && !dstIsCash -> "Bareinzahlung"
-                        else -> "Umbuchung"
-                    }
-                }
-                else -> preliminaryCleanName
-            }
-
-            val linkedFixedEntity = resolvedFixedId?.let { fid ->
-                repository.getFixedItemsOnce().firstOrNull { it.id == fid }
-            }
-            if (resolvedType != TransactionType.TRANSFER && resolvedCategoryId == null && linkedFixedEntity?.categoryId != null) {
-                resolvedCategoryId = linkedFixedEntity.categoryId
-            }
-
-            // A monthly share stays a share when e.g. only its category changes; another amount is the real payment
-            val isShare = existing != null && existing.isProratedFixedShare
-            val keepsShare = isShare && effectiveMainAmountCents == existing.amountCents && resolvedFixedId == existing.fixedItemId
-            val (finalAllocMode, finalSpreadCount) = resolveAllocationForFixedItem(
-                fixed = linkedFixedEntity.takeIf { !keepsShare },
-                requestedMode = allocationMode,
-                requestedSpreadCount = spreadMonthsCount
+            // Money coming in: the part came from the other account; money going out: it goes there
+            val isIncomingMain = main.type == TransactionType.INCOME || main.type == TransactionType.REFUND
+            val fromId = if (isIncomingMain && otherAccountId != null) otherAccountId else main.accountId
+            val toId = if (isIncomingMain && otherAccountId != null) main.accountId else otherAccountId
+            TransactionEntity(
+                merchantName = split.splitMerchantName.trim()
+                    .ifBlank { defaultTransferTitle(accountsById[fromId], toId?.let { accountsById[it] }) },
+                rawPurpose = partPurpose,
+                amountCents = split.splitAmountCents,
+                type = TransactionType.TRANSFER,
+                yearMonth = main.yearMonth,
+                dayOfMonth = main.dayOfMonth,
+                dateKey = main.dateKey,
+                accountId = fromId,
+                categoryId = null,
+                transferAccountId = toId,
+                isTransferReviewed = true
             )
-            val finalRefundTargetYm = if (
-                resolvedType == TransactionType.REFUND &&
-                !refundTargetYearMonth.isNullOrBlank() &&
-                refundTargetYearMonth != yearMonth
+        } else {
+            val partCategory = split.splitCategoryId?.let { id -> repository.getCategoriesOnce().firstOrNull { it.id == id } }
+            val partIncomeScope = if (
+                split.splitType == TransactionType.INCOME &&
+                partCategory?.isIncome == true &&
+                partCategory.budgetPeriod == BudgetPeriod.ANNUAL
             ) {
-                refundTargetYearMonth
-            } else null
-
-            val isCategoryManualNow = when {
-                resolvedCategoryId == null -> false
-                rememberMerchantRule -> false
-                existing == null -> true
-                existing.categoryId != resolvedCategoryId -> true
-                else -> existing.isCategoryManual
-            }
-
-            val resolvedSavingsGoalId = if (resolvedType == TransactionType.INCOME && resolvedFixedId == null) {
-                savingsGoalId
+                IncomeAllocationScope.ANNUAL
             } else {
-                null
+                IncomeAllocationScope.MONTHLY
             }
-            val resolvedIncomeScope = when {
-                resolvedFixedId != null -> IncomeAllocationScope.MONTHLY
-                resolvedSavingsGoalId != null -> IncomeAllocationScope.SAVINGS_GOAL
-                incomeAllocationScope == IncomeAllocationScope.SAVINGS_GOAL -> IncomeAllocationScope.MONTHLY
-                else -> incomeAllocationScope
-            }
-
-            var resolvedRawPurpose = if (isShare && !keepsShare) "" else rawPurpose.ifBlank { existing?.rawPurpose.orEmpty() }
-            val wasManualCashDepositBefore = existing?.let(CashDepositMatcher::hasManualCashDepositMarker) == true
-            val applyCashDepositFlag = resolvedType == TransactionType.INCOME &&
-                existing?.externalHash.isNullOrBlank() &&
-                accountsById[resolvedAccountId]?.let(CashDepositMatcher::isCashAccount) != true
-            if (applyCashDepositFlag) {
-                resolvedRawPurpose = CashDepositMatcher.withManualCashDepositMarker(resolvedRawPurpose, isManualCashDeposit)
-            } else if (wasManualCashDepositBefore) {
-                resolvedRawPurpose = CashDepositMatcher.withManualCashDepositMarker(resolvedRawPurpose, false)
-            }
-            if (validSplit != null) {
-                resolvedRawPurpose = CashDepositMatcher.appendSplitNote(
-                    rawPurpose = resolvedRawPurpose,
-                    currentBeforeSplitCents = amountCents,
-                    newlySplitCents = validSplit.splitAmountCents
-                )
-            }
-
-            val newlyMarkedManualCashDeposit = applyCashDepositFlag && isManualCashDeposit && !wasManualCashDepositBefore
-            // Back payment of an income for several months (savings-goal incomes stay in their month)
-            val isIncomeBackPay = resolvedType == TransactionType.INCOME &&
-                allocationMode == ExpenseAllocationMode.CUSTOM_RANGE &&
-                resolvedSavingsGoalId == null
-
-            val txToSave = TransactionEntity(
-                id = existing?.id ?: 0L,
-                merchantName = cleanName,
-                rawPurpose = resolvedRawPurpose,
-                amountCents = effectiveMainAmountCents,
-                type = resolvedType,
-                yearMonth = yearMonth,
-                dayOfMonth = safeDay,
-                dateKey = dateKey,
-                accountId = resolvedAccountId,
-                categoryId = resolvedCategoryId,
-                fixedItemId = resolvedFixedId,
-                allocationMode = when {
-                    resolvedType == TransactionType.EXPENSE -> finalAllocMode
-                    isIncomeBackPay -> ExpenseAllocationMode.CUSTOM_RANGE
-                    else -> ExpenseAllocationMode.SINGLE_MONTH
-                },
-                spreadStartYearMonth = spreadStartYearMonth
-                    ?.takeIf {
-                        (resolvedType == TransactionType.EXPENSE && finalAllocMode != ExpenseAllocationMode.SINGLE_MONTH) ||
-                            isIncomeBackPay
-                    }
-                    ?: yearMonth,
-                spreadMonthsCount = when {
-                    resolvedType == TransactionType.EXPENSE -> finalSpreadCount
-                    isIncomeBackPay -> spreadMonthsCount.coerceIn(1, 60)
-                    else -> 1
-                },
-                incomeAllocationScope = resolvedIncomeScope,
-                externalHash = existing?.externalHash?.takeUnless { isShare && !keepsShare && resolvedFixedId == existing.fixedItemId },
-                linkedRefundTxId = if (resolvedType == TransactionType.REFUND) resolvedLinkedRefundTxId else null,
-                refundTargetYearMonth = finalRefundTargetYm,
-                isAutoGeneratedFixed = existing?.isAutoGeneratedFixed == true && (keepsShare || !isShare),
-                isHidden = existing?.isHidden ?: false,
-                isCategoryManual = isCategoryManualNow,
-                transferAccountId = resolvedTransferAccountId,
-                isTransferReviewed = if (newlyMarkedManualCashDeposit) {
-                    false
-                } else {
-                    existing?.isTransferReviewed == true ||
-                        existing?.type == TransactionType.TRANSFER ||
-                        resolvedType == TransactionType.TRANSFER
-                },
-                savingsGoalId = resolvedSavingsGoalId,
-                splitParentTxId = existing?.splitParentTxId,
-                costOfIncomeTxId = existing?.costOfIncomeTxId
-                    ?.takeIf { resolvedType == TransactionType.EXPENSE && resolvedFixedId == null },
-                createdAt = existing?.createdAt ?: System.currentTimeMillis()
+            TransactionEntity(
+                merchantName = split.splitMerchantName.trim().ifBlank { main.merchantName },
+                rawPurpose = partPurpose,
+                amountCents = split.splitAmountCents,
+                type = split.splitType,
+                yearMonth = main.yearMonth,
+                dayOfMonth = main.dayOfMonth,
+                dateKey = main.dateKey,
+                accountId = main.accountId,
+                categoryId = split.splitCategoryId,
+                incomeAllocationScope = partIncomeScope,
+                isCategoryManual = split.splitCategoryId != null
             )
+        }
+        undo.createdSplitTxId = repository.upsertTransaction(part.copy(splitParentTxId = savedId))
+    }
 
-            val savedId = repository.upsertTransaction(txToSave)
-            var createdSplitTxId: Long? = null
-            if (validSplit != null) {
-                val refreshedAccountsById = repository.getAccountsOnce().associateBy { it.id }
-                val allCategoriesById = repository.getCategoriesOnce().associateBy { it.id }
-                val splitEntity = if (validSplit.splitType == TransactionType.TRANSFER) {
-                    val otherAccId = validSplit.splitTransferTargetAccountId
-                        ?.let { ensureAccountId(it, createdAccountsForUndo) }
-                        ?.takeIf { it != resolvedAccountId }
-                    val updatedAccs = repository.getAccountsOnce().associateBy { it.id }
-                    val isIncomingMain = resolvedType == TransactionType.INCOME || resolvedType == TransactionType.REFUND
-                    val splitSrcId = if (isIncomingMain && otherAccId != null) otherAccId else resolvedAccountId
-                    val splitDstId = if (isIncomingMain && otherAccId != null) resolvedAccountId else otherAccId
-                    val srcIsCash = updatedAccs[splitSrcId]?.let(CashDepositMatcher::isCashAccount) == true
-                    val dstIsCash = splitDstId?.let { updatedAccs[it]?.let(CashDepositMatcher::isCashAccount) } == true
-                    val defaultSplitTitle = when {
-                        dstIsCash && !srcIsCash -> "Geld abheben"
-                        srcIsCash && !dstIsCash -> "Bareinzahlung"
-                        else -> "Umbuchung"
-                    }
-                    TransactionEntity(
-                        merchantName = validSplit.splitMerchantName.trim().ifBlank { defaultSplitTitle },
-                        rawPurpose = "Teilbetrag von $cleanName (${CurrencyUtils.formatEuro(amountCents)})",
-                        amountCents = validSplit.splitAmountCents,
-                        type = TransactionType.TRANSFER,
-                        yearMonth = yearMonth,
-                        dayOfMonth = safeDay,
-                        dateKey = dateKey,
-                        accountId = splitSrcId,
-                        categoryId = null,
-                        transferAccountId = splitDstId,
-                        isTransferReviewed = true
-                    )
-                } else {
-                    val splitCat = validSplit.splitCategoryId?.let { allCategoriesById[it] }
-                    val splitIncomeScope = if (
-                        validSplit.splitType == TransactionType.INCOME &&
-                        splitCat?.isIncome == true &&
-                        splitCat.budgetPeriod == BudgetPeriod.ANNUAL
-                    ) {
-                        IncomeAllocationScope.ANNUAL
-                    } else {
-                        IncomeAllocationScope.MONTHLY
-                    }
-                    TransactionEntity(
-                        merchantName = validSplit.splitMerchantName.trim().ifBlank { cleanName },
-                        rawPurpose = "Teilbetrag von $cleanName (${CurrencyUtils.formatEuro(amountCents)})",
-                        amountCents = validSplit.splitAmountCents,
-                        type = validSplit.splitType,
-                        yearMonth = yearMonth,
-                        dayOfMonth = safeDay,
-                        dateKey = dateKey,
-                        accountId = resolvedAccountId,
-                        categoryId = validSplit.splitCategoryId,
-                        incomeAllocationScope = splitIncomeScope,
-                        isCategoryManual = validSplit.splitCategoryId != null
-                    )
-                }
-                @Suppress("UNUSED_VARIABLE")
-                val unusedRefreshed = refreshedAccountsById
-                createdSplitTxId = repository.upsertTransaction(splitEntity.copy(splitParentTxId = savedId))
-            }
+    /** Costs linked to the income (only a variable income keeps them). Returns the changed expenses. */
+    private suspend fun relinkIncomeCosts(
+        r: TransactionSaveRequest,
+        saved: TransactionEntity
+    ): List<Pair<TransactionEntity, TransactionEntity>> = when {
+        saved.type == TransactionType.INCOME && saved.fixedItemId == null ->
+            r.linkedCostExpenseIds?.let { transactionHelpers.relinkIncomeCosts(saved.id, it.toSet()) }.orEmpty()
+        r.existing?.type == TransactionType.INCOME -> transactionHelpers.relinkIncomeCosts(saved.id, emptySet())
+        else -> emptyList()
+    }
 
-            // Costs linked to the income (only a variable income keeps them)
-            val costLinkChanges = when {
-                resolvedType == TransactionType.INCOME && resolvedFixedId == null ->
-                    linkedCostExpenseIds?.let { relinkIncomeCosts(savedId, it.toSet()) }.orEmpty()
-                existing?.type == TransactionType.INCOME -> relinkIncomeCosts(savedId, emptySet())
-                else -> emptyList()
-            }
-            val goalSnapshotsForUndo = syncSavingsGoalsForChanges(
-                listOf(existing to txToSave.copy(id = savedId)) + costLinkChanges
-            )
-            // Still the same side of the same transfer (only amount, date or the paying account changed): the other side
-            // keeps its role and follows the amount. Releasing it would create money on one account or lose it on the other.
-            val keepsTransferRole = existing != null && existing.type == TransactionType.TRANSFER &&
-                resolvedType == TransactionType.TRANSFER &&
-                if (existing.isTransferCounterpart) {
-                    existing.accountId == resolvedAccountId && resolvedTransferAccountId == null
-                } else {
-                    existing.transferAccountId == resolvedTransferAccountId
-                }
-            val releasedPartnerForUndo = if (keepsTransferRole) {
-                existing?.takeIf { it.amountCents != effectiveMainAmountCents }
-                    ?.let { resizeTransferPartner(it, effectiveMainAmountCents) }
+    /**
+     * Still the same side of the same transfer (only amount, date or the paying account changed): the other side keeps
+     * its role and follows the amount. Releasing it would create money on one account or lose it on the other. Any
+     * other change releases the other side. Returns its previous state for undo.
+     */
+    private suspend fun updateTransferPartner(existing: TransactionEntity?, tx: TransactionEntity): TransactionEntity? {
+        if (existing == null) return null
+        val keepsTransferRole = existing.type == TransactionType.TRANSFER &&
+            tx.type == TransactionType.TRANSFER &&
+            if (existing.isTransferCounterpart) {
+                existing.accountId == tx.accountId && tx.transferAccountId == null
             } else {
-                existing
-                    ?.takeIf {
-                        it.type != resolvedType || it.transferAccountId != resolvedTransferAccountId ||
-                            it.accountId != resolvedAccountId || it.amountCents != effectiveMainAmountCents
-                    }
-                    ?.let { releaseTransferPartner(it) }
+                existing.transferAccountId == tx.transferAccountId
             }
+        if (keepsTransferRole) {
+            if (existing.amountCents == tx.amountCents) return null
+            return transferActions.resizeTransferPartner(existing, tx.amountCents)
+        }
+        val changed = existing.type != tx.type || existing.transferAccountId != tx.transferAccountId ||
+            existing.accountId != tx.accountId || existing.amountCents != tx.amountCents
+        return if (changed) transferActions.releaseTransferPartner(existing) else null
+    }
 
-            val deletedAutoPlaceholders = mutableListOf<TransactionEntity>()
-            val retroFixedUpdatedSnapshots = mutableListOf<TransactionEntity>()
-            val retroCategoryUpdatedSnapshots = mutableListOf<TransactionEntity>()
-            var prevRuleForUndo: MerchantRuleEntity? = null
-            var createdRuleForUndo: MerchantRuleEntity? = null
-            var updatedDayOfMonth: Int? = null
-            val affectedBudgetMonths = mutableSetOf(yearMonth)
-            if (finalRefundTargetYm != null) affectedBudgetMonths.add(finalRefundTargetYm)
+    /**
+     * A real booking of a Fixposten replaces the auto-booking of its month, optionally links all bookings of the
+     * merchant ("für alle Buchungen"), and moves the Fixposten's planned day. Returns the new planned day, if changed.
+     */
+    private suspend fun linkToFixedItem(
+        r: TransactionSaveRequest,
+        booking: ResolvedBooking,
+        savedId: Long,
+        undo: SaveUndoLog,
+        affectedMonths: MutableSet<String>
+    ): Int? {
+        val tx = booking.tx
+        val fixedId = tx.fixedItemId ?: return null
+        if (tx.isAutoGeneratedFixed) return null
 
-            if (resolvedFixedId != null && !txToSave.isAutoGeneratedFixed) {
-                // Remove duplicate auto-generated placeholder for this Fixposten in this month
-                removeAutoPlaceholdersForFixed(
-                    fixedItemId = resolvedFixedId,
-                    yearMonth = yearMonth,
-                    txType = resolvedType,
-                    deletedAutoSnapshots = deletedAutoPlaceholders
+        // Remove duplicate auto-generated placeholder for this Fixposten in this month
+        transactionHelpers.removeAutoPlaceholdersForFixed(fixedId, r.yearMonth, tx.type, undo.deletedAutoPlaceholders)
+        if (r.applyFixedRuleToAll && tx.merchantName.isNotBlank()) {
+            linkMerchantToFixedItem(booking, fixedId, savedId, undo, affectedMonths)
+        }
+        // Automatically update Fixposten's planned dayOfMonth from the chronologically latest real booking
+        return transactionHelpers.syncFixedItemDayOfMonth(fixedId, undo.fixedSnapshots)
+    }
+
+    /** Permanently links all recurring bookings of this merchant to the Fixposten, via a merchant rule. */
+    private suspend fun linkMerchantToFixedItem(
+        booking: ResolvedBooking,
+        fixedId: Long,
+        savedId: Long,
+        undo: SaveUndoLog,
+        affectedMonths: MutableSet<String>
+    ) {
+        val tx = booking.tx
+        val linkedFixed = booking.linkedFixed
+        val cleanName = tx.merchantName
+        val already = findRule(cleanName)
+        val rule = ruleFor(
+            cleanName, already,
+            categoryId = tx.categoryId ?: linkedFixed?.categoryId ?: already?.categoryId ?: 0L,
+            linkedFixedItemId = fixedId
+        )
+        storeRule(rule, already, undo)
+
+        val merchantKey = cleanName.trim().lowercase()
+        val matchingExisting = repository.getAllTransactionsOnce().filter { other ->
+            other.id != savedId &&
+                !other.isAutoGeneratedFixed &&
+                other.type == tx.type &&
+                (linkedFixed == null || other.fixedItemId == fixedId ||
+                    CsvFixedItemMatching.isPlausibleFixedAmount(linkedFixed, other.amountCents)) &&
+                (other.merchantName.trim().lowercase() == merchantKey ||
+                    CsvMerchantRuleMatching.matchesMerchantRule(other.merchantName, other.rawPurpose, rule))
+        }
+        for (other in matchingExisting) {
+            // A category the user set by hand on that booking stays
+            val keepManualCat = other.isCategoryManual && other.categoryId != null
+            val nextCategoryId = if (keepManualCat) other.categoryId else tx.categoryId ?: other.categoryId ?: linkedFixed?.categoryId
+            if (other.fixedItemId != fixedId || other.categoryId != nextCategoryId) {
+                undo.retroFixedUpdated.add(other)
+                val (otherMode, otherCount) = transactionHelpers.resolveAllocationForFixedItem(
+                    fixed = linkedFixed,
+                    requestedMode = other.allocationMode,
+                    requestedSpreadCount = other.spreadMonthsCount
                 )
-
-                // Permanently apply Fixposten link to all recurring bookings of this merchant if requested
-                if (applyFixedRuleToAll && cleanName.isNotBlank()) {
-                    val existingRules = repository.getMerchantRulesOnce()
-                    val already = existingRules.firstOrNull { it.pattern.equals(cleanName, ignoreCase = true) }
-                    prevRuleForUndo = already
-                    val ruleCatId = resolvedCategoryId ?: linkedFixedEntity?.categoryId ?: already?.categoryId ?: 0L
-                    val ruleEntity = MerchantRuleEntity(
-                        id = already?.id ?: 0L,
-                        pattern = already?.pattern ?: cleanName,
-                        displayNameOverride = already?.displayNameOverride?.ifBlank { cleanName } ?: cleanName,
-                        categoryId = ruleCatId,
-                        linkedFixedItemId = resolvedFixedId
+                repository.upsertTransaction(
+                    other.copy(
+                        fixedItemId = fixedId,
+                        categoryId = nextCategoryId,
+                        allocationMode = if (other.type == TransactionType.EXPENSE) otherMode else other.allocationMode,
+                        spreadMonthsCount = if (other.type == TransactionType.EXPENSE) otherCount else other.spreadMonthsCount,
+                        incomeAllocationScope = if (other.type == TransactionType.INCOME) IncomeAllocationScope.MONTHLY else other.incomeAllocationScope
                     )
-                    val savedRuleId = repository.upsertMerchantRule(ruleEntity)
-                    if (already == null) createdRuleForUndo = ruleEntity.copy(id = savedRuleId)
-
-                    val merchantKey = cleanName.trim().lowercase()
-                    val matchingExisting = repository.getAllTransactionsOnce().filter { other ->
-                        other.id != savedId &&
-                            !other.isAutoGeneratedFixed &&
-                            other.type == resolvedType &&
-                            (linkedFixedEntity == null || other.fixedItemId == resolvedFixedId ||
-                                CsvFixedItemMatching.isPlausibleFixedAmount(linkedFixedEntity, other.amountCents)) &&
-                            (
-                                other.merchantName.trim().lowercase() == merchantKey ||
-                                    CsvMerchantRuleMatching.matchesMerchantRule(other.merchantName, other.rawPurpose, ruleEntity)
-                                )
-                    }
-                    for (other in matchingExisting) {
-                        val keepManualCat = other.isCategoryManual && other.categoryId != null
-                        val nextCategoryId = if (keepManualCat) {
-                            other.categoryId
-                        } else {
-                            resolvedCategoryId ?: other.categoryId ?: linkedFixedEntity?.categoryId
-                        }
-                        if (other.fixedItemId != resolvedFixedId || other.categoryId != nextCategoryId) {
-                            retroFixedUpdatedSnapshots.add(other)
-                            val (otherMode, otherCount) = resolveAllocationForFixedItem(
-                                fixed = linkedFixedEntity,
-                                requestedMode = other.allocationMode,
-                                requestedSpreadCount = other.spreadMonthsCount
-                            )
-                            repository.upsertTransaction(
-                                other.copy(
-                                    fixedItemId = resolvedFixedId,
-                                    categoryId = nextCategoryId,
-                                    allocationMode = if (other.type == TransactionType.EXPENSE) otherMode else other.allocationMode,
-                                    spreadMonthsCount = if (other.type == TransactionType.EXPENSE) otherCount else other.spreadMonthsCount,
-                                    incomeAllocationScope = if (other.type == TransactionType.INCOME) IncomeAllocationScope.MONTHLY else other.incomeAllocationScope
-                                )
-                            )
-                            affectedBudgetMonths.add(other.yearMonth)
-                        }
-                        removeAutoPlaceholdersForFixed(
-                            fixedItemId = resolvedFixedId,
-                            yearMonth = other.yearMonth,
-                            txType = other.type,
-                            deletedAutoSnapshots = deletedAutoPlaceholders
-                        )
-                    }
-                }
-
-                // Automatically update Fixposten's planned dayOfMonth from the chronologically latest real booking
-                updatedDayOfMonth = syncFixedItemDayOfMonth(resolvedFixedId, fixedSnapshotsForUndo)
+                )
+                affectedMonths.add(other.yearMonth)
             }
+            transactionHelpers.removeAutoPlaceholdersForFixed(fixedId, other.yearMonth, other.type, undo.deletedAutoPlaceholders)
+        }
+    }
 
-            // Only update the merchant rule and retroactively sync other bookings when the user
-            // explicitly opted into "Kategorie für diesen Anbieter merken" – single-booking manual
-            // edits stay isolated and manually assigned bookings are never overwritten.
-            val shouldUpdateMerchantRule = rememberMerchantRule &&
-                resolvedCategoryId != null &&
-                cleanName.isNotBlank() &&
-                !MerchantNameExtractor.isGenericTechnicalLabel(cleanName)
+    /**
+     * Only update the merchant rule and retroactively sync other bookings when the user explicitly opted into
+     * "Kategorie für diesen Anbieter merken" – single-booking manual edits stay isolated and manually assigned
+     * bookings are never overwritten.
+     */
+    private suspend fun learnMerchantRule(
+        r: TransactionSaveRequest,
+        tx: TransactionEntity,
+        savedId: Long,
+        undo: SaveUndoLog,
+        affectedMonths: MutableSet<String>
+    ) {
+        val categoryId = tx.categoryId ?: return
+        val cleanName = tx.merchantName
+        if (!r.rememberMerchantRule || cleanName.isBlank() || MerchantNameExtractor.isGenericTechnicalLabel(cleanName)) return
 
-            if (shouldUpdateMerchantRule) {
-                val targetCatId = resolvedCategoryId
-                val targetCat = repository.getCategoriesOnce().firstOrNull { it.id == targetCatId }
-                val existingRules = repository.getMerchantRulesOnce()
-                val alreadyRule = existingRules.firstOrNull { it.pattern.equals(cleanName, ignoreCase = true) }
+        val category = repository.getCategoriesOnce().firstOrNull { it.id == categoryId }
+        // "Für alle Buchungen" of a Fixposten has stored the rule already
+        val ruleSavedByFixedLink = undo.prevRule != null || undo.createdRule != null
+        if (!ruleSavedByFixedLink) {
+            val already = findRule(cleanName)
+            storeRule(ruleFor(cleanName, already, categoryId, linkedFixedItemId = already?.linkedFixedItemId), already, undo)
+        }
 
-                if (prevRuleForUndo == null && createdRuleForUndo == null) {
-                    prevRuleForUndo = alreadyRule
-                    val ruleEntity = MerchantRuleEntity(
-                        id = alreadyRule?.id ?: 0L,
-                        pattern = alreadyRule?.pattern ?: cleanName,
-                        displayNameOverride = alreadyRule?.displayNameOverride?.ifBlank { cleanName } ?: cleanName,
-                        categoryId = targetCatId,
-                        linkedFixedItemId = alreadyRule?.linkedFixedItemId
-                    )
-                    val savedRuleId = repository.upsertMerchantRule(ruleEntity)
-                    if (alreadyRule == null) createdRuleForUndo = ruleEntity.copy(id = savedRuleId)
-                }
+        val merchantKey = cleanName.trim().lowercase()
+        val alreadyFixedIds = undo.retroFixedUpdated.map { it.id }.toSet()
+        val otherMerchantBookings = repository.getAllTransactionsOnce().filter { other ->
+            other.id != savedId &&
+                other.id !in alreadyFixedIds &&
+                !other.isAutoGeneratedFixed &&
+                !(other.isCategoryManual && other.categoryId != null) &&
+                transactionHelpers.isCompatibleTypeForCategorySync(tx.type, other.type) &&
+                other.merchantName.trim().lowercase() == merchantKey &&
+                other.categoryId != categoryId
+        }
+        for (other in otherMerchantBookings) {
+            undo.retroCategoryUpdated.add(other)
+            repository.upsertTransaction(
+                other.copy(
+                    categoryId = categoryId,
+                    incomeAllocationScope = transactionHelpers.incomeScopeInCategory(other, category)
+                )
+            )
+            affectedMonths.add(other.yearMonth)
+        }
+    }
 
-                val merchantKey = cleanName.trim().lowercase()
-                val alreadyFixedIds = retroFixedUpdatedSnapshots.map { it.id }.toSet()
-                val otherMerchantBookings = repository.getAllTransactionsOnce().filter { other ->
-                    other.id != savedId &&
-                        other.id !in alreadyFixedIds &&
-                        !other.isAutoGeneratedFixed &&
-                        !(other.isCategoryManual && other.categoryId != null) &&
-                        isCompatibleTypeForCategorySync(resolvedType, other.type) &&
-                        other.merchantName.trim().lowercase() == merchantKey &&
-                        other.categoryId != targetCatId
-                }
-                for (other in otherMerchantBookings) {
-                    val updatedScope = if (other.type == TransactionType.INCOME &&
-                        other.fixedItemId == null &&
-                        other.savingsGoalId == null &&
-                        targetCat?.isIncome == true
-                    ) {
-                        if (targetCat.budgetPeriod == BudgetPeriod.ANNUAL) IncomeAllocationScope.ANNUAL else IncomeAllocationScope.MONTHLY
-                    } else {
-                        other.incomeAllocationScope
-                    }
-                    retroCategoryUpdatedSnapshots.add(other)
-                    repository.upsertTransaction(
-                        other.copy(
-                            categoryId = targetCatId,
-                            incomeAllocationScope = updatedScope
-                        )
-                    )
-                    affectedBudgetMonths.add(other.yearMonth)
-                }
+    private suspend fun findRule(merchantName: String): MerchantRuleEntity? =
+        repository.getMerchantRulesOnce().firstOrNull { it.pattern.equals(merchantName, ignoreCase = true) }
+
+    /** The rule for [merchantName]: the [already] stored one keeps its id, pattern and display name. */
+    private fun ruleFor(
+        merchantName: String,
+        already: MerchantRuleEntity?,
+        categoryId: Long,
+        linkedFixedItemId: Long?
+    ) = MerchantRuleEntity(
+        id = already?.id ?: 0L,
+        pattern = already?.pattern ?: merchantName,
+        displayNameOverride = already?.displayNameOverride?.ifBlank { merchantName } ?: merchantName,
+        categoryId = categoryId,
+        linkedFixedItemId = linkedFixedItemId
+    )
+
+    private suspend fun storeRule(rule: MerchantRuleEntity, already: MerchantRuleEntity?, undo: SaveUndoLog) {
+        undo.prevRule = already
+        val savedRuleId = repository.upsertMerchantRule(rule)
+        if (already == null) undo.createdRule = rule.copy(id = savedRuleId)
+    }
+
+    /** Refunds linked to an expense whose category changed move along with it. */
+    private suspend fun moveLinkedRefunds(
+        existing: TransactionEntity?,
+        tx: TransactionEntity,
+        undo: SaveUndoLog,
+        affectedMonths: MutableSet<String>
+    ) {
+        if (existing != null && existing.type == TransactionType.EXPENSE && tx.type == TransactionType.EXPENSE) {
+            undo.movedRefunds += transactionActions.moveLinkedRefundsWithExpense(existing, tx.categoryId)
+        }
+        val retroUpdated = undo.retroFixedUpdated + undo.retroCategoryUpdated
+        if (retroUpdated.isNotEmpty()) {
+            val currentById = repository.getAllTransactionsOnce().associateBy { it.id }
+            retroUpdated.forEach { before ->
+                undo.movedRefunds += transactionActions.moveLinkedRefundsWithExpense(before, currentById[before.id]?.categoryId)
             }
+        }
+        undo.movedRefunds.forEach { affectedMonths.add(BookingImpactCalculations.effectiveRefundYearMonth(it)) }
+    }
 
-            // Refunds linked to an expense whose category changed move along with it
-            val movedRefundSnapshots = mutableListOf<TransactionEntity>()
-            if (existing != null && existing.type == TransactionType.EXPENSE && resolvedType == TransactionType.EXPENSE) {
-                movedRefundSnapshots += moveLinkedRefundsWithExpense(existing, resolvedCategoryId)
-            }
-            val retroUpdated = retroFixedUpdatedSnapshots + retroCategoryUpdatedSnapshots
-            if (retroUpdated.isNotEmpty()) {
-                val currentById = repository.getAllTransactionsOnce().associateBy { it.id }
-                retroUpdated.forEach { before ->
-                    movedRefundSnapshots += moveLinkedRefundsWithExpense(before, currentById[before.id]?.categoryId)
-                }
-            }
-            movedRefundSnapshots.forEach { affectedBudgetMonths.add(BookingImpactCalculations.effectiveRefundYearMonth(it)) }
+    /** A back payment linked to a Fixposten replaces the auto-bookings of every month it covers. */
+    private suspend fun replaceBackPayPlaceholders(
+        booking: ResolvedBooking,
+        undo: SaveUndoLog,
+        affectedMonths: MutableSet<String>
+    ) {
+        val fixedId = booking.tx.fixedItemId ?: return
+        if (!booking.isIncomeBackPay) return
+        val spread = BookingImpactCalculations.incomeSpread(booking.tx) ?: return
+        BookingImpactCalculations.spreadMonths(spread).forEach { ym ->
+            transactionHelpers.removeAutoPlaceholdersForFixed(fixedId, ym, TransactionType.INCOME, undo.deletedAutoPlaceholders)
+            affectedMonths.add(ym)
+        }
+    }
 
-            // A back payment linked to a Fixposten replaces the auto-bookings of every month it covers
-            if (isIncomeBackPay && resolvedFixedId != null) {
-                BookingImpactCalculations.incomeSpread(txToSave)?.let { spread ->
-                    BookingImpactCalculations.spreadMonths(spread).forEach { ym ->
-                        removeAutoPlaceholdersForFixed(
-                            fixedItemId = resolvedFixedId,
-                            yearMonth = ym,
-                            txType = TransactionType.INCOME,
-                            deletedAutoSnapshots = deletedAutoPlaceholders
-                        )
-                        affectedBudgetMonths.add(ym)
-                    }
-                }
-            }
+    /** If an existing booking was unlinked from a previous Fixposten, re-sync that old Fixposten's day. */
+    private suspend fun resyncPreviousFixedItem(existing: TransactionEntity?, fixedId: Long?, undo: SaveUndoLog) {
+        val previousFixedId = existing?.fixedItemId ?: return
+        if (previousFixedId != fixedId) {
+            transactionHelpers.syncFixedItemDayOfMonth(previousFixedId, undo.fixedSnapshots)
+        }
+    }
 
-            // If an existing booking was unlinked from a previous Fixposten, re-sync that old Fixposten's day
-            val previousFixedId = existing?.fixedItemId
-            if (previousFixedId != null && previousFixedId != resolvedFixedId) {
-                syncFixedItemDayOfMonth(previousFixedId, fixedSnapshotsForUndo)
-            }
+    private fun undoLabel(
+        existing: TransactionEntity?,
+        cleanName: String,
+        split: TransactionSplitSpec?,
+        updatedDayOfMonth: Int?,
+        undo: SaveUndoLog
+    ) = buildString {
+        append(if (existing == null) "Buchung „$cleanName“ gespeichert" else "Buchung „$cleanName“ aktualisiert")
+        if (split != null) {
+            append(" · ${CurrencyUtils.formatEuro(split.splitAmountCents)} abgetrennt")
+        }
+        if (undo.retroCategoryUpdated.isNotEmpty()) {
+            append(" · ${undo.retroCategoryUpdated.size} weitere Buchungen aktualisiert")
+        }
+        if (undo.retroFixedUpdated.isNotEmpty()) {
+            append(" · ${undo.retroFixedUpdated.size} weitere mit Fixposten verknüpft")
+        }
+        if (updatedDayOfMonth != null) {
+            append(" · Plantag auf $updatedDayOfMonth. aktualisiert")
+        }
+        if (undo.movedRefunds.isNotEmpty()) {
+            append(" · Kategorie")
+            append(transactionActions.linkedRefundsSuffix(undo.movedRefunds.size).replaceFirst(" und", ""))
+            append(" angepasst")
+        }
+    }
 
-            val label = buildString {
-                append(if (existing == null) "Buchung „$cleanName“ gespeichert" else "Buchung „$cleanName“ aktualisiert")
-                if (validSplit != null) {
-                    append(" · ${CurrencyUtils.formatEuro(validSplit.splitAmountCents)} abgetrennt")
-                }
-                if (retroCategoryUpdatedSnapshots.isNotEmpty()) {
-                    append(" · ${retroCategoryUpdatedSnapshots.size} weitere Buchungen aktualisiert")
-                }
-                if (retroFixedUpdatedSnapshots.isNotEmpty()) {
-                    append(" · ${retroFixedUpdatedSnapshots.size} weitere mit Fixposten verknüpft")
-                }
-                if (updatedDayOfMonth != null) {
-                    append(" · Plantag auf $updatedDayOfMonth. aktualisiert")
-                }
-                if (movedRefundSnapshots.isNotEmpty()) {
-                    append(" · Kategorie")
-                    append(linkedRefundsSuffix(movedRefundSnapshots.size).replaceFirst(" und", ""))
-                    append(" angepasst")
-                }
-            }
-            pushUndo(label) {
-                movedRefundSnapshots.forEach { repository.upsertTransaction(it) }
-                costLinkChanges.forEach { (previous, _) -> repository.upsertTransaction(previous) }
-                createdSplitTxId?.let { repository.deleteTransactionById(it) }
-                if (existing == null) {
-                    repository.deleteTransactionById(savedId)
-                } else {
-                    repository.upsertTransaction(existing)
-                }
-                releasedPartnerForUndo?.let { repository.upsertTransaction(it) }
-                syncedPlaceholdersForUndo.forEach { repository.upsertTransaction(it) }
-                retroactivelyUpdatedPayPal.forEach { repository.upsertTransaction(it) }
-                retroFixedUpdatedSnapshots.forEach { repository.upsertTransaction(it) }
-                retroCategoryUpdatedSnapshots.forEach { repository.upsertTransaction(it) }
-                deletedAutoPlaceholders.forEach { repository.upsertTransaction(it) }
-                if (prevRuleForUndo != null) {
-                    repository.upsertMerchantRule(prevRuleForUndo)
-                } else if (createdRuleForUndo != null) {
-                    repository.deleteMerchantRule(createdRuleForUndo)
-                }
-                createdFixedForUndo?.let { repository.deleteFixedItem(it) }
-                fixedSnapshotsForUndo.values.forEach { repository.upsertFixedItem(it) }
-                goalSnapshotsForUndo.forEach { repository.upsertSavingsGoal(it) }
-                createdAccountsForUndo.forEach { repository.deleteAccount(it) }
-            }
+    /** Everything one save changed besides the booking itself, to put it back in one undo step. */
+    private inner class SaveUndoLog {
+        val createdAccounts = mutableListOf<AccountEntity>()
+        var createdFixed: FixedItemEntity? = null
+        val fixedSnapshots = mutableMapOf<Long, FixedItemEntity>()
+        var syncedPlaceholders = emptyList<TransactionEntity>()
+        var retroPayPal = emptyList<TransactionEntity>()
+        var createdSplitTxId: Long? = null
+        var costLinkChanges = emptyList<Pair<TransactionEntity, TransactionEntity>>()
+        var goalSnapshots = emptyList<SavingsGoalEntity>()
+        var releasedPartner: TransactionEntity? = null
+        val deletedAutoPlaceholders = mutableListOf<TransactionEntity>()
+        val retroFixedUpdated = mutableListOf<TransactionEntity>()
+        val retroCategoryUpdated = mutableListOf<TransactionEntity>()
+        var prevRule: MerchantRuleEntity? = null
+        var createdRule: MerchantRuleEntity? = null
+        val movedRefunds = mutableListOf<TransactionEntity>()
 
-            if ((resolvedType == TransactionType.INCOME && resolvedSavingsGoalId == null) ||
-                validSplit?.splitType == TransactionType.INCOME
-            ) {
-                importCommitter.offsetCashDeposits()?.let { pushUndo(it.label, it.revert) }
+        suspend fun revert(existing: TransactionEntity?, savedId: Long) {
+            movedRefunds.forEach { repository.upsertTransaction(it) }
+            costLinkChanges.forEach { (previous, _) -> repository.upsertTransaction(previous) }
+            createdSplitTxId?.let { repository.deleteTransactionById(it) }
+            if (existing == null) {
+                repository.deleteTransactionById(savedId)
+            } else {
+                repository.upsertTransaction(existing)
             }
-
-            affectedBudgetMonths.forEach { ym -> checkAndNotifyBudgets(ym) }
+            releasedPartner?.let { repository.upsertTransaction(it) }
+            syncedPlaceholders.forEach { repository.upsertTransaction(it) }
+            retroPayPal.forEach { repository.upsertTransaction(it) }
+            retroFixedUpdated.forEach { repository.upsertTransaction(it) }
+            retroCategoryUpdated.forEach { repository.upsertTransaction(it) }
+            deletedAutoPlaceholders.forEach { repository.upsertTransaction(it) }
+            val previousRule = prevRule
+            val newRule = createdRule
+            if (previousRule != null) {
+                repository.upsertMerchantRule(previousRule)
+            } else if (newRule != null) {
+                repository.deleteMerchantRule(newRule)
+            }
+            createdFixed?.let { repository.deleteFixedItem(it) }
+            fixedSnapshots.values.forEach { repository.upsertFixedItem(it) }
+            goalSnapshots.forEach { repository.upsertSavingsGoal(it) }
+            createdAccounts.forEach { repository.deleteAccount(it) }
         }
     }
 }

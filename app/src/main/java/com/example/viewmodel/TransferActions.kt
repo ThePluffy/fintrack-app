@@ -8,25 +8,28 @@ import com.example.domain.PayPalTransferMatcher
 /**
  * Transfers between own accounts and the PayPal debit / release decisions of [FinanzKompassViewModel].
  */
-interface TransferActions : ViewModelCore {
+class TransferActions(private val core: ViewModelCore) {
+
+    private val repository = core.repository
+    private val importCommitter = core.importCommitter
 
     // --- Transfers between own accounts ---
 
     /** Turns recognised transfers between own accounts into transfers (each step undoable). */
     suspend fun markCertainTransfers() {
-        importCommitter.markCertainTransfers().forEach { pushUndo(it.label, it.revert) }
+        importCommitter.markCertainTransfers().forEach { core.pushUndo(it.label, it.revert) }
     }
 
     /** Stores the user's decision for hidden transfers between own accounts. */
     fun resolveHiddenTransfers(pairs: List<OwnTransferMatcher.TransferPair>, asTransfer: Boolean) {
         if (pairs.isEmpty()) return
-        launchIo {
+        core.launchIo {
             val both = pairs.flatMap { listOf(it.outgoing, it.incoming) }
             repository.insertTransactions(
                 (if (asTransfer) pairs.flatMap { OwnTransferMatcher.toTransfers(it) } else both).map { it.copy(isTransferReviewed = true) }
             )
             val count = if (pairs.size == 1) "Umbuchung" else "${pairs.size} Umbuchungen"
-            pushUndo(if (asTransfer) "$count zwischen deinen Konten übernommen" else "$count versteckt gelassen") {
+            core.pushUndo(if (asTransfer) "$count zwischen deinen Konten übernommen" else "$count versteckt gelassen") {
                 repository.insertTransactions(both)
             }
         }
@@ -52,7 +55,7 @@ interface TransferActions : ViewModelCore {
     /** Stores the user's decision for debits that could not be matched automatically. */
     fun resolvePayPalDebits(debits: List<TransactionEntity>, asTransfer: Boolean) {
         if (debits.isEmpty()) return
-        launchIo {
+        core.launchIo {
             val paypal = PayPalTransferMatcher.findPayPalAccount(repository.getAccountsOnce()) ?: return@launchIo
             debits.forEach {
                 repository.upsertTransaction(
@@ -65,7 +68,7 @@ interface TransferActions : ViewModelCore {
             }
             val what = if (asTransfer) "Umbuchung" else "Ausgabe"
             val count = if (debits.size == 1) "PayPal-Abbuchung" else "${debits.size} PayPal-Abbuchungen"
-            pushUndo("$count als $what übernommen") {
+            core.pushUndo("$count als $what übernommen") {
                 debits.forEach { repository.upsertTransaction(it) }
             }
         }
@@ -74,10 +77,10 @@ interface TransferActions : ViewModelCore {
     /** Released PayPal reservations are hidden (restorable), real incomes are just not asked about again. */
     fun resolvePayPalReleases(releases: List<TransactionEntity>, isRealIncome: Boolean) {
         if (releases.isEmpty()) return
-        launchIo {
+        core.launchIo {
             releases.forEach { repository.upsertTransaction(it.copy(isHidden = !isRealIncome, isTransferReviewed = true)) }
             val count = if (releases.size == 1) "PayPal-Rückbuchung" else "${releases.size} PayPal-Rückbuchungen"
-            pushUndo(if (isRealIncome) "$count als Einnahme behalten" else "$count versteckt") {
+            core.pushUndo(if (isRealIncome) "$count als Einnahme behalten" else "$count versteckt") {
                 releases.forEach { repository.upsertTransaction(it) }
             }
         }

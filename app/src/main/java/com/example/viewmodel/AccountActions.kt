@@ -2,13 +2,23 @@ package com.example.viewmodel
 
 import com.example.data.model.AccountEntity
 import com.example.data.model.BalanceAnchorSource
+import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
+import com.example.data.prefs.UserSettings
 import com.example.domain.AccountBalanceCalculations
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Accounts of [FinanzKompassViewModel]: save and delete (moving or removing their bookings and bank links).
  */
-interface AccountActions : ViewModelCore, BankConnectionActions {
+class AccountActions(
+    private val core: ViewModelCore,
+    private val bankStatus: BankStatus,
+    private val uiState: StateFlow<FinanzKompassUiState>
+) {
+    private val repository = core.repository
+    private val preferences = core.preferences
+    private val bankSync = core.bankSync
 
     fun saveAccount(
         existing: AccountEntity?,
@@ -17,13 +27,9 @@ interface AccountActions : ViewModelCore, BankConnectionActions {
         targetCurrentBalanceCents: Long?,
         iconKey: String,
         colorHex: String,
-        /**
-         * The typed balance of a new account is its real balance of today (setup wizard): Fixposten placeholders due
-         * up to today, e.g. salary and rent on the 1st, are already part of it and don't shift it again.
-         */
-        anchorNewBalance: Boolean = false
+        anchorNewBalance: Boolean
     ) {
-        launchIo {
+        core.launchIo {
             val base = existing ?: AccountEntity(
                 name = name.trim(),
                 initialBalanceCents = targetCurrentBalanceCents ?: 0L,
@@ -34,7 +40,7 @@ interface AccountActions : ViewModelCore, BankConnectionActions {
             val anchored = if (targetCurrentBalanceCents != null && (existing != null || anchorNewBalance)) {
                 base.copy(
                     balanceAnchorCents = targetCurrentBalanceCents,
-                    balanceAnchorDateKey = _todayDateKey.value,
+                    balanceAnchorDateKey = core.todayDateKey.value,
                     balanceAnchorMillis = System.currentTimeMillis(),
                     balanceAnchorSource = BalanceAnchorSource.MANUAL
                 )
@@ -48,7 +54,7 @@ interface AccountActions : ViewModelCore, BankConnectionActions {
                 colorHex = colorHex
             )
             val id = repository.upsertAccount(entity)
-            pushUndo(if (existing == null) "Konto „${entity.name}“ erstellt" else "Konto „${entity.name}“ geändert") {
+            core.pushUndo(if (existing == null) "Konto „${entity.name}“ erstellt" else "Konto „${entity.name}“ geändert") {
                 if (existing == null) repository.deleteAccount(entity.copy(id = id))
                 else repository.upsertAccount(existing)
             }
@@ -60,11 +66,11 @@ interface AccountActions : ViewModelCore, BankConnectionActions {
      * (incl. its starting balance, so the total wealth stays the same) – otherwise deletion is refused,
      * because orphaned bookings would vanish from balances but still count in budgets.
      */
-    fun deleteAccount(account: AccountEntity, moveBookingsToAccountId: Long? = null) {
-        launchIo {
+    fun deleteAccount(account: AccountEntity, moveBookingsToAccountId: Long?) {
+        core.launchIo {
             val allAccounts = repository.getAccountsOnce()
             if (allAccounts.size <= 1) {
-                emitMessage("Das letzte Konto kann nicht gelöscht werden.")
+                core.emitMessage("Das letzte Konto kann nicht gelöscht werden.")
                 return@launchIo
             }
             val targetAccount = moveBookingsToAccountId
@@ -74,97 +80,24 @@ interface AccountActions : ViewModelCore, BankConnectionActions {
                 it.accountId == account.id || it.transferAccountId == account.id
             }
             if (linkedTxs.isNotEmpty() && targetAccount == null) {
-                emitMessage("„${account.name}“ hat noch ${linkedTxs.size} Buchung${if (linkedTxs.size == 1) "" else "en"} – bitte ein Zielkonto zum Umbuchen wählen.")
+                val bookings = "${linkedTxs.size} Buchung${if (linkedTxs.size == 1) "" else "en"}"
+                core.emitMessage("„${account.name}“ hat noch $bookings – bitte ein Zielkonto zum Umbuchen wählen.")
                 return@launchIo
             }
 
-            // With a real balance on either account, the merged account keeps the sum of both current balances
-            val mergedBalanceAnchor = if (targetAccount != null &&
-                (account.balanceAnchorCents != null || targetAccount.balanceAnchorCents != null)
-            ) {
-                AccountBalanceCalculations.computeAccountBalances(
-                    listOf(account, targetAccount),
-                    repository.getAllTransactionsOnce(),
-                    _todayDateKey.value
-                ).sumOf { it.balanceCents }
-            } else {
-                null
-            }
-
-            // 1. Move bookings to target account (collapsing internal transfers between the merged accounts cleanly)
+            // 1. + 2. Bookings and balance move to the target account
             if (targetAccount != null) {
-                linkedTxs.forEach { tx ->
-                    val newAccountId = if (tx.accountId == account.id) targetAccount.id else tx.accountId
-                    val newTransferAccountId = if (tx.transferAccountId == account.id) targetAccount.id else tx.transferAccountId
-                    val becameSelfTransfer = tx.type == TransactionType.TRANSFER &&
-                        newTransferAccountId != null &&
-                        newAccountId == newTransferAccountId
-                    if (becameSelfTransfer) {
-                        if (tx.externalHash.isNullOrBlank()) {
-                            repository.deleteTransaction(tx)
-                        } else {
-                            // Keep externalHash hidden so future CSV/PSD2 imports don't re-import the old transfer leg
-                            repository.upsertTransaction(
-                                tx.copy(
-                                    accountId = newAccountId,
-                                    transferAccountId = null,
-                                    isHidden = true,
-                                    isTransferReviewed = true
-                                )
-                            )
-                        }
-                    } else {
-                        repository.upsertTransaction(
-                            tx.copy(
-                                accountId = newAccountId,
-                                transferAccountId = newTransferAccountId
-                            )
-                        )
-                    }
-                }
-            }
-            // 2. Move the starting balance so the total wealth doesn't change
-            val targetSnapshot = targetAccount
-            if (targetAccount != null && mergedBalanceAnchor != null) {
-                repository.upsertAccount(
-                    targetAccount.copy(
-                        balanceAnchorCents = mergedBalanceAnchor,
-                        balanceAnchorDateKey = _todayDateKey.value,
-                        balanceAnchorMillis = System.currentTimeMillis(),
-                        balanceAnchorSource = BalanceAnchorSource.MANUAL
-                    )
-                )
-            } else if (targetAccount != null && account.initialBalanceCents != 0L) {
-                repository.upsertAccount(
-                    targetAccount.copy(initialBalanceCents = targetAccount.initialBalanceCents + account.initialBalanceCents)
-                )
+                val mergedBalanceAnchor = mergedBalanceAnchor(account, targetAccount)
+                moveBookings(linkedTxs, account.id, targetAccount.id)
+                moveBalance(account, targetAccount, mergedBalanceAnchor)
             }
             // 3. Fixposten: re-point to the target account (or fall back to the default account)
             val linkedFixed = repository.getFixedItemsOnce().filter { it.accountId == account.id }
             linkedFixed.forEach { repository.upsertFixedItem(it.copy(accountId = targetAccount?.id)) }
-            // 4. Update PSD2 bank connection mapping & Trade Republic account mapping if linked to this local account
+            // 4. PSD2 bank connection mapping, Trade Republic and live capture settings
             val bankSnapshot = bankSync.onLocalAccountDeleted(account.id, targetAccount?.id)
-            if (bankSnapshot != null) refreshBankState()
-            val currentSettings = preferences.getSettingsOnce()
-            val prevTrAccId = currentSettings.tradeRepublicAccountId
-            val prevTrRefId = currentSettings.tradeRepublicReferenceAccountId
-            val prevLiveBankAccounts = currentSettings.liveCaptureBankAccounts
-            if (prevTrAccId == account.id) {
-                preferences.setTradeRepublicAccountId(targetAccount?.id)
-            }
-            if (prevTrRefId == account.id) {
-                preferences.setTradeRepublicReferenceAccountId(
-                    targetAccount?.id?.takeIf { it != (if (prevTrAccId == account.id) targetAccount.id else prevTrAccId) }
-                )
-            }
-            if (prevLiveBankAccounts.containsValue(account.id)) {
-                // Banks that booked onto the deleted account follow its bookings to the target account (or stop)
-                preferences.setLiveCaptureBankAccounts(
-                    prevLiveBankAccounts.mapNotNull { (bankId, accId) ->
-                        if (accId != account.id) bankId to accId else targetAccount?.id?.let { bankId to it }
-                    }.toMap()
-                )
-            }
+            if (bankSnapshot != null) bankStatus.refresh()
+            val settingsBefore = moveAccountSettings(account.id, targetAccount?.id)
             repository.deleteAccount(account)
 
             val label = if (targetAccount != null && linkedTxs.isNotEmpty()) {
@@ -172,19 +105,110 @@ interface AccountActions : ViewModelCore, BankConnectionActions {
             } else {
                 "Konto „${account.name}“ gelöscht"
             }
-            pushUndo(label) {
+            core.pushUndo(label) {
                 repository.upsertAccount(account)
-                targetSnapshot?.let { repository.upsertAccount(it) }
+                targetAccount?.let { repository.upsertAccount(it) }
                 linkedTxs.forEach { repository.upsertTransaction(it) }
                 linkedFixed.forEach { repository.upsertFixedItem(it) }
-                if (prevTrAccId == account.id) preferences.setTradeRepublicAccountId(prevTrAccId)
-                if (prevTrRefId == account.id) preferences.setTradeRepublicReferenceAccountId(prevTrRefId)
-                if (prevLiveBankAccounts.containsValue(account.id)) preferences.setLiveCaptureBankAccounts(prevLiveBankAccounts)
+                restoreAccountSettings(settingsBefore, account.id)
                 if (bankSnapshot != null) {
                     bankSync.restoreStateSnapshot(bankSnapshot)
-                    refreshBankState()
+                    bankStatus.refresh()
                 }
             }
+        }
+    }
+
+    /**
+     * With a real balance on either account, the merged account keeps the sum of both current balances (computed
+     * before the bookings move). Null if neither has one: then the starting balance moves instead.
+     */
+    private suspend fun mergedBalanceAnchor(account: AccountEntity, target: AccountEntity): Long? {
+        if (account.balanceAnchorCents == null && target.balanceAnchorCents == null) return null
+        return AccountBalanceCalculations.computeAccountBalances(
+            listOf(account, target),
+            repository.getAllTransactionsOnce(),
+            core.todayDateKey.value
+        ).sumOf { it.balanceCents }
+    }
+
+    /**
+     * Moves the bookings of the deleted account to the target. A transfer between both accounts would become a
+     * transfer to itself: a typed one is deleted, an imported one stays hidden so future CSV/PSD2 imports don't
+     * re-import the old transfer leg.
+     */
+    private suspend fun moveBookings(linkedTxs: List<TransactionEntity>, deletedId: Long, targetId: Long) {
+        for (tx in linkedTxs) {
+            val moved = tx.copy(
+                accountId = if (tx.accountId == deletedId) targetId else tx.accountId,
+                transferAccountId = if (tx.transferAccountId == deletedId) targetId else tx.transferAccountId
+            )
+            val becameSelfTransfer = tx.type == TransactionType.TRANSFER &&
+                moved.transferAccountId != null &&
+                moved.accountId == moved.transferAccountId
+            when {
+                !becameSelfTransfer -> repository.upsertTransaction(moved)
+                tx.externalHash.isNullOrBlank() -> repository.deleteTransaction(tx)
+                else -> repository.upsertTransaction(
+                    moved.copy(transferAccountId = null, isHidden = true, isTransferReviewed = true)
+                )
+            }
+        }
+    }
+
+    /** Moves the balance to the target so the total wealth doesn't change: as real balance or as starting balance. */
+    private suspend fun moveBalance(account: AccountEntity, target: AccountEntity, mergedBalanceAnchor: Long?) {
+        if (mergedBalanceAnchor != null) {
+            repository.upsertAccount(
+                target.copy(
+                    balanceAnchorCents = mergedBalanceAnchor,
+                    balanceAnchorDateKey = core.todayDateKey.value,
+                    balanceAnchorMillis = System.currentTimeMillis(),
+                    balanceAnchorSource = BalanceAnchorSource.MANUAL
+                )
+            )
+        } else if (account.initialBalanceCents != 0L) {
+            repository.upsertAccount(
+                target.copy(initialBalanceCents = target.initialBalanceCents + account.initialBalanceCents)
+            )
+        }
+    }
+
+    /**
+     * Trade Republic and live capture settings that pointed to the deleted account follow its bookings to the target
+     * (or are cleared). Returns the settings before, for [restoreAccountSettings].
+     */
+    private suspend fun moveAccountSettings(deletedId: Long, targetId: Long?): UserSettings {
+        val before = preferences.getSettingsOnce()
+        val trAccountId = before.tradeRepublicAccountId
+        if (trAccountId == deletedId) {
+            preferences.setTradeRepublicAccountId(targetId)
+        }
+        if (before.tradeRepublicReferenceAccountId == deletedId) {
+            // The reference account must not be the Trade Republic account itself
+            val trAccountAfter = if (trAccountId == deletedId) targetId else trAccountId
+            preferences.setTradeRepublicReferenceAccountId(targetId?.takeIf { it != trAccountAfter })
+        }
+        if (before.liveCaptureBankAccounts.containsValue(deletedId)) {
+            // Banks that booked onto the deleted account follow its bookings to the target account (or stop)
+            preferences.setLiveCaptureBankAccounts(
+                before.liveCaptureBankAccounts.mapNotNull { (bankId, accId) ->
+                    if (accId != deletedId) bankId to accId else targetId?.let { bankId to it }
+                }.toMap()
+            )
+        }
+        return before
+    }
+
+    private suspend fun restoreAccountSettings(before: UserSettings, deletedId: Long) {
+        if (before.tradeRepublicAccountId == deletedId) {
+            preferences.setTradeRepublicAccountId(before.tradeRepublicAccountId)
+        }
+        if (before.tradeRepublicReferenceAccountId == deletedId) {
+            preferences.setTradeRepublicReferenceAccountId(before.tradeRepublicReferenceAccountId)
+        }
+        if (before.liveCaptureBankAccounts.containsValue(deletedId)) {
+            preferences.setLiveCaptureBankAccounts(before.liveCaptureBankAccounts)
         }
     }
 }
