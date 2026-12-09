@@ -4,11 +4,11 @@ import kotlin.math.abs
 
 /**
  * Values of a single row: signed amount from amount or debit/credit columns, pending rows, PayPal currency
- * conversions, and the statement balance after the latest row. Layer 2 of [CsvBankImporter].
+ * conversions, and the statement balance after the latest row. Used by [CsvBankImporter.parseCsv].
  */
-sealed class CsvAmountParsing : CsvFormatDetection() {
+object CsvAmountParsing {
 
-    protected fun extractSignedCents(
+    internal fun extractSignedCents(
         cols: List<String>,
         amountCol: Int,
         debitCol: Int,
@@ -26,7 +26,7 @@ sealed class CsvAmountParsing : CsvFormatDetection() {
         return null
     }
 
-    protected fun looksLikeAmountCell(raw: String): Boolean {
+    internal fun looksLikeAmountCell(raw: String): Boolean {
         val t = raw.trim().replace("\"", "")
         if (t.isEmpty() || DateUtils.parseDateStringToYearMonthAndDay(t) != null) return false
         if (!t.contains(",") && !t.contains(".")) return false
@@ -43,11 +43,11 @@ sealed class CsvAmountParsing : CsvFormatDetection() {
             cols.getOrNull(dateCol).isNullOrBlank() && !cols.getOrNull(valueDateCol).isNullOrBlank()
     }
 
-    protected fun isPayPalCurrencyConversion(typeText: String): Boolean =
+    internal fun isPayPalCurrencyConversion(typeText: String): Boolean =
         typeText.contains("währungsumrechnung") || typeText.contains("currency conversion")
 
     /** Links the rows of one PayPal currency conversion: by transaction code, else by date and time. */
-    protected fun payPalConversionKey(cols: List<String>, codeCol: Int, dateCol: Int, timeCol: Int): String? {
+    internal fun payPalConversionKey(cols: List<String>, codeCol: Int, dateCol: Int, timeCol: Int): String? {
         cols.getOrNull(codeCol)?.trim()?.takeIf { it.isNotBlank() }?.let { return "code:$it" }
         val date = cols.getOrNull(dateCol)?.trim().orEmpty()
         val time = cols.getOrNull(timeCol)?.trim().orEmpty()
@@ -66,9 +66,9 @@ sealed class CsvAmountParsing : CsvFormatDetection() {
         dateCol: Int,
         slashMonthFirst: Boolean = false
     ): StatementBalance? {
-        val balanceCol = headers.indexOfFirst { isBalanceHeader(it) }
+        val balanceCol = headers.indexOfFirst { CsvFormatDetection.isBalanceHeader(it) }
         if (balanceCol < 0 || dateCol < 0) return null
-        val currencyCol = findCurrencyColumn(headers)
+        val currencyCol = CsvFormatDetection.findCurrencyColumn(headers)
         val rows = (dataStartIdx until records.size).mapNotNull { idx ->
             val cols = records[idx]
             if (currencyCol >= 0 && cols.getOrNull(currencyCol)?.trim()?.uppercase()?.let { it.isNotBlank() && it != "EUR" } == true) {

@@ -19,6 +19,7 @@ import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.repository.FinanceRepository
 import com.example.data.repository.ImportCommitter
 import com.example.domain.CsvBankImporter
+import com.example.domain.CsvLiveCaptureMatching
 import com.example.domain.DateUtils
 import com.example.domain.FinanceCalculator
 import kotlinx.coroutines.runBlocking
@@ -352,7 +353,7 @@ class BankNotificationTest {
             assertEquals(n26Id, booked.accountId)
             assertEquals(990L, booked.amountCents)
             assertEquals(TransactionType.EXPENSE, booked.type)
-            assertTrue(booked.externalHash!!.startsWith(CsvBankImporter.LIVE_CAPTURE_HASH_PREFIX))
+            assertTrue(booked.externalHash!!.startsWith(CsvLiveCaptureMatching.LIVE_CAPTURE_HASH_PREFIX))
 
             // The same notification re-posted by Android is not booked twice
             assertEquals(0, post("Du hast 9,90 € bei Netflix bezahlt", 1))

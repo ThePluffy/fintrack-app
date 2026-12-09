@@ -4,9 +4,9 @@ import com.example.data.model.MerchantRuleEntity
 
 /**
  * Learned merchant rules: whole-word pattern matching, compiled rules in priority order and the rule display name.
- * Used by the import, "Regeln anwenden" and the rule dialog. Layer 3 of [CsvBankImporter].
+ * Used by the import, "Regeln anwenden" and the rule dialog. Part of the CSV import, see [CsvBankImporter].
  */
-sealed class CsvMerchantRuleMatching : CsvAmountParsing() {
+object CsvMerchantRuleMatching {
 
     private val technicalPurposeTokensRegex = Regex(
         "(?i)(?<![\\p{L}\\p{N}])(" +
@@ -59,13 +59,13 @@ sealed class CsvMerchantRuleMatching : CsvAmountParsing() {
             )
         }
 
-    protected fun findRuleInMerchant(
+    internal fun findRuleInMerchant(
         compiledRules: List<Pair<MerchantRuleEntity, Regex>>,
         merchantName: String
     ): MerchantRuleEntity? =
         compiledRules.firstOrNull { (_, regex) -> regex.containsMatchIn(merchantName) }?.first
 
-    protected fun findRuleInPurpose(
+    internal fun findRuleInPurpose(
         compiledRules: List<Pair<MerchantRuleEntity, Regex>>,
         rawPurpose: String
     ): MerchantRuleEntity? {

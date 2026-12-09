@@ -13,9 +13,9 @@ import com.example.data.model.TransactionType
 
 /**
  * After parsing: user edits in the import preview, turning a preview row into a stored booking, and applying a
- * merchant rule to an existing booking. Layer 8 of [CsvBankImporter].
+ * merchant rule to an existing booking. Part of the CSV import, see [CsvBankImporter].
  */
-sealed class CsvPreviewEditing : CsvLiveCaptureMatching() {
+object CsvPreviewEditing {
 
     fun toTransactionEntity(
         item: ImportPreviewItem,
@@ -96,7 +96,7 @@ sealed class CsvPreviewEditing : CsvLiveCaptureMatching() {
         val newType = tx.type
         val ruleFixed = rule.linkedFixedItemId?.let { fixedMap[it] }
         val fixedCompatible = ruleFixed != null &&
-            (tx.fixedItemId == ruleFixed.id || isPlausibleFixedAmount(ruleFixed, tx.amountCents)) && (
+            (tx.fixedItemId == ruleFixed.id || CsvFixedItemMatching.isPlausibleFixedAmount(ruleFixed, tx.amountCents)) && (
             (newType == TransactionType.EXPENSE && ruleFixed.type == FixedItemType.EXPENSE) ||
                 (newType == TransactionType.INCOME && ruleFixed.type == FixedItemType.INCOME)
             )
@@ -115,7 +115,7 @@ sealed class CsvPreviewEditing : CsvLiveCaptureMatching() {
         // purpose must not turn "Hausverwaltung Müller" into "Miete".
         val override = rule.displayNameOverride.trim()
         val canRename = override.isNotBlank() && (
-            containsWholeWordPattern(tx.merchantName, rule.pattern) ||
+            CsvMerchantRuleMatching.containsWholeWordPattern(tx.merchantName, rule.pattern) ||
                 MerchantNameExtractor.isGenericTechnicalLabel(tx.merchantName) ||
                 override.contains(tx.merchantName.trim(), ignoreCase = true) ||
                 tx.merchantName.contains(override, ignoreCase = true)
@@ -242,7 +242,7 @@ sealed class CsvPreviewEditing : CsvLiveCaptureMatching() {
                     refundTargetYearMonth
                 } else null
                 val replacedAuto = if (finalFixedId != null && !item.isDuplicate) {
-                    findMatchingAutoFixedPlaceholder(
+                    CsvFixedItemMatching.findMatchingAutoFixedPlaceholder(
                         existingTransactions = existingTransactions,
                         fixedItemId = finalFixedId,
                         yearMonth = item.yearMonth,

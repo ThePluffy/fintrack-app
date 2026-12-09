@@ -13,6 +13,9 @@ import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.domain.BankCsvFormat
 import com.example.domain.CsvBankImporter
+import com.example.domain.CsvDuplicateDetection
+import com.example.domain.CsvMerchantRuleMatching
+import com.example.domain.CsvPreviewEditing
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.FinanceCalculator
@@ -439,12 +442,12 @@ class BugfixRegressionTest {
         )
 
         // Same hash: removed without asking. Same content from two runs: only offered to the user (Rückfrage)
-        val toRemove = CsvBankImporter.findDuplicateTransactionsToRemove(txs).map { it.id }.toSet()
+        val toRemove = CsvDuplicateDetection.findDuplicateTransactionsToRemove(txs).map { it.id }.toSet()
         assertEquals(setOf(1L), toRemove)
-        val scan = CsvBankImporter.findDuplicates(txs)
+        val scan = CsvDuplicateDetection.findDuplicates(txs)
         assertEquals(listOf(3L to 4L), scan.possible.map { it.duplicate.id to it.keeper.id })
         // "Beide behalten" is remembered per pair
-        assertTrue(CsvBankImporter.findDuplicates(txs, setOf(scan.possible.single().key)).possible.isEmpty())
+        assertTrue(CsvDuplicateDetection.findDuplicates(txs, setOf(scan.possible.single().key)).possible.isEmpty())
     }
 
     @Test
@@ -511,7 +514,7 @@ class BugfixRegressionTest {
 
         // Whole-word known-brand matching: "Vivaldi Eisdiele" stays "Vivaldi Eisdiele" (not "ALDI")
         assertEquals("Vivaldi Eisdiele", parsed.items[5].merchantName)
-        assertFalse(CsvBankImporter.matchesMerchantRule("Bäckerei Schmidt", "Bäckerei Schmidt · card_transaction", actionRule))
+        assertFalse(CsvMerchantRuleMatching.matchesMerchantRule("Bäckerei Schmidt", "Bäckerei Schmidt · card_transaction", actionRule))
     }
 
     @Test
@@ -761,13 +764,13 @@ class BugfixRegressionTest {
             isCategoryManual = true
         )
 
-        val afterRuleOnRegular = CsvBankImporter.applyMerchantRuleToTransaction(
+        val afterRuleOnRegular = CsvPreviewEditing.applyMerchantRuleToTransaction(
             tx = ruleManagedTx,
             rule = updatedRule,
             catMap = catMap,
             fixedMap = emptyMap()
         )
-        val afterRuleOnManual = CsvBankImporter.applyMerchantRuleToTransaction(
+        val afterRuleOnManual = CsvPreviewEditing.applyMerchantRuleToTransaction(
             tx = manuallyCategorizedTx,
             rule = updatedRule,
             catMap = catMap,
@@ -798,7 +801,7 @@ class BugfixRegressionTest {
             existingTransactions = emptyList(),
             existingHashes = emptySet()
         )
-        val (afterSingleEdit, _) = CsvBankImporter.updatePreviewItemDetails(
+        val (afterSingleEdit, _) = CsvPreviewEditing.updatePreviewItemDetails(
             items = parsed.items,
             itemId = parsed.items[1].id,
             newMerchantName = "Amazon",
@@ -810,7 +813,7 @@ class BugfixRegressionTest {
         assertEquals(shopping.id, afterSingleEdit[0].categoryId)
         assertTrue(afterSingleEdit[1].isCategoryManual)
         assertEquals(gifts.id, afterSingleEdit[1].categoryId)
-        assertTrue(CsvBankImporter.toTransactionEntity(afterSingleEdit[1]).isCategoryManual)
+        assertTrue(CsvPreviewEditing.toTransactionEntity(afterSingleEdit[1]).isCategoryManual)
     }
 
     @Test

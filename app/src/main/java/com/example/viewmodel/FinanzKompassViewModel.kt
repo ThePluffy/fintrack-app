@@ -32,7 +32,8 @@ import com.example.data.prefs.UserSettings
 import com.example.data.repository.FinanceRepository
 import com.example.data.repository.ImportCommitter
 import com.example.domain.ContractDeadlines
-import com.example.domain.CsvBankImporter
+import com.example.domain.CsvDuplicateDetection
+import com.example.domain.CsvLiveCaptureMatching
 import com.example.domain.DateUtils
 import com.example.domain.FinanceCalculator
 import com.example.domain.IouMatcher
@@ -393,7 +394,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             payPalReleasesToReview = PayPalTransferMatcher.findReleasedReservations(core.accounts, visibleTransactions),
             hiddenTransfersToReview = OwnTransferMatcher.analyze(core.accounts, sec.transactions).hidden,
             payPalDebitsToReview = payPalDebitsToReview,
-            possibleDuplicates = CsvBankImporter.findDuplicates(visibleTransactions, meta.settings.keptDuplicatePairs).possible,
+            possibleDuplicates = CsvDuplicateDetection.findDuplicates(visibleTransactions, meta.settings.keptDuplicatePairs).possible,
             merchantRules = sec.rules,
             savingsGoals = sec.goals,
             insuranceChecks = sec.insurances,
@@ -463,7 +464,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         val referenced = transactions.mapNotNull { it.linkedRefundTxId }.toSet() +
             transactions.mapNotNull { it.costOfIncomeTxId } +
             shares.map { it.expenseTransactionId } + shares.mapNotNull { it.settledByTransactionId }
-        val merges = CsvBankImporter.findStoredLiveCaptureDuplicates(transactions, referenced)
+        val merges = CsvLiveCaptureMatching.findStoredLiveCaptureDuplicates(transactions, referenced)
         merges.forEach { merge ->
             repository.upsertTransaction(merge.merged)
             repository.deleteTransactionById(merge.bankRow.id)

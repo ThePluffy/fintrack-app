@@ -6,7 +6,7 @@ import com.example.data.model.InsuranceStatus
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.domain.ContractDeadlines
-import com.example.domain.CsvBankImporter
+import com.example.domain.CsvFixedItemMatching
 import com.example.domain.DateUtils
 import com.example.domain.FinanceCalculator
 import com.example.domain.IndividualTariff
@@ -193,7 +193,7 @@ interface FixedItemActions : ViewModelCore, TransactionHelpers {
 
     /** Links bookings that were stored before the Fixposten existed. Returns the previous state for undo. */
     suspend fun linkExistingBookings(fixed: FixedItemEntity): List<TransactionEntity> {
-        val matches = CsvBankImporter.findBookingsForNewFixedItem(fixed, repository.getAllTransactionsOnce())
+        val matches = CsvFixedItemMatching.findBookingsForNewFixedItem(fixed, repository.getAllTransactionsOnce())
         matches.forEach { tx ->
             val (mode, count) = resolveAllocationForFixedItem(
                 fixed, tx.allocationMode, tx.spreadMonthsCount

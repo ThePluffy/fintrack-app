@@ -10,6 +10,8 @@ import com.example.data.model.TransactionType
 import com.example.data.model.isTransferCounterpart
 import com.example.domain.BackupSerializer
 import com.example.domain.CsvBankImporter
+import com.example.domain.CsvDuplicateDetection
+import com.example.domain.CsvPreviewEditing
 import com.example.domain.FinanceCalculator
 import com.example.domain.FullBackupPayload
 import com.example.domain.IndividualTariff
@@ -106,7 +108,7 @@ class NamesTransfersTariffTest {
         assertEquals("HIT", item.merchantName)
         assertEquals(10L, item.categoryId)
 
-        val stored = CsvBankImporter.toTransactionEntity(item).copy(id = 5, merchantName = "HIT 042 Musterstadt-Nord")
+        val stored = CsvPreviewEditing.toTransactionEntity(item).copy(id = 5, merchantName = "HIT 042 Musterstadt-Nord")
         assertTrue(parse(listOf(stored)).items.single().isDuplicate)
         assertTrue("other hash, same content", parse(listOf(stored.copy(externalHash = "old"))).items.single().isDuplicate)
     }
@@ -191,7 +193,7 @@ class NamesTransfersTariffTest {
     fun `importing the statement again recognizes both sides of a transfer`() {
         val (out, incoming) = OwnTransferMatcher.toTransfers(OwnTransferMatcher.TransferPair(sent, received))
         assertTrue(incoming.isTransferCounterpart)
-        fun duplicate(existing: TransactionEntity, signed: Long, type: String) = CsvBankImporter.findMatchingExistingDuplicate(
+        fun duplicate(existing: TransactionEntity, signed: Long, type: String) = CsvDuplicateDetection.findMatchingExistingDuplicate(
             existingTransactions = listOf(existing), consumedExistingIds = emptySet(), accountId = existing.accountId,
             dateKey = existing.dateKey, amountCents = existing.amountCents, signedCents = signed,
             candidateMerchant = "Erika Muster", candidatePurpose = existing.rawPurpose, candidateType = type

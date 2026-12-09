@@ -13,11 +13,11 @@ private const val MAX_FIXED_AMOUNT_FACTOR = 3L
 
 /**
  * Linking imported rows to Fixposten: plausible amounts, the best matching Fixposten, the auto-generated
- * placeholder a row replaces, and stored bookings of a newly created Fixposten. Layer 5 of [CsvBankImporter].
+ * placeholder a row replaces, and stored bookings of a newly created Fixposten. Part of the CSV import, see [CsvBankImporter].
  */
-sealed class CsvFixedItemMatching : CsvCashAndManualMatching() {
+object CsvFixedItemMatching {
 
-    fun findMatchingAutoFixedPlaceholder(
+    internal fun findMatchingAutoFixedPlaceholder(
         existingTransactions: List<TransactionEntity>,
         fixedItemId: Long?,
         yearMonth: String,
@@ -55,9 +55,9 @@ sealed class CsvFixedItemMatching : CsvCashAndManualMatching() {
         fun matchesName(tx: TransactionEntity): Boolean {
             val merchant = tx.merchantName.trim()
             return names.any { name ->
-                containsWholeWordPattern(merchant, name) ||
-                    containsWholeWordPattern(tx.rawPurpose, name) ||
-                    (merchant.length >= 5 && containsWholeWordPattern(name, merchant))
+                CsvMerchantRuleMatching.containsWholeWordPattern(merchant, name) ||
+                    CsvMerchantRuleMatching.containsWholeWordPattern(tx.rawPurpose, name) ||
+                    (merchant.length >= 5 && CsvMerchantRuleMatching.containsWholeWordPattern(name, merchant))
             }
         }
         val matches = transactions.filter { tx ->
@@ -72,7 +72,7 @@ sealed class CsvFixedItemMatching : CsvCashAndManualMatching() {
             .map { sameMonth -> sameMonth.minBy { abs(it.amountCents - fixed.amountCents) } }
     }
 
-    protected fun findBestFixedItemMatch(
+    internal fun findBestFixedItemMatch(
         txType: String,
         merchantName: String,
         rawPurpose: String,

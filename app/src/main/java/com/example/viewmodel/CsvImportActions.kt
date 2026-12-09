@@ -7,6 +7,7 @@ import com.example.bank.BankState
 import com.example.bank.BankSyncManager
 import com.example.bank.FirstImport
 import com.example.data.model.AccountEntity
+import com.example.domain.CsvPreviewEditing
 import com.example.domain.StatementBalance
 import com.example.data.model.BalanceAnchorSource
 import com.example.data.model.CategoryEntity
@@ -405,7 +406,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
         _aiState.update { st ->
             val current = st.csvPreview ?: return@update st
             val clickedItem = current.items.firstOrNull { it.id == itemId } ?: return@update st
-            val (updated, affectedCount) = CsvBankImporter.applyCategoryToMerchant(
+            val (updated, affectedCount) = CsvPreviewEditing.applyCategoryToMerchant(
                 items = current.items,
                 clickedItemId = itemId,
                 categoryId = categoryId
@@ -438,7 +439,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
         val allFixedItems = state.fixedIncomeItems + state.fixedExpenseItems
         _aiState.update { st ->
             val current = st.csvPreview ?: return@update st
-            val (updated, affectedCount) = CsvBankImporter.updatePreviewItemDetails(
+            val (updated, affectedCount) = CsvPreviewEditing.updatePreviewItemDetails(
                 items = current.items,
                 itemId = itemId,
                 newMerchantName = newMerchantName,

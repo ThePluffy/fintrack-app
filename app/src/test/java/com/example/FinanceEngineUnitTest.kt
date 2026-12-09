@@ -15,6 +15,8 @@ import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.domain.BackupSerializer
 import com.example.domain.CsvBankImporter
+import com.example.domain.CsvMerchantRuleMatching
+import com.example.domain.CsvPreviewEditing
 import com.example.domain.DateUtils
 import com.example.domain.FinanceCalculator
 import com.example.domain.MerchantNameExtractor
@@ -64,7 +66,7 @@ class FinanceEngineUnitTest {
         assertEquals(TransactionType.EXPENSE, parsed.items[0].type)
         assertEquals(TransactionType.EXPENSE, parsed.items[1].type)
 
-        val entities = parsed.items.map { CsvBankImporter.toTransactionEntity(it) }
+        val entities = parsed.items.map { CsvPreviewEditing.toTransactionEntity(it) }
         val balances = FinanceCalculator.computeAccountBalances(listOf(commerzbank, paypal), entities)
         assertEquals(100_000L - 4_990L - 5_000L, balances.first { it.account.id == 1L }.balanceCents)
 
@@ -288,7 +290,7 @@ class FinanceEngineUnitTest {
             type = TransactionType.EXPENSE, yearMonth = "2026-03", dayOfMonth = 9, dateKey = 20260309,
             accountId = 2, categoryId = 5
         )
-        val allTxs = listOf(kinoExpense) + parsed.items.map { CsvBankImporter.toTransactionEntity(it) }
+        val allTxs = listOf(kinoExpense) + parsed.items.map { CsvPreviewEditing.toTransactionEntity(it) }
         val progress = FinanceCalculator.computeBudgetProgressList(
             budgets = listOf(budget),
             categories = listOf(freizeit),
@@ -474,7 +476,7 @@ class FinanceEngineUnitTest {
         assertEquals(4, parsed.items.size)
 
         val firstCoffeeId = parsed.items[0].id
-        val (updated, count) = CsvBankImporter.applyCategoryToMerchant(parsed.items, firstCoffeeId, food.id)
+        val (updated, count) = CsvPreviewEditing.applyCategoryToMerchant(parsed.items, firstCoffeeId, food.id)
 
         assertEquals(3, count)
         // All 3 bookings of the same merchant now have categoryId == food.id and needsCategoryReview == false
@@ -496,9 +498,9 @@ class FinanceEngineUnitTest {
             displayNameOverride = "Deichmann",
             categoryId = 2L
         )
-        assertTrue(CsvBankImporter.matchesMerchantRule("Deichmann", "Kartenzahlung", rule))
-        assertTrue(CsvBankImporter.matchesMerchantRule("Unbekannt", "SEPA DEICHMANN SE FILIALE 42", rule))
-        assertFalse(CsvBankImporter.matchesMerchantRule("REWE", "SEPA REWE MARKT", rule))
+        assertTrue(CsvMerchantRuleMatching.matchesMerchantRule("Deichmann", "Kartenzahlung", rule))
+        assertTrue(CsvMerchantRuleMatching.matchesMerchantRule("Unbekannt", "SEPA DEICHMANN SE FILIALE 42", rule))
+        assertFalse(CsvMerchantRuleMatching.matchesMerchantRule("REWE", "SEPA REWE MARKT", rule))
     }
 
     @Test
@@ -563,7 +565,7 @@ class FinanceEngineUnitTest {
         assertTrue(parsed.items[3].hasGenericMerchantName)
 
         // Assigning category to row 2 must NOT blindly bulk-update unrelated generic row 3!
-        val (afterCat, affectedCount) = CsvBankImporter.applyCategoryToMerchant(parsed.items, parsed.items[2].id, food.id)
+        val (afterCat, affectedCount) = CsvPreviewEditing.applyCategoryToMerchant(parsed.items, parsed.items[2].id, food.id)
         assertEquals(1, affectedCount)
         assertEquals(food.id, afterCat[2].categoryId)
         assertTrue(afterCat[3].categoryId == null)
@@ -582,7 +584,7 @@ class FinanceEngineUnitTest {
         assertEquals(zinsen.id, parsed.items[6].categoryId)
 
         // Interactive edit of row 2 gives it a real merchant name and clears hasGenericMerchantName
-        val (edited, editCount) = CsvBankImporter.updatePreviewItemDetails(
+        val (edited, editCount) = CsvPreviewEditing.updatePreviewItemDetails(
             items = parsed.items,
             itemId = parsed.items[2].id,
             newMerchantName = "Kiosk Bahnhof",
@@ -757,7 +759,7 @@ class FinanceEngineUnitTest {
             existingTransactions = emptyList(),
             existingHashes = emptySet()
         )
-        val importedTx = CsvBankImporter.toTransactionEntity(parsed.items.single(), categories)
+        val importedTx = CsvPreviewEditing.toTransactionEntity(parsed.items.single(), categories)
         assertEquals(IncomeAllocationScope.ANNUAL, importedTx.incomeAllocationScope)
 
         val salary = FixedItemEntity(id = 1, title = "Gehalt", amountCents = 200_000L, type = FixedItemType.INCOME)
@@ -1051,7 +1053,7 @@ class FinanceEngineUnitTest {
         assertEquals(40L, parsed.items[2].categoryId)
 
         // Verify toTransactionEntity persists fixedItemId, linkedRefundTxId & refundTargetYearMonth
-        val salaryEntity = CsvBankImporter.toTransactionEntity(
+        val salaryEntity = CsvPreviewEditing.toTransactionEntity(
             parsed.items[0],
             categories = listOf(incomeCat, aboCat, shoppingCat),
             fixedItems = listOf(salaryFix, netflixFix)
@@ -1059,7 +1061,7 @@ class FinanceEngineUnitTest {
         assertEquals(10L, salaryEntity.fixedItemId)
         assertEquals(28, salaryEntity.dayOfMonth)
 
-        val refundEntity = CsvBankImporter.toTransactionEntity(
+        val refundEntity = CsvPreviewEditing.toTransactionEntity(
             parsed.items[2].copy(refundTargetYearMonth = "2026-02"),
             categories = listOf(incomeCat, aboCat, shoppingCat),
             fixedItems = listOf(salaryFix, netflixFix)

@@ -18,7 +18,9 @@ import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.repository.FinanceRepository
+import com.example.domain.CsvAmountParsing
 import com.example.domain.CsvBankImporter
+import com.example.domain.CsvDuplicateDetection
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.FinanceCalculator
@@ -390,7 +392,7 @@ class AuditSuggestionsTest {
             )
         )
 
-        val scan = CsvBankImporter.findDuplicates(repo.getAllTransactionsOnce())
+        val scan = CsvDuplicateDetection.findDuplicates(repo.getAllTransactionsOnce())
         assertTrue("same hash only counts as certain", scan.certain.isEmpty())
         assertEquals(1, scan.possible.size)
         val pair = scan.possible.single()
@@ -402,7 +404,7 @@ class AuditSuggestionsTest {
         // "Beide behalten": the pair is not offered again, the booking stays
         vm.resolvePossibleDuplicatesNow(setOf(pair.duplicate.id), remove = false)
         assertTrue(vm.preferences.getSettingsOnce().keptDuplicatePairs.contains(pair.key))
-        assertTrue(CsvBankImporter.findDuplicates(repo.getAllTransactionsOnce(), vm.preferences.getSettingsOnce().keptDuplicatePairs).possible.isEmpty())
+        assertTrue(CsvDuplicateDetection.findDuplicates(repo.getAllTransactionsOnce(), vm.preferences.getSettingsOnce().keptDuplicatePairs).possible.isEmpty())
         assertEquals(3, repo.getAllTransactionsOnce().size)
 
         // "Doppelt – löschen": the repeated booking goes, the refund now points at the kept twin
@@ -441,7 +443,7 @@ class AuditSuggestionsTest {
             assertEquals(2, stored.size)
             // Stored at different moments, the two are offered to the user as a possible duplicate
             val spread = listOf(stored[0], stored[1].copy(createdAt = stored[0].createdAt + 60_000L))
-            assertEquals(1, CsvBankImporter.findDuplicates(spread).possible.size)
+            assertEquals(1, CsvDuplicateDetection.findDuplicates(spread).possible.size)
         } finally {
             preferences.clearAll()
             db.close()
@@ -482,8 +484,8 @@ class AuditSuggestionsTest {
         assertEquals(listOf("REWE"), parsed.items.map { it.merchantName.uppercase().substringBefore(" ") })
         assertEquals(2, parsed.pendingRowsCount)
         assertEquals(1, parsed.unreadableRowsCount)
-        assertTrue(CsvBankImporter.isPendingRow(listOf("", "05.12.2026", "", "X", "-1"), 2, -1, 0, 1))
-        assertFalse(CsvBankImporter.isPendingRow(listOf("04.12.2026", "05.12.2026", "Gebucht", "X", "-1"), 2, -1, 0, 1))
+        assertTrue(CsvAmountParsing.isPendingRow(listOf("", "05.12.2026", "", "X", "-1"), 2, -1, 0, 1))
+        assertFalse(CsvAmountParsing.isPendingRow(listOf("04.12.2026", "05.12.2026", "Gebucht", "X", "-1"), 2, -1, 0, 1))
     }
 
     @Test

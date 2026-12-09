@@ -3,21 +3,31 @@ package com.example.domain
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.model.isTransferCounterpart
-import com.example.domain.CsvBankImporter.DuplicatePair
-import com.example.domain.CsvBankImporter.DuplicateScan
-import com.example.domain.CsvBankImporter.LIVE_CAPTURE_HASH_PREFIX
 import java.security.MessageDigest
 import kotlin.math.abs
 
 /**
  * Duplicate detection: row hashes, whether two bookings have the same content, matching a row to an already
- * imported booking, and scanning stored bookings for duplicates. Layer 6 of [CsvBankImporter].
+ * imported booking, and scanning stored bookings for duplicates. Part of the CSV import, see [CsvBankImporter].
  */
-sealed class CsvDuplicateDetection : CsvFixedItemMatching() {
+object CsvDuplicateDetection {
+
+    /** [duplicate] repeats [keeper]: deleting it keeps the better categorized booking. */
+    data class DuplicatePair(val keeper: TransactionEntity, val duplicate: TransactionEntity) {
+        /** Stable key of the pair for "Beide behalten" (independent of which side is the keeper). */
+        val key: String get() = listOf(keeper.id, duplicate.id).sorted().joinToString("|")
+    }
+
+    /**
+     * [certain]: the same bank booking stored twice (same `externalHash`) – safe to remove.
+     * [possible]: same account, day, amount and content from two separate import runs – may as well be two real
+     * purchases (two coffees at the same bakery), so only the user decides.
+     */
+    data class DuplicateScan(val certain: List<DuplicatePair>, val possible: List<DuplicatePair>)
 
     private val duplicateCleanupRegex = Regex("[^a-z0-9äöüß]+")
 
-    protected fun sha256Short(input: String): String {
+    internal fun sha256Short(input: String): String {
         val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
         return bytes.take(10).joinToString("") { "%02x".format(it) }
     }
@@ -26,10 +36,10 @@ sealed class CsvDuplicateDetection : CsvFixedItemMatching() {
         text.lowercase().replace(duplicateCleanupRegex, " ").trim()
 
     /** The receiving side of a transfer is an incoming booking for the bank. */
-    protected fun duplicateTypeOf(tx: TransactionEntity): String =
+    internal fun duplicateTypeOf(tx: TransactionEntity): String =
         if (tx.isTransferCounterpart) TransactionType.INCOME else tx.type
 
-    protected fun isDirectionCompatibleForDuplicate(
+    internal fun isDirectionCompatibleForDuplicate(
         existingType: String,
         candidateType: String,
         signedCents: Long? = null
@@ -58,15 +68,15 @@ sealed class CsvDuplicateDetection : CsvFixedItemMatching() {
         if (isInterest && MerchantNameExtractor.isInterestText("$existingMerchant $existingPurpose")) {
             return true
         }
-        val existingCash = isBankCashDeposit(existingMerchant, existingPurpose, isCommerzbank = false, txType = TransactionType.INCOME)
-        val candCash = isBankCashDeposit(candidateMerchant, candidatePurpose, isCommerzbank = false, txType = TransactionType.INCOME)
+        val existingCash = CsvCashAndManualMatching.isBankCashDeposit(existingMerchant, existingPurpose, isCommerzbank = false, txType = TransactionType.INCOME)
+        val candCash = CsvCashAndManualMatching.isBankCashDeposit(candidateMerchant, candidatePurpose, isCommerzbank = false, txType = TransactionType.INCOME)
         if (existingCash && candCash) {
             return true
         }
-        val existingAtm = isBankCashWithdrawal(existingMerchant, existingPurpose, isCommerzbank = true, signedCents = -100L) ||
+        val existingAtm = CsvCashAndManualMatching.isBankCashWithdrawal(existingMerchant, existingPurpose, isCommerzbank = true, signedCents = -100L) ||
             existingMerchant.equals("Geld abheben", ignoreCase = true) ||
             existingMerchant.equals("Bargeldauszahlung", ignoreCase = true)
-        val candAtm = isBankCashWithdrawal(candidateMerchant, candidatePurpose, isCommerzbank = true, signedCents = -100L) ||
+        val candAtm = CsvCashAndManualMatching.isBankCashWithdrawal(candidateMerchant, candidatePurpose, isCommerzbank = true, signedCents = -100L) ||
             candidateMerchant.equals("Geld abheben", ignoreCase = true) ||
             candidateMerchant.equals("Bargeldauszahlung", ignoreCase = true)
         if (existingAtm && candAtm) {
@@ -121,7 +131,7 @@ sealed class CsvDuplicateDetection : CsvFixedItemMatching() {
             // Same window as findLiveCaptureMatch: the bank books a live-captured purchase from one day before to
             // four days after the push, never earlier (a row from days before is another purchase)
             val dateMatches = tx.dateKey == dateKey || (
-                tx.externalHash?.startsWith(LIVE_CAPTURE_HASH_PREFIX) == true &&
+                tx.externalHash?.startsWith(CsvLiveCaptureMatching.LIVE_CAPTURE_HASH_PREFIX) == true &&
                     DateUtils.daysBetweenDateKeys(tx.dateKey, dateKey) in -1..4
                 )
             tx.id !in consumedExistingIds &&

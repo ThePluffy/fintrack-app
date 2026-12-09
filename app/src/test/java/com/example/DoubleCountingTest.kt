@@ -20,6 +20,8 @@ import com.example.data.model.isProratedFixedShare
 import com.example.data.repository.FinanceRepository
 import com.example.domain.BackupSerializer
 import com.example.domain.CsvBankImporter
+import com.example.domain.CsvFixedItemMatching
+import com.example.domain.CsvPreviewEditing
 import com.example.domain.DateUtils
 import com.example.domain.FinanceCalculator
 import com.example.domain.FullBackupPayload
@@ -208,7 +210,7 @@ class DoubleCountingTest {
             csvContent = csv, targetAccount = bank, allAccounts = accounts, categories = emptyList(), rules = emptyList(),
             existingTransactions = existing, existingHashes = existing.mapNotNull { it.externalHash }.toSet()
         ).items.single()
-        val stored = CsvBankImporter.toTransactionEntity(import(emptyList()))
+        val stored = CsvPreviewEditing.toTransactionEntity(import(emptyList()))
             .copy(id = 1, type = TransactionType.TRANSFER, transferAccountId = 3)
         assertTrue(import(listOf(stored)).isDuplicate)
         assertTrue(import(listOf(stored.copy(externalHash = "anderes Format"))).isDuplicate)
@@ -235,7 +237,7 @@ class DoubleCountingTest {
 
     @Test
     fun `rule links a Fixposten only for plausible amounts`() {
-        fun apply(t: TransactionEntity) = CsvBankImporter.applyMerchantRuleToTransaction(
+        fun apply(t: TransactionEntity) = CsvPreviewEditing.applyMerchantRuleToTransaction(
             t, shareRule, mapOf(1L to study), mapOf(8L to youtube)
         ).fixedItemId
         val small = tx(1, 20261022, 143, name = "Max Beispiel")
@@ -255,9 +257,9 @@ class DoubleCountingTest {
     @Test
     fun `plausible amounts allow price changes and monthly payments of annual items`() {
         val inspection = FixedItemEntity(id = 5, title = "Inspektion", amountCents = 24_200, interval = BillingInterval.ANNUAL)
-        assertTrue(CsvBankImporter.isPlausibleFixedAmount(inspection, 59_579))
-        assertTrue(CsvBankImporter.isPlausibleFixedAmount(inspection, 2_017))
-        assertFalse(CsvBankImporter.isPlausibleFixedAmount(inspection, 100_000))
+        assertTrue(CsvFixedItemMatching.isPlausibleFixedAmount(inspection, 59_579))
+        assertTrue(CsvFixedItemMatching.isPlausibleFixedAmount(inspection, 2_017))
+        assertFalse(CsvFixedItemMatching.isPlausibleFixedAmount(inspection, 100_000))
     }
 
     @Test
@@ -275,10 +277,10 @@ class DoubleCountingTest {
             tx(8, 20261101, 50_000, name = "Autohaus", purpose = "Vermietung"),
             booking(9, 20261101, 50_000).copy(type = TransactionType.INCOME)
         )
-        assertEquals(setOf(2L, 4L), CsvBankImporter.findBookingsForNewFixedItem(rent, txs).map { it.id }.toSet())
+        assertEquals(setOf(2L, 4L), CsvFixedItemMatching.findBookingsForNewFixedItem(rent, txs).map { it.id }.toSet())
 
         val annual = rent.copy(interval = BillingInterval.ANNUAL)
-        assertEquals(listOf(4L), CsvBankImporter.findBookingsForNewFixedItem(annual, txs).map { it.id })
+        assertEquals(listOf(4L), CsvFixedItemMatching.findBookingsForNewFixedItem(annual, txs).map { it.id })
     }
 
     @Test

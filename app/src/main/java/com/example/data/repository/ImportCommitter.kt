@@ -12,6 +12,9 @@ import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.domain.CashDepositMatcher
 import com.example.domain.CsvBankImporter
+import com.example.domain.CsvDuplicateDetection
+import com.example.domain.CsvLiveCaptureMatching
+import com.example.domain.CsvPreviewEditing
 import com.example.domain.CurrencyUtils
 import com.example.domain.FinanceCalculator
 import com.example.domain.ImportPreviewItem
@@ -83,10 +86,10 @@ class ImportCommitter(private val repository: FinanceRepository) {
         val snapshots = mutableListOf<TransactionEntity>()
         for (item in upgrades) {
             val live = byId[item.upgradesLiveTxId] ?: continue
-            if (live.externalHash?.startsWith(CsvBankImporter.LIVE_CAPTURE_HASH_PREFIX) != true) continue
+            if (live.externalHash?.startsWith(CsvLiveCaptureMatching.LIVE_CAPTURE_HASH_PREFIX) != true) continue
             if (!hashes.add(item.externalHash)) continue
             snapshots.add(live)
-            repository.upsertTransaction(CsvBankImporter.upgradedLiveCapture(live, item))
+            repository.upsertTransaction(CsvLiveCaptureMatching.upgradedLiveCapture(live, item))
         }
         return snapshots
     }
@@ -132,9 +135,9 @@ class ImportCommitter(private val repository: FinanceRepository) {
                 val isOutgoing = item.type == TransactionType.EXPENSE ||
                     (item.type == TransactionType.TRANSFER && item.transferAccountId != null)
                 val signedCents = if (isOutgoing) -item.amountCents else item.amountCents
-                val contentDup = CsvBankImporter.findMatchingExistingDuplicate(
+                val contentDup = CsvDuplicateDetection.findMatchingExistingDuplicate(
                     existingTransactions = if (!skipLiveContentDuplicates) existingTransactions
-                    else existingTransactions.filterNot { it.externalHash?.startsWith(CsvBankImporter.LIVE_CAPTURE_HASH_PREFIX) == true },
+                    else existingTransactions.filterNot { it.externalHash?.startsWith(CsvLiveCaptureMatching.LIVE_CAPTURE_HASH_PREFIX) == true },
                     consumedExistingIds = consumedExistingIds,
                     accountId = item.accountId,
                     dateKey = item.dateKey,
@@ -415,7 +418,7 @@ class ImportCommitter(private val repository: FinanceRepository) {
             insertedIds.addAll(repository.insertTransactions(directCounterpartEntities))
         }
         if (firstPassItems.isNotEmpty()) {
-            val entities = firstPassItems.map { CsvBankImporter.toTransactionEntity(it, allCategories, allFixedItems) }
+            val entities = firstPassItems.map { CsvPreviewEditing.toTransactionEntity(it, allCategories, allFixedItems) }
             val ids = repository.insertTransactions(entities)
             insertedIds.addAll(ids)
             firstPassItems.zip(ids).forEach { (item, id) ->
@@ -430,7 +433,7 @@ class ImportCommitter(private val repository: FinanceRepository) {
         if (deferredRefundItems.isNotEmpty()) {
             val refundEntities = deferredRefundItems.map { item ->
                 val resolvedLinkId = item.linkedRefundPreviewItemId?.let { previewIdToInsertedTxId[it] }
-                CsvBankImporter.toTransactionEntity(
+                CsvPreviewEditing.toTransactionEntity(
                     item = item.copy(linkedRefundTxId = resolvedLinkId),
                     categories = allCategories,
                     fixedItems = allFixedItems

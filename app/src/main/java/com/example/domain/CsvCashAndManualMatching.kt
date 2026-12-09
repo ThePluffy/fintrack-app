@@ -7,9 +7,9 @@ import kotlin.math.abs
 
 /**
  * Cash deposits and ATM withdrawals in bank texts, and matching an imported row to an earlier manual (often
- * rounded) booking or cash transfer. Layer 4 of [CsvBankImporter].
+ * rounded) booking or cash transfer. Used by the import and [CashDepositMatcher].
  */
-sealed class CsvCashAndManualMatching : CsvMerchantRuleMatching() {
+object CsvCashAndManualMatching {
 
     internal fun isBankCashDeposit(
         merchantName: String,
@@ -128,7 +128,7 @@ sealed class CsvCashAndManualMatching : CsvMerchantRuleMatching() {
      * Also reconciles incoming bank cash deposits ("Bargeldeinzahlung") with manual deposits or manual
      * Bargeld -> Konto transfers, and outgoing ATM withdrawals with manual Konto -> Bargeld transfers.
      */
-    protected fun findBestManualReconciliationMatch(
+    internal fun findBestManualReconciliationMatch(
         candidates: List<TransactionEntity>,
         alreadyMatchedIds: Set<Long>,
         merchantName: String,

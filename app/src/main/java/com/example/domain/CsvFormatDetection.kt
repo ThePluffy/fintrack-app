@@ -2,11 +2,11 @@ package com.example.domain
 
 /**
  * Reading the file structure: delimiter, RFC-4180 records, header and column detection, and which bank the
- * export comes from. Bottom layer of [CsvBankImporter], see there for how the layers fit together.
+ * export comes from. Used by [CsvBankImporter.parseCsv].
  */
-sealed class CsvFormatDetection {
+object CsvFormatDetection {
 
-    protected fun detectDelimiter(content: String): Char {
+    internal fun detectDelimiter(content: String): Char {
         val sampleLines = content.lines().filter { it.isNotBlank() }.take(12)
         var semiScore = 0
         var commaScore = 0
@@ -54,7 +54,7 @@ sealed class CsvFormatDetection {
      * Full RFC-4180 CSV record parser supporting quoted fields containing line breaks,
      * escaped quotes (""), and CRLF/LF line endings (required for real Commerzbank exports!).
      */
-    protected fun parseCsvRecords(content: String, delimiter: Char): List<List<String>> {
+    internal fun parseCsvRecords(content: String, delimiter: Char): List<List<String>> {
         val records = mutableListOf<List<String>>()
         val currentRow = mutableListOf<String>()
         val cell = StringBuilder()
@@ -111,7 +111,7 @@ sealed class CsvFormatDetection {
         return records
     }
 
-    protected fun normalizeHeader(raw: String): String {
+    internal fun normalizeHeader(raw: String): String {
         return raw.trim()
             .replace("\"", "")
             .replace("\uFEFF", "")
@@ -119,7 +119,7 @@ sealed class CsvFormatDetection {
             .lowercase()
     }
 
-    protected fun isDateHeader(h: String): Boolean {
+    internal fun isDateHeader(h: String): Boolean {
         return h == "buchungstag" ||
             h.contains("buchungstag") ||
             h.contains("buchungsdatum") ||
@@ -133,7 +133,7 @@ sealed class CsvFormatDetection {
             h == "zeitpunkt"
     }
 
-    protected fun isAmountHeader(h: String): Boolean {
+    internal fun isAmountHeader(h: String): Boolean {
         if (h.contains("wertstellung") || h.contains("saldo") || h.contains("balance")) return false
         return h == "betrag" ||
             h.contains("betrag") ||
@@ -148,7 +148,7 @@ sealed class CsvFormatDetection {
             h == "gesamt"
     }
 
-    protected fun isDebitHeader(h: String): Boolean {
+    internal fun isDebitHeader(h: String): Boolean {
         if (h.contains("saldo") || h.contains("balance")) return false
         return h == "soll" ||
             h.contains("sollbetrag") ||
@@ -163,7 +163,7 @@ sealed class CsvFormatDetection {
             h == "abgang"
     }
 
-    protected fun isCreditHeader(h: String): Boolean {
+    internal fun isCreditHeader(h: String): Boolean {
         if (h.contains("saldo") || h.contains("balance")) return false
         return h == "haben" ||
             h.contains("habenbetrag") ||
@@ -178,7 +178,7 @@ sealed class CsvFormatDetection {
             h == "zugang"
     }
 
-    protected fun findDateColumn(headers: List<String>): Int {
+    internal fun findDateColumn(headers: List<String>): Int {
         return headers.indexOfFirst { it.contains("buchungstag") || it.contains("buchungsdatum") }
             .takeIf { it >= 0 }
             ?: headers.indexOfFirst { it == "datum" || it == "date" || it == "timestamp" }
@@ -186,7 +186,7 @@ sealed class CsvFormatDetection {
             ?: headers.indexOfFirst { isDateHeader(it) }
     }
 
-    protected fun findAmountColumn(headers: List<String>): Int {
+    internal fun findAmountColumn(headers: List<String>): Int {
         return headers.indexOfFirst { it == "betrag" || it.startsWith("betrag") || it == "amount" || it == "value" }
             .takeIf { it >= 0 }
             // PayPal: "Netto" is what reached or left the balance, "Brutto" still includes the fee
@@ -197,7 +197,7 @@ sealed class CsvFormatDetection {
             ?: headers.indexOfFirst { isAmountHeader(it) }
     }
 
-    protected fun findTypeColumn(headers: List<String>): Int {
+    internal fun findTypeColumn(headers: List<String>): Int {
         return headers.indexOfFirst {
             it == "typ" ||
                 it == "type" ||
@@ -211,7 +211,7 @@ sealed class CsvFormatDetection {
         }
     }
 
-    protected fun findNameColumn(headers: List<String>): Int {
+    internal fun findNameColumn(headers: List<String>): Int {
         return headers.indexOfFirst {
             it == "name" ||
                 it == "merchant" ||
@@ -234,7 +234,7 @@ sealed class CsvFormatDetection {
         }
     }
 
-    protected fun findPurposeColumn(headers: List<String>): Int {
+    internal fun findPurposeColumn(headers: List<String>): Int {
         return headers.indexOfFirst {
             it.contains("buchungstext") ||
                 it.contains("verwendungszweck") ||
@@ -279,7 +279,7 @@ sealed class CsvFormatDetection {
             h == "uuid"
     }
 
-    protected fun findOrderedDescriptiveTextColumns(
+    internal fun findOrderedDescriptiveTextColumns(
         headers: List<String>,
         excludedCols: Set<Int>,
         nameCol: Int,
@@ -320,13 +320,13 @@ sealed class CsvFormatDetection {
         return result
     }
 
-    protected fun findCurrencyColumn(headers: List<String>): Int =
+    internal fun findCurrencyColumn(headers: List<String>): Int =
         headers.indexOfFirst { it == "währung" || it == "currency" || it == "waehrung" }
 
-    protected fun isBalanceHeader(h: String): Boolean =
+    internal fun isBalanceHeader(h: String): Boolean =
         h.contains("saldo") || h.contains("kontostand") || h.contains("guthaben") || h == "balance" || h.contains("balance")
 
-    protected fun buildRawCsvDetails(rawHeaders: List<String>, cols: List<String>): String {
+    internal fun buildRawCsvDetails(rawHeaders: List<String>, cols: List<String>): String {
         val parts = mutableListOf<String>()
         cols.forEachIndexed { idx, rawVal ->
             val cleaned = rawVal.replace(whitespaceRegex, " ").trim()
@@ -338,9 +338,9 @@ sealed class CsvFormatDetection {
         return parts.joinToString("\n")
     }
 
-    protected val whitespaceRegex = Regex("\\s+")
+    internal val whitespaceRegex = Regex("\\s+")
 
-    protected fun detectFormat(headers: List<String>, rawContent: String, accountName: String): BankCsvFormat {
+    internal fun detectFormat(headers: List<String>, rawContent: String, accountName: String): BankCsvFormat {
         val joined = headers.joinToString("|")
         val contentLower = rawContent.take(2000).lowercase()
         return when {

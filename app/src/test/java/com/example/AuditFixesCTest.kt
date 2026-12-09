@@ -13,7 +13,10 @@ import com.example.data.model.TransactionType
 import com.example.data.repository.FinanceRepository
 import com.example.data.repository.ImportCommitter
 import com.example.domain.CsvBankImporter
+import com.example.domain.CsvDuplicateDetection
+import com.example.domain.CsvMerchantRuleMatching
 import com.example.domain.CsvParseResult
+import com.example.domain.CsvPreviewEditing
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.MerchantNameExtractor
@@ -162,7 +165,7 @@ class AuditFixesCTest {
     @Test
     fun `commit check does not match a bank row from days before the push`() {
         val live = tx(1, 20261210, 320, "Bäckerei X", hash = "tr_notif_a")
-        fun match(dateKey: Int) = CsvBankImporter.findMatchingExistingDuplicate(
+        fun match(dateKey: Int) = CsvDuplicateDetection.findMatchingExistingDuplicate(
             existingTransactions = listOf(live),
             consumedExistingIds = emptySet(),
             accountId = giro.id,
@@ -230,24 +233,24 @@ class AuditFixesCTest {
     fun `rule found only in the purpose sets the category but keeps the merchant name`() {
         val rent = tx(1, 20261201, 80_000, "Hausverwaltung Müller", purpose = "Hausverwaltung Müller · Miete Dezember")
         val rule = MerchantRuleEntity(id = 1, pattern = "Miete", displayNameOverride = "Miete", categoryId = 5)
-        val updated = CsvBankImporter.applyMerchantRuleToTransaction(rent, rule, emptyMap(), emptyMap())
+        val updated = CsvPreviewEditing.applyMerchantRuleToTransaction(rent, rule, emptyMap(), emptyMap())
         assertEquals("Hausverwaltung Müller", updated.merchantName)
         assertEquals(5L, updated.categoryId)
 
         val spotify = tx(2, 20261201, 999, "Spotify AB")
         val spotifyRule = MerchantRuleEntity(id = 2, pattern = "Spotify", displayNameOverride = "Spotify", categoryId = 6)
-        assertEquals("Spotify", CsvBankImporter.applyMerchantRuleToTransaction(spotify, spotifyRule, emptyMap(), emptyMap()).merchantName)
+        assertEquals("Spotify", CsvPreviewEditing.applyMerchantRuleToTransaction(spotify, spotifyRule, emptyMap(), emptyMap()).merchantName)
     }
 
     @Test
     fun `editing a rule keeps a display name that differs from the pattern`() {
         val learned = MerchantRuleEntity(id = 1, pattern = "spotify ab", displayNameOverride = "Spotify", categoryId = 6)
-        assertEquals("Spotify", CsvBankImporter.ruleDisplayNameOnSave(learned, "spotify ab"))
-        assertEquals("Spotify", CsvBankImporter.ruleDisplayNameOnSave(learned, "spotify"))
-        assertEquals("Netflix", CsvBankImporter.ruleDisplayNameOnSave(learned, "Netflix"))
-        assertEquals("REWE", CsvBankImporter.ruleDisplayNameOnSave(null, " REWE "))
+        assertEquals("Spotify", CsvMerchantRuleMatching.ruleDisplayNameOnSave(learned, "spotify ab"))
+        assertEquals("Spotify", CsvMerchantRuleMatching.ruleDisplayNameOnSave(learned, "spotify"))
+        assertEquals("Netflix", CsvMerchantRuleMatching.ruleDisplayNameOnSave(learned, "Netflix"))
+        assertEquals("REWE", CsvMerchantRuleMatching.ruleDisplayNameOnSave(null, " REWE "))
         val plain = MerchantRuleEntity(id = 2, pattern = "Rewe", displayNameOverride = "Rewe", categoryId = 1)
-        assertEquals("REWE Markt", CsvBankImporter.ruleDisplayNameOnSave(plain, "REWE Markt"))
+        assertEquals("REWE Markt", CsvMerchantRuleMatching.ruleDisplayNameOnSave(plain, "REWE Markt"))
     }
 
     // --- M9: one date order per file ---
@@ -400,7 +403,7 @@ class AuditFixesCTest {
     fun `rules do not give transfers a category`() {
         val transfer = tx(1, 20261201, 5_000, "PayPal", type = TransactionType.TRANSFER)
         val rule = MerchantRuleEntity(id = 1, pattern = "PayPal", displayNameOverride = "PayPal", categoryId = 5)
-        assertNull(CsvBankImporter.applyMerchantRuleToTransaction(transfer, rule, emptyMap(), emptyMap()).categoryId)
+        assertNull(CsvPreviewEditing.applyMerchantRuleToTransaction(transfer, rule, emptyMap(), emptyMap()).categoryId)
     }
 
     @Test
@@ -423,8 +426,8 @@ class AuditFixesCTest {
 
     @Test
     fun `rule pattern needs two characters`() {
-        assertFalse(CsvBankImporter.isValidRulePattern("A"))
-        assertFalse(CsvBankImporter.isValidRulePattern(" A "))
-        assertTrue(CsvBankImporter.isValidRulePattern(" AB "))
+        assertFalse(CsvMerchantRuleMatching.isValidRulePattern("A"))
+        assertFalse(CsvMerchantRuleMatching.isValidRulePattern(" A "))
+        assertTrue(CsvMerchantRuleMatching.isValidRulePattern(" AB "))
     }
 }

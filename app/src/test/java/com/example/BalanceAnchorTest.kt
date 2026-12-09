@@ -17,6 +17,7 @@ import com.example.data.repository.FinanceRepository
 import com.example.data.repository.ImportCommitter
 import com.example.domain.BackupSerializer
 import com.example.domain.CsvBankImporter
+import com.example.domain.CsvLiveCaptureMatching
 import com.example.domain.DateUtils
 import com.example.domain.FinanceCalculator
 import com.example.domain.FullBackupPayload
@@ -214,7 +215,7 @@ class BalanceAnchorTest {
         val dhlCsv = tx(11, tr, 20261206, 95, merchant = "Ab12cd34ef56", purpose = "DHL*AB12CD34EF56 · CARD_TRANSACTION")
         val zalando = tx(12, tr, 20261204, 1_299, merchant = "Zalando", purpose = "ZALANDO OUTLET · CARD_TRANSACTION")
 
-        val merges = CsvBankImporter.findStoredLiveCaptureDuplicates(listOf(bakery, dhl, bakeryCsv, dhlCsv, zalando))
+        val merges = CsvLiveCaptureMatching.findStoredLiveCaptureDuplicates(listOf(bakery, dhl, bakeryCsv, dhlCsv, zalando))
 
         assertEquals(setOf(10L, 11L), merges.map { it.bankRow.id }.toSet())
         merges.forEach { merge ->
@@ -222,7 +223,7 @@ class BalanceAnchorTest {
             assertEquals(merge.bankRow.externalHash, merge.merged.externalHash)
         }
         // A booking that another one refers to is left alone
-        assertTrue(CsvBankImporter.findStoredLiveCaptureDuplicates(listOf(bakery, bakeryCsv), referencedIds = setOf(10L)).isEmpty())
+        assertTrue(CsvLiveCaptureMatching.findStoredLiveCaptureDuplicates(listOf(bakery, bakeryCsv), referencedIds = setOf(10L)).isEmpty())
     }
 
     // --- PayPal top-ups and payouts ---

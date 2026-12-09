@@ -62,8 +62,8 @@ import com.example.data.model.CategoryEntity
 import com.example.data.model.MerchantRuleEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.UserLifeProfileEntity
-import com.example.domain.CsvBankImporter
 import androidx.compose.ui.platform.LocalContext
+import com.example.domain.CsvDuplicateDetection
 import com.example.system.ErrorLogEntry
 import com.example.ui.components.FinanceCard
 import com.example.ui.components.KeyboardAwareBackHandler
@@ -290,7 +290,7 @@ fun SettingsScreen(
                     state.allTransactions + state.hiddenTransactions
                 }
                 val duplicateCount = remember(allStoredTransactions) {
-                    CsvBankImporter.findDuplicateTransactionsToRemove(allStoredTransactions).size
+                    CsvDuplicateDetection.findDuplicateTransactionsToRemove(allStoredTransactions).size
                 }
                 DeleteDataSubscreen(
                     modifier = Modifier.padding(innerPadding),
@@ -550,7 +550,7 @@ private fun SettingsMainContent(
                 state.allTransactions + state.hiddenTransactions
             }
             val duplicateCount = remember(allStoredTransactions) {
-                CsvBankImporter.findDuplicateTransactionsToRemove(allStoredTransactions).size
+                CsvDuplicateDetection.findDuplicateTransactionsToRemove(allStoredTransactions).size
             }
             FinanceCard(contentPadding = PaddingValues(vertical = 4.dp)) {
                 SettingsNavRow(

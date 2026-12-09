@@ -103,11 +103,11 @@ object CashDepositMatcher {
         }
 
         val isCommerzbank = account.name.contains("commerz", ignoreCase = true)
-        if (CsvBankImporter.isBankCashDeposit(tx.merchantName, tx.rawPurpose, isCommerzbank, tx.type)) {
+        if (CsvCashAndManualMatching.isBankCashDeposit(tx.merchantName, tx.rawPurpose, isCommerzbank, tx.type)) {
             return true
         }
         // Manual booking on a card/bank account (not imported from bank CSV)
-        if (tx.externalHash.isNullOrBlank() && CsvBankImporter.isManualCashDepositCandidate(tx)) {
+        if (tx.externalHash.isNullOrBlank() && CsvCashAndManualMatching.isManualCashDepositCandidate(tx)) {
             val combined = "${tx.merchantName} ${tx.rawPurpose}".lowercase()
             val explicitCash = combined.contains("bargeld") ||
                 combined.contains("bareinzahlung") ||

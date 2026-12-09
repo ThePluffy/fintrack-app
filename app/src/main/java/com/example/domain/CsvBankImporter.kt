@@ -9,50 +9,25 @@ import com.example.data.model.TransactionType
 import kotlin.math.abs
 
 /**
- * Bank CSV import: [parseCsv] (below) turns a bank export into preview rows; the layers match those rows to existing
- * bookings, edit them and turn them into bookings. Call sites use `CsvBankImporter.someFunction(...)`.
+ * Bank CSV import: [parseCsv] turns a bank export into preview rows. The helpers live in plain topic objects, one
+ * file each, that call each other by name; callers outside the import use them directly:
  *
- * A Kotlin object cannot span several files, so the helpers live in topic classes, one file each, that form a single
- * inheritance chain. Each layer may use everything below it, and this object at the top offers all of them under one
- * name. From the bottom up:
+ * - [CsvFormatDetection]: delimiter, records, header/column detection and bank format
+ * - [CsvAmountParsing]: amounts, pending rows, PayPal currency conversions and the statement balance
+ * - [CsvMerchantRuleMatching]: learned merchant rules
+ * - [CsvCashAndManualMatching]: cash deposits/withdrawals and earlier manual bookings
+ * - [CsvFixedItemMatching]: Fixposten and their auto-generated placeholders
+ * - [CsvDuplicateDetection]: duplicates of already stored bookings
+ * - [CsvLiveCaptureMatching]: bookings captured live from push notifications
+ * - [CsvPreviewEditing]: edits in the import preview and conversion into stored bookings
  *
- * 1. [CsvFormatDetection]: delimiter, records, header/column detection and bank format
- * 2. [CsvAmountParsing]: amounts, pending rows, PayPal currency conversions and the statement balance
- * 3. [CsvMerchantRuleMatching]: learned merchant rules
- * 4. [CsvCashAndManualMatching]: cash deposits/withdrawals and earlier manual bookings
- * 5. [CsvFixedItemMatching]: Fixposten and their auto-generated placeholders
- * 6. [CsvDuplicateDetection]: duplicates of already stored bookings
- * 7. [CsvLiveCaptureMatching]: bookings captured live from push notifications
- * 8. [CsvPreviewEditing]: edits in the import preview and conversion into stored bookings
- *
- * The layer classes are sealed, so nothing outside this package can extend them; helpers shared between layers are
- * `protected`, which keeps them as hidden from callers as the former private functions. The import types are in
- * CsvImportModels.kt. The constants and nested types below stay here so that names like
- * `CsvBankImporter.LIVE_CAPTURE_HASH_PREFIX` keep working (a nested class cannot be reached through a subclass).
+ * Helpers used only inside one object are private; helpers shared within the import are `internal`. The import
+ * types are in CsvImportModels.kt.
  */
-object CsvBankImporter : CsvPreviewEditing() {
+object CsvBankImporter {
 
     /** From this many incoming PayPal payments of the same person on, "Freizeit & Sport" is suggested for them. */
     const val PAYPAL_REPEAT_SENDER_MIN = 3
-
-    /** Hash prefix of bookings captured live from Trade Republic push notifications. */
-    const val LIVE_CAPTURE_HASH_PREFIX = "tr_notif_"
-
-    /** A live booking and the bank row stored twice for it, plus the single booking that replaces both. */
-    data class LiveCaptureMerge(val live: TransactionEntity, val bankRow: TransactionEntity, val merged: TransactionEntity)
-
-    /** [duplicate] repeats [keeper]: deleting it keeps the better categorized booking. */
-    data class DuplicatePair(val keeper: TransactionEntity, val duplicate: TransactionEntity) {
-        /** Stable key of the pair for "Beide behalten" (independent of which side is the keeper). */
-        val key: String get() = listOf(keeper.id, duplicate.id).sorted().joinToString("|")
-    }
-
-    /**
-     * [certain]: the same bank booking stored twice (same `externalHash`) – safe to remove.
-     * [possible]: same account, day, amount and content from two separate import runs – may as well be two real
-     * purchases (two coffees at the same bakery), so only the user decides.
-     */
-    data class DuplicateScan(val certain: List<DuplicatePair>, val possible: List<DuplicatePair>)
 
     fun parseCsv(
         csvContent: String,
@@ -77,9 +52,9 @@ object CsvBankImporter : CsvPreviewEditing() {
             )
         }
 
-        val delimiter = detectDelimiter(cleanedContent)
+        val delimiter = CsvFormatDetection.detectDelimiter(cleanedContent)
         // Proper RFC-4180 multiline record parsing (critical for Commerzbank quoted Buchungstext with newlines!)
-        val records = parseCsvRecords(cleanedContent, delimiter)
+        val records = CsvFormatDetection.parseCsvRecords(cleanedContent, delimiter)
             .filter { row -> row.any { it.isNotBlank() } }
 
         if (records.size < 2) {
@@ -94,24 +69,24 @@ object CsvBankImporter : CsvPreviewEditing() {
 
         // Locate header row (Commerzbank/German banks often put 1-8 metadata lines before the actual table header)
         val headerIdx = records.indexOfFirst { row ->
-            val lowerCells = row.map { normalizeHeader(it) }
-            val hasDateHeader = lowerCells.any { isDateHeader(it) }
-            val hasAmountHeader = lowerCells.any { isAmountHeader(it) || isDebitHeader(it) || isCreditHeader(it) }
+            val lowerCells = row.map { CsvFormatDetection.normalizeHeader(it) }
+            val hasDateHeader = lowerCells.any { CsvFormatDetection.isDateHeader(it) }
+            val hasAmountHeader = lowerCells.any { CsvFormatDetection.isAmountHeader(it) || CsvFormatDetection.isDebitHeader(it) || CsvFormatDetection.isCreditHeader(it) }
             hasDateHeader && hasAmountHeader
         }
 
         val hasExplicitHeader = headerIdx >= 0
         val rawHeaders = if (hasExplicitHeader) records[headerIdx].map { it.trim().replace("\"", "").replace("\uFEFF", "") } else emptyList()
-        val headers = if (hasExplicitHeader) rawHeaders.map { normalizeHeader(it) } else emptyList()
+        val headers = if (hasExplicitHeader) rawHeaders.map { CsvFormatDetection.normalizeHeader(it) } else emptyList()
         val dataStartIdx = if (hasExplicitHeader) headerIdx + 1 else 0
 
-        var dateCol = if (hasExplicitHeader) findDateColumn(headers) else -1
-        var amountCol = if (hasExplicitHeader) findAmountColumn(headers) else -1
-        val debitCol = if (hasExplicitHeader) headers.indexOfFirst { isDebitHeader(it) } else -1
-        val creditCol = if (hasExplicitHeader) headers.indexOfFirst { isCreditHeader(it) } else -1
-        val nameCol = if (hasExplicitHeader) findNameColumn(headers) else -1
-        var purposeCol = if (hasExplicitHeader) findPurposeColumn(headers) else -1
-        val typeCol = if (hasExplicitHeader) findTypeColumn(headers) else -1
+        var dateCol = if (hasExplicitHeader) CsvFormatDetection.findDateColumn(headers) else -1
+        var amountCol = if (hasExplicitHeader) CsvFormatDetection.findAmountColumn(headers) else -1
+        val debitCol = if (hasExplicitHeader) headers.indexOfFirst { CsvFormatDetection.isDebitHeader(it) } else -1
+        val creditCol = if (hasExplicitHeader) headers.indexOfFirst { CsvFormatDetection.isCreditHeader(it) } else -1
+        val nameCol = if (hasExplicitHeader) CsvFormatDetection.findNameColumn(headers) else -1
+        var purposeCol = if (hasExplicitHeader) CsvFormatDetection.findPurposeColumn(headers) else -1
+        val typeCol = if (hasExplicitHeader) CsvFormatDetection.findTypeColumn(headers) else -1
         val statusCol = if (hasExplicitHeader) headers.indexOfFirst { it == "status" || it == "state" } else -1
         // Only real per-booking ids. A "Mandatsreferenz" is the same for every debit of a creditor and a
         // "Kundenreferenz" is often "NOTPROVIDED": as a hash key every later month counted as a duplicate.
@@ -141,7 +116,7 @@ object CsvBankImporter : CsvPreviewEditing() {
                 dateCol = bestColumn(-1) { DateUtils.parseDateStringToYearMonthAndDay(it) != null }
             }
             if (amountCol < 0 && debitCol < 0 && creditCol < 0) {
-                amountCol = bestColumn(dateCol) { looksLikeAmountCell(it) }
+                amountCol = bestColumn(dateCol) { CsvAmountParsing.looksLikeAmountCell(it) }
             }
             if (purposeCol < 0) {
                 purposeCol = (0 until maxCols).maxByOrNull { col ->
@@ -169,12 +144,12 @@ object CsvBankImporter : CsvPreviewEditing() {
 
         val excludedFromTextCols = setOf(dateCol, amountCol, debitCol, creditCol, typeCol, statusCol, txCodeCol, signCol)
         val orderedTextCols = if (hasExplicitHeader) {
-            findOrderedDescriptiveTextColumns(headers, excludedFromTextCols, nameCol, purposeCol)
+            CsvFormatDetection.findOrderedDescriptiveTextColumns(headers, excludedFromTextCols, nameCol, purposeCol)
         } else {
             listOf(nameCol, purposeCol).filter { it >= 0 }.distinct()
         }
 
-        val format = detectFormat(headers, cleanedContent, targetAccount.name)
+        val format = CsvFormatDetection.detectFormat(headers, cleanedContent, targetAccount.name)
 
         if (dateCol < 0 || (amountCol < 0 && debitCol < 0 && creditCol < 0)) {
             return CsvParseResult(
@@ -189,7 +164,7 @@ object CsvBankImporter : CsvPreviewEditing() {
         val slashMonthFirst = DateUtils.slashDatesAreMonthFirst(records.drop(dataStartIdx).mapNotNull { it.getOrNull(dateCol) })
         // PayPal books a purchase in a foreign currency as the foreign row plus two "Währungsumrechnung" rows. The euro
         // conversion row holds what really left the euro balance, keyed by the related code (= the foreign row's code).
-        val currencyCol = if (format == BankCsvFormat.PAYPAL) findCurrencyColumn(headers) else -1
+        val currencyCol = if (format == BankCsvFormat.PAYPAL) CsvFormatDetection.findCurrencyColumn(headers) else -1
         val payPalTimeCol = headers.indexOfFirst { it == "uhrzeit" || it == "time" }
         val payPalRelatedCodeCol = headers.indexOfFirst {
             it.contains("zugehörig") || it.contains("zugehoerig") || it.contains("reference txn")
@@ -197,10 +172,10 @@ object CsvBankImporter : CsvPreviewEditing() {
         val payPalEuroConversions = mutableMapOf<String, Long>()
         if (currencyCol >= 0 && typeCol >= 0) {
             for (cols in records.drop(dataStartIdx)) {
-                if (!isPayPalCurrencyConversion(cols.getOrNull(typeCol)?.lowercase().orEmpty())) continue
+                if (!CsvAmountParsing.isPayPalCurrencyConversion(cols.getOrNull(typeCol)?.lowercase().orEmpty())) continue
                 if (cols.getOrNull(currencyCol)?.trim()?.uppercase() != "EUR") continue
-                val key = payPalConversionKey(cols, payPalRelatedCodeCol, dateCol, payPalTimeCol) ?: continue
-                payPalEuroConversions[key] = extractSignedCents(cols, amountCol, debitCol, creditCol, dotDecimal) ?: continue
+                val key = CsvAmountParsing.payPalConversionKey(cols, payPalRelatedCodeCol, dateCol, payPalTimeCol) ?: continue
+                payPalEuroConversions[key] = CsvAmountParsing.extractSignedCents(cols, amountCol, debitCol, creditCol, dotDecimal) ?: continue
             }
         }
 
@@ -238,11 +213,11 @@ object CsvBankImporter : CsvPreviewEditing() {
         }
         val consumedExistingTxIds = mutableSetOf<Long>()
         val liveCaptureCandidates = existingTransactions.filter {
-            it.accountId == targetAccount.id && !it.isHidden && it.externalHash?.startsWith(LIVE_CAPTURE_HASH_PREFIX) == true
+            it.accountId == targetAccount.id && !it.isHidden && it.externalHash?.startsWith(CsvLiveCaptureMatching.LIVE_CAPTURE_HASH_PREFIX) == true
         }
 
         // Precompile merchant rule regexes once (sorted longest pattern first) so 800+ row CSVs parse in ms.
-        val compiledRules = compileMerchantRules(rules)
+        val compiledRules = CsvMerchantRuleMatching.compileMerchantRules(rules)
 
         // Fallback to Wertstellung if Buchungstag is empty (e.g. pending Commerzbank bookings)
         val valueDateCol = headers.indexOfFirst { it.contains("wertstellung") || it.contains("valuta") }
@@ -264,7 +239,7 @@ object CsvBankImporter : CsvPreviewEditing() {
         // Collect ALL descriptive text columns (excluding numeric/date/type/balance columns) in priority order
         fun rowDescriptiveValues(cols: List<String>): List<String> = orderedTextCols
             .mapNotNull { colIdx ->
-                cols.getOrNull(colIdx)?.replace(whitespaceRegex, " ")?.trim()?.takeIf { it.isNotBlank() }
+                cols.getOrNull(colIdx)?.replace(CsvFormatDetection.whitespaceRegex, " ")?.trim()?.takeIf { it.isNotBlank() }
             }
             .distinct()
 
@@ -276,14 +251,14 @@ object CsvBankImporter : CsvPreviewEditing() {
                     val cols = records[i]
                     if (cols.size <= dateCol) continue
                     val date = rowDate(cols) ?: continue
-                    val signed = extractSignedCents(cols, amountCol, debitCol, creditCol, dotDecimal)?.let { applySignColumn(cols, it) } ?: continue
+                    val signed = CsvAmountParsing.extractSignedCents(cols, amountCol, debitCol, creditCol, dotDecimal)?.let { applySignColumn(cols, it) } ?: continue
                     val rowDateKey = DateUtils.makeDateKey(date.first, date.second)
                     val texts = rowDescriptiveValues(cols)
                     val purpose = (texts + rowTypePart(cols)).filter { it.isNotBlank() }.joinToString(" · ")
                     liveCaptureCandidates
                         .filter {
-                            isLiveCaptureWindowMatch(it, targetAccount.id, rowDateKey, abs(signed), signed) &&
-                                liveCaptureTextScore(it, texts, purpose) > 0
+                            CsvLiveCaptureMatching.isLiveCaptureWindowMatch(it, targetAccount.id, rowDateKey, abs(signed), signed) &&
+                                CsvLiveCaptureMatching.liveCaptureTextScore(it, texts, purpose) > 0
                         }
                         .forEach { add(it.id) }
                 }
@@ -320,7 +295,7 @@ object CsvBankImporter : CsvPreviewEditing() {
                     continue
                 }
                 val typText = typeCol.takeIf { it >= 0 && it < cols.size }?.let { cols[it].lowercase() }.orEmpty()
-                if (typText.contains("autorisierung") || isPayPalCurrencyConversion(typText) ||
+                if (typText.contains("autorisierung") || CsvAmountParsing.isPayPalCurrencyConversion(typText) ||
                     typText.contains("bankeinzug") || typText.contains("einbehaltung")
                 ) {
                     continue
@@ -329,13 +304,13 @@ object CsvBankImporter : CsvPreviewEditing() {
 
             // Pending rows ("vorgemerkt"): booked later with their own row, often with another date – importing them
             // now would count the payment twice. A blank booking day with a value date is how Commerzbank marks them.
-            if (format != BankCsvFormat.PAYPAL && isPendingRow(cols, statusCol, typeCol, dateCol, valueDateCol)) {
+            if (format != BankCsvFormat.PAYPAL && CsvAmountParsing.isPendingRow(cols, statusCol, typeCol, dateCol, valueDateCol)) {
                 pendingRows++
                 continue
             }
 
             val parsedDate = rowDate(cols)
-            val parsedCents = extractSignedCents(cols, amountCol, debitCol, creditCol, dotDecimal)
+            val parsedCents = CsvAmountParsing.extractSignedCents(cols, amountCol, debitCol, creditCol, dotDecimal)
             if (parsedDate == null || parsedCents == null) {
                 unreadableRows++
                 continue
@@ -349,8 +324,8 @@ object CsvBankImporter : CsvPreviewEditing() {
                 val currency = cols.getOrNull(currencyCol)?.trim()?.uppercase().orEmpty()
                 if (currency.isNotBlank() && currency != "EUR") {
                     val euroCents = listOfNotNull(
-                        payPalConversionKey(cols, txCodeCol, dateCol, -1),
-                        payPalConversionKey(cols, -1, dateCol, payPalTimeCol)
+                        CsvAmountParsing.payPalConversionKey(cols, txCodeCol, dateCol, -1),
+                        CsvAmountParsing.payPalConversionKey(cols, -1, dateCol, payPalTimeCol)
                     ).firstNotNullOfOrNull { payPalEuroConversions[it] } ?: continue
                     signedCents = if (signedCents < 0L) -abs(euroCents) else abs(euroCents)
                 }
@@ -366,7 +341,7 @@ object CsvBankImporter : CsvPreviewEditing() {
             val descriptiveValues = rowDescriptiveValues(cols)
 
             // Build human-readable raw CSV details for the preview inspector dialog
-            val rawCsvDetails = buildRawCsvDetails(rawHeaders, cols)
+            val rawCsvDetails = CsvFormatDetection.buildRawCsvDetails(rawHeaders, cols)
 
             val descriptivePurpose = descriptiveValues.joinToString(" · ")
             val fullRawPurpose = (descriptiveValues + listOf(rawTypePart))
@@ -421,16 +396,16 @@ object CsvBankImporter : CsvPreviewEditing() {
                 occurrencesByBasisInFile[baseBasis] = occurrence
                 if (occurrence == 1) baseBasis else "${baseBasis}#$occurrence"
             }
-            val hash = sha256Short(hashBasis)
+            val hash = CsvDuplicateDetection.sha256Short(hashBasis)
 
             val preliminaryMerchant = if (isInterest) "Zinsen" else extractedCandidate
 
             // Check learned merchant rules using precompiled whole-word regexes (ignoring technical CSV type
             // tokens like `card_transaction` so a rule for "Action" never hijacks every card purchase!).
             // Rules learned before the name recognition was improved still contain the longer bank name.
-            val matchedRuleByMerchant = findRuleInMerchant(compiledRules, preliminaryMerchant)
-                ?: baseCandidate.takeIf { it.isNotBlank() && !isInterest }?.let { findRuleInMerchant(compiledRules, it) }
-            val matchedRule = matchedRuleByMerchant ?: findRuleInPurpose(compiledRules, descriptivePurpose)
+            val matchedRuleByMerchant = CsvMerchantRuleMatching.findRuleInMerchant(compiledRules, preliminaryMerchant)
+                ?: baseCandidate.takeIf { it.isNotBlank() && !isInterest }?.let { CsvMerchantRuleMatching.findRuleInMerchant(compiledRules, it) }
+            val matchedRule = matchedRuleByMerchant ?: CsvMerchantRuleMatching.findRuleInPurpose(compiledRules, descriptivePurpose)
 
             // Refund detection: ONLY automatic for positive incoming bookings from Amazon or AliExpress.
             // All other positive incoming bookings stay INCOME so the user can choose refunds manually.
@@ -461,7 +436,7 @@ object CsvBankImporter : CsvPreviewEditing() {
                 targetAccount.name.contains("commerz", ignoreCase = true)
             val isCashWithdrawal = !isInterest && !isRefund && signedCents < 0L &&
                 !CashDepositMatcher.isCashAccount(targetAccount) &&
-                isBankCashWithdrawal(
+                CsvCashAndManualMatching.isBankCashWithdrawal(
                     merchantName = preliminaryMerchant.ifBlank { rawTypePart },
                     rawPurpose = fullRawPurpose,
                     isCommerzbank = isCommerzbank,
@@ -479,7 +454,7 @@ object CsvBankImporter : CsvPreviewEditing() {
                 primaryCashAccount?.id?.takeIf { it != targetAccount.id } ?: CashDepositMatcher.AUTO_CREATE_CASH_ACCOUNT_ID
             } else null
 
-            val isCashDeposit = isBankCashDeposit(
+            val isCashDeposit = CsvCashAndManualMatching.isBankCashDeposit(
                 merchantName = preliminaryMerchant.ifBlank { rawTypePart },
                 rawPurpose = fullRawPurpose,
                 isCommerzbank = isCommerzbank,
@@ -508,7 +483,7 @@ object CsvBankImporter : CsvPreviewEditing() {
             // Two-tier duplicate detection so re-importing overlapping or duplicate statements ALWAYS strips duplicates:
             // Tier 1: Exact hash match (including cross-format txCode hashes & duplicates within the same file)
             val txCodeVariantHashes = if (txCode.isNotBlank()) {
-                BankCsvFormat.entries.map { fmt -> sha256Short("${fmt.name}_${targetAccount.id}_$txCode") }
+                BankCsvFormat.entries.map { fmt -> CsvDuplicateDetection.sha256Short("${fmt.name}_${targetAccount.id}_$txCode") }
             } else {
                 emptyList()
             }
@@ -523,9 +498,9 @@ object CsvBankImporter : CsvPreviewEditing() {
 
             // Tier 2a: a booking captured live from a push notification. The bank settles card payments one or more
             // days after the purchase and often names the shop differently, so the date window and the text check
-            // are looser than for imported bookings (see findLiveCaptureMatch).
+            // are looser than for imported bookings (see CsvLiveCaptureMatching.findLiveCaptureMatch).
             val liveCaptureMatch = if (!isHashDuplicate && matchLiveCaptures) {
-                findLiveCaptureMatch(
+                CsvLiveCaptureMatching.findLiveCaptureMatch(
                     existingTransactions = liveCaptureCandidates,
                     consumedExistingIds = consumedExistingTxIds,
                     accountId = targetAccount.id,
@@ -547,7 +522,7 @@ object CsvBankImporter : CsvPreviewEditing() {
             // (catches re-imports even if merchant names, booking types, or detected CSV format changed)
             val bucketCandidates = existingImportedByBucket[Triple(targetAccount.id, dateKey, absCents)].orEmpty()
             val matchedContentDuplicate = if (!isHashDuplicate && liveCaptureMatch == null && bucketCandidates.isNotEmpty()) {
-                findMatchingExistingDuplicate(
+                CsvDuplicateDetection.findMatchingExistingDuplicate(
                     existingTransactions = bucketCandidates,
                     consumedExistingIds = consumedExistingTxIds,
                     accountId = targetAccount.id,
@@ -567,7 +542,7 @@ object CsvBankImporter : CsvPreviewEditing() {
                 consumedExistingTxIds.add(matchedContentDuplicate.id)
             }
             val upgradesLiveTx = liveCaptureMatch
-                ?: matchedContentDuplicate?.takeIf { it.externalHash?.startsWith(LIVE_CAPTURE_HASH_PREFIX) == true }
+                ?: matchedContentDuplicate?.takeIf { it.externalHash?.startsWith(CsvLiveCaptureMatching.LIVE_CAPTURE_HASH_PREFIX) == true }
 
             val isDuplicate = isHashDuplicate || liveCaptureMatch != null || matchedContentDuplicate != null
             if (isDuplicate) dupCount++
@@ -575,7 +550,7 @@ object CsvBankImporter : CsvPreviewEditing() {
 
             // Automatic Fixposten matching (both fixed incomes & fixed expenses) via rule or title/provider
             val matchedFixedItem = if (!isInterest && (txType == TransactionType.EXPENSE || txType == TransactionType.INCOME)) {
-                findBestFixedItemMatch(
+                CsvFixedItemMatching.findBestFixedItemMatch(
                     txType = txType,
                     merchantName = displayMerchant,
                     rawPurpose = fullRawPurpose,
@@ -586,7 +561,7 @@ object CsvBankImporter : CsvPreviewEditing() {
             } else null
 
             val replacedAutoFixedTx = if (!isDuplicate && matchedFixedItem != null) {
-                findMatchingAutoFixedPlaceholder(
+                CsvFixedItemMatching.findMatchingAutoFixedPlaceholder(
                     existingTransactions = existingTransactions,
                     fixedItemId = matchedFixedItem.id,
                     yearMonth = parsedDate.first,
@@ -597,7 +572,7 @@ object CsvBankImporter : CsvPreviewEditing() {
             // Automatic reconciliation against previously entered manual (rounded) bookings,
             // manually logged cash deposits, manual Bargeld->Konto transfers, and manual ATM withdrawals.
             val manualMatch = if (!isDuplicate && (!hasGenericMerchantName || isCashDeposit || isCashWithdrawal)) {
-                findBestManualReconciliationMatch(
+                CsvCashAndManualMatching.findBestManualReconciliationMatch(
                     candidates = manualCandidates,
                     alreadyMatchedIds = matchedManualIds,
                     merchantName = displayMerchant,
@@ -731,7 +706,7 @@ object CsvBankImporter : CsvPreviewEditing() {
             skippedDuplicatesCount = dupCount,
             refundsCount = refundCount,
             reconciledManualCount = reconciledCount,
-            statementBalance = if (hasExplicitHeader) findStatementBalance(records, dataStartIdx, headers, dateCol, slashMonthFirst) else null,
+            statementBalance = if (hasExplicitHeader) CsvAmountParsing.findStatementBalance(records, dataStartIdx, headers, dateCol, slashMonthFirst) else null,
             unreadableRowsCount = unreadableRows,
             pendingRowsCount = pendingRows
         )

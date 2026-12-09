@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import com.example.ai.AiCategorySuggestion
 import com.example.ai.MERCHANT_LOOKUP_TIMEOUT_MS
 import com.example.data.model.CategoryEntity
-import com.example.domain.CsvBankImporter
+import com.example.domain.CsvMerchantRuleMatching
 import com.example.domain.MerchantNameExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -52,8 +52,8 @@ interface AiAssistActions : ViewModelCore {
 
             // 1. Check learned merchant rules first
             // Same matching as CSV import / rule application (ignores blank or 1-char patterns that would match everything)
-            val matchedRule = CsvBankImporter.findMerchantRule(
-                merchantInput, rawPurpose, CsvBankImporter.compileMerchantRules(rules)
+            val matchedRule = CsvMerchantRuleMatching.findMerchantRule(
+                merchantInput, rawPurpose, CsvMerchantRuleMatching.compileMerchantRules(rules)
             )
             if (matchedRule != null) {
                 val cat = categories.firstOrNull { it.id == matchedRule.categoryId }

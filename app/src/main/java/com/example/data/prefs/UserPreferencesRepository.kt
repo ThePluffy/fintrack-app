@@ -58,7 +58,7 @@ data class UserSettings(
     val hideAnnualTransactions: Boolean = false,
     /** The first-start setup wizard was finished or skipped (set silently for installs that already have data). */
     val onboardingDone: Boolean = false,
-    /** Pairs of bookings the user confirmed as two real ones ("Beide behalten"), see CsvBankImporter.DuplicatePair.key. */
+    /** Pairs of bookings the user confirmed as two real ones ("Beide behalten"), see CsvDuplicateDetection.DuplicatePair.key. */
     val keptDuplicatePairs: Set<String> = emptySet()
 )
 

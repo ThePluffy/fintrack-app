@@ -6,7 +6,7 @@ import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.prefs.UserSettings
 import com.example.data.repository.syncSavingsGoalsForChanges
-import com.example.domain.CsvBankImporter
+import com.example.domain.CsvDuplicateDetection
 import com.example.domain.DateUtils
 import com.example.domain.FinanceCalculator
 import com.example.system.AppErrorLogger
@@ -36,7 +36,7 @@ interface DataMaintenanceActions : ViewModelCore, TransactionHelpers, CsvImportA
     /** Removes the bookings that are certainly stored twice (same bank booking); possible ones need the user. */
     fun removeDuplicateTransactions() {
         launchIo {
-            val pairs = CsvBankImporter.findDuplicates(repository.getAllTransactionsOnce()).certain
+            val pairs = CsvDuplicateDetection.findDuplicates(repository.getAllTransactionsOnce()).certain
             if (pairs.isEmpty()) {
                 emitMessage("Keine doppelten Buchungen gefunden.")
                 return@launchIo
@@ -56,7 +56,7 @@ interface DataMaintenanceActions : ViewModelCore, TransactionHelpers, CsvImportA
 
     suspend fun resolvePossibleDuplicatesNow(duplicateIds: Set<Long>, remove: Boolean) {
         val settings = preferences.getSettingsOnce()
-        val pairs = CsvBankImporter.findDuplicates(
+        val pairs = CsvDuplicateDetection.findDuplicates(
             repository.getAllTransactionsOnce().filter { !it.isHidden },
             settings.keptDuplicatePairs
         ).possible.filter { it.duplicate.id in duplicateIds }
@@ -74,7 +74,7 @@ interface DataMaintenanceActions : ViewModelCore, TransactionHelpers, CsvImportA
      * Deletes the repeated booking of each pair. Refunds, split bookings and IOU shares that pointed to it are moved
      * to the kept twin first, so no link points into the void; undo restores all of it.
      */
-    private suspend fun deleteDuplicatePairsNow(pairs: List<CsvBankImporter.DuplicatePair>, label: String) {
+    private suspend fun deleteDuplicatePairsNow(pairs: List<CsvDuplicateDetection.DuplicatePair>, label: String) {
         val removedToKeeper = pairs.associate { it.duplicate.id to it.keeper.id }
         fun moved(id: Long?): Long? = id?.let { removedToKeeper[it] ?: it }
         val allBefore = repository.getAllTransactionsOnce()

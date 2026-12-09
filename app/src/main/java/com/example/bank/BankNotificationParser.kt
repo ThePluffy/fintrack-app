@@ -7,6 +7,7 @@ import com.example.data.model.MerchantRuleEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.domain.CsvBankImporter
+import com.example.domain.CsvLiveCaptureMatching
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.ImportPreviewItem
@@ -25,8 +26,8 @@ import kotlin.math.abs
  */
 object BankNotificationParser {
 
-    /** Shared by every bank; imports recognise live captures by it ([CsvBankImporter.LIVE_CAPTURE_HASH_PREFIX]). */
-    const val HASH_PREFIX = CsvBankImporter.LIVE_CAPTURE_HASH_PREFIX
+    /** Shared by every bank; imports recognise live captures by it ([CsvLiveCaptureMatching.LIVE_CAPTURE_HASH_PREFIX]). */
+    const val HASH_PREFIX = CsvLiveCaptureMatching.LIVE_CAPTURE_HASH_PREFIX
 
     enum class EventKind {
         CARD_EXPENSE,

@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.domain.CsvMerchantRuleMatching
 import com.example.ui.components.ChoiceDropdown
 import com.example.ui.components.DropdownOption
 import com.example.data.model.BudgetEntity
@@ -64,7 +65,6 @@ import com.example.data.model.CategoryEntity
 import com.example.data.model.FixedItemEntity
 import com.example.data.model.FixedItemType
 import com.example.data.model.MerchantRuleEntity
-import com.example.domain.CsvBankImporter
 import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.FinanceCard
 import com.example.ui.components.SafeAppDialog
@@ -737,7 +737,7 @@ internal fun MerchantRuleEditDialog(
                         onValueChange = { pattern = it },
                         label = { Text("Enthält Text / Händlername") },
                         placeholder = { Text("z. B. REWE oder Deichmann") },
-                        supportingText = if (pattern.isNotBlank() && !CsvBankImporter.isValidRulePattern(pattern)) {
+                        supportingText = if (pattern.isNotBlank() && !CsvMerchantRuleMatching.isValidRulePattern(pattern)) {
                             { Text("Mindestens 2 Zeichen") }
                         } else null,
                         singleLine = true,
@@ -865,13 +865,13 @@ internal fun MerchantRuleEditDialog(
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = {
-                            if (CsvBankImporter.isValidRulePattern(pattern)) {
+                            if (CsvMerchantRuleMatching.isValidRulePattern(pattern)) {
                                 val trimmed = pattern.trim()
                                 onSave(
                                     trimmed,
                                     when {
                                         displayNameEdited -> displayName.trim()
-                                        existing != null -> CsvBankImporter.ruleDisplayNameOnSave(existing, trimmed)
+                                        existing != null -> CsvMerchantRuleMatching.ruleDisplayNameOnSave(existing, trimmed)
                                         else -> ""
                                     },
                                     selectedCatId,
@@ -880,7 +880,7 @@ internal fun MerchantRuleEditDialog(
                                 )
                             }
                         },
-                        enabled = CsvBankImporter.isValidRulePattern(pattern) && (selectedCatId > 0L || selectedFixedItemId != null),
+                        enabled = CsvMerchantRuleMatching.isValidRulePattern(pattern) && (selectedCatId > 0L || selectedFixedItemId != null),
                         modifier = Modifier.testTag("merchant_rule_save_btn")
                     ) {
                         Text("Speichern")

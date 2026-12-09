@@ -25,7 +25,7 @@ import com.example.domain.AccountBalanceSummary
 import com.example.domain.AnnualPoolBreakdown
 import com.example.domain.BudgetProgress
 import com.example.domain.ContractDeadlineWarning
-import com.example.domain.CsvBankImporter
+import com.example.domain.CsvDuplicateDetection
 import com.example.domain.CsvParseResult
 import com.example.domain.DateUtils
 import com.example.domain.MonthlyTrendPoint
@@ -84,7 +84,7 @@ data class FinanzKompassUiState(
     /** PayPal debits without an exactly matching PayPal purchase – the user decides whether they are transfers. */
     val payPalDebitsToReview: List<TransactionEntity> = emptyList(),
     /** Same account, day, amount and content stored in two runs: the user decides whether it is one booking twice. */
-    val possibleDuplicates: List<CsvBankImporter.DuplicatePair> = emptyList(),
+    val possibleDuplicates: List<CsvDuplicateDetection.DuplicatePair> = emptyList(),
     val payPalReleasesToReview: List<TransactionEntity> = emptyList(),
     /** Transfers between own accounts the user hid – hidden bookings are missing in the balances. */
     val hiddenTransfersToReview: List<OwnTransferMatcher.TransferPair> = emptyList(),

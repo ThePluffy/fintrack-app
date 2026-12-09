@@ -14,6 +14,7 @@ import com.example.data.model.TransactionType
 import com.example.data.model.autoFixedPurpose
 import com.example.domain.BackupSerializer
 import com.example.domain.CsvBankImporter
+import com.example.domain.CsvMerchantRuleMatching
 import com.example.domain.FinanceCalculator
 import com.example.domain.FullBackupPayload
 import com.example.domain.PayPalTransferMatcher
@@ -189,10 +190,10 @@ class MonthlyCostsTest {
     fun `most specific merchant rule wins regardless of the alphabetical order`() {
         fun rule(id: Long, pattern: String) = MerchantRuleEntity(id = id, pattern = pattern, categoryId = id)
         // Order of the database: alphabetical
-        val compiled = CsvBankImporter.compileMerchantRules(
+        val compiled = CsvMerchantRuleMatching.compileMerchantRules(
             listOf(rule(1, "Amazon"), rule(2, "Amazon Prime"), rule(3, "Mangopay"), rule(4, "PayPal"), rule(5, "Vinted"), rule(6, "X"))
         )
-        fun match(merchant: String, purpose: String = "") = CsvBankImporter.findMerchantRule(merchant, purpose, compiled)?.id
+        fun match(merchant: String, purpose: String = "") = CsvMerchantRuleMatching.findMerchantRule(merchant, purpose, compiled)?.id
         assertEquals(2L, match("Amazon Prime"))
         assertEquals(1L, match("Amazon"))
         assertEquals(5L, match("Vinted", "MGP Vinted · Mangopay · PayPal Express-Zahlung"))

@@ -2,8 +2,6 @@ package com.example.domain
 
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
-import com.example.domain.CsvBankImporter.LIVE_CAPTURE_HASH_PREFIX
-import com.example.domain.CsvBankImporter.LiveCaptureMerge
 import kotlin.math.abs
 
 /** Days between a card purchase (push notification) and its booking in the bank's export. */
@@ -11,9 +9,15 @@ private const val TYPICAL_SETTLEMENT_DAYS = 1
 
 /**
  * Bookings captured live from push notifications: matching them to the bank row that confirms them later and
- * merging pairs that were stored twice. Layer 7 of [CsvBankImporter].
+ * merging pairs that were stored twice. Part of the CSV import, see [CsvBankImporter].
  */
-sealed class CsvLiveCaptureMatching : CsvDuplicateDetection() {
+object CsvLiveCaptureMatching {
+
+    /** Hash prefix of bookings captured live from Trade Republic push notifications. */
+    const val LIVE_CAPTURE_HASH_PREFIX = "tr_notif_"
+
+    /** A live booking and the bank row stored twice for it, plus the single booking that replaces both. */
+    data class LiveCaptureMerge(val live: TransactionEntity, val bankRow: TransactionEntity, val merged: TransactionEntity)
 
     private val liveTokenSplitRegex = Regex("[^a-z0-9äöüß*]+")
     private val liveStopTokens = setOf(
@@ -23,7 +27,7 @@ sealed class CsvLiveCaptureMatching : CsvDuplicateDetection() {
     )
 
     /** Distinctive words of a shop text; "DHL*DCNQ37" also yields "dhl", the part before the star. */
-    internal fun shopTokens(text: String): Set<String> {
+    private fun shopTokens(text: String): Set<String> {
         val tokens = mutableSetOf<String>()
         for (raw in text.lowercase().split(liveTokenSplitRegex)) {
             for (token in listOf(raw.replace("*", ""), raw.substringBefore('*'))) {
@@ -43,7 +47,7 @@ sealed class CsvLiveCaptureMatching : CsvDuplicateDetection() {
      * Among several candidates the one with matching shop words wins, then the closest date. Without any matching
      * word the row is only matched when exactly one live booking is waiting – push texts often name the shop differently.
      */
-    fun findLiveCaptureMatch(
+    internal fun findLiveCaptureMatch(
         existingTransactions: List<TransactionEntity>,
         consumedExistingIds: Set<Long>,
         accountId: Long,
@@ -75,18 +79,18 @@ sealed class CsvLiveCaptureMatching : CsvDuplicateDetection() {
     }
 
     /** Whether a bank row could confirm [live] at all: same account, amount, direction and date window. */
-    protected fun isLiveCaptureWindowMatch(live: TransactionEntity, accountId: Long, dateKey: Int, amountCents: Long, signedCents: Long): Boolean =
+    internal fun isLiveCaptureWindowMatch(live: TransactionEntity, accountId: Long, dateKey: Int, amountCents: Long, signedCents: Long): Boolean =
         live.accountId == accountId &&
             !live.isHidden &&
             live.externalHash?.startsWith(LIVE_CAPTURE_HASH_PREFIX) == true &&
             (live.amountCents == amountCents || CashDepositMatcher.originalBankAmountCents(live) == amountCents) &&
             DateUtils.daysBetweenDateKeys(live.dateKey, dateKey) in -1..4 &&
-            isDirectionCompatibleForDuplicate(duplicateTypeOf(live), "", signedCents)
+            CsvDuplicateDetection.isDirectionCompatibleForDuplicate(CsvDuplicateDetection.duplicateTypeOf(live), "", signedCents)
 
     /** 2 = same shop text, 1 = a distinctive shop word in common, 0 = nothing in common. */
     internal fun liveCaptureTextScore(live: TransactionEntity, candidateMerchants: List<String>, candidatePurpose: String): Int {
         val textMatch = candidateMerchants.filter { it.isNotBlank() }.distinct().any { merchant ->
-            isSameBookingContent(live.merchantName, live.rawPurpose, merchant, candidatePurpose)
+            CsvDuplicateDetection.isSameBookingContent(live.merchantName, live.rawPurpose, merchant, candidatePurpose)
         }
         if (textMatch) return 2
         val candidateTokens = (candidateMerchants + candidatePurpose).flatMap { shopTokens(it) }.toSet()
@@ -157,7 +161,7 @@ sealed class CsvLiveCaptureMatching : CsvDuplicateDetection() {
                 liveTx.createdAt < bank.createdAt &&
                 liveTx.amountCents == bank.amountCents &&
                 DateUtils.daysBetweenDateKeys(liveTx.dateKey, bank.dateKey) in -1..4 &&
-                isDirectionCompatibleForDuplicate(duplicateTypeOf(liveTx), "", signedCentsOf(bank))
+                CsvDuplicateDetection.isDirectionCompatibleForDuplicate(CsvDuplicateDetection.duplicateTypeOf(liveTx), "", signedCentsOf(bank))
         val consumed = mutableSetOf<Long>()
         val result = mutableListOf<LiveCaptureMerge>()
         for (bank in bankRows) {

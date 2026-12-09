@@ -1,5 +1,5 @@
 // Types of the CSV import: the detected bank format, one preview row per booking, the parse result and the
-// statement balance. The import logic itself is CsvBankImporter and its Csv* layer files.
+// statement balance. The import logic itself is CsvBankImporter (parseCsv) and the Csv* topic objects it calls.
 
 package com.example.domain
 

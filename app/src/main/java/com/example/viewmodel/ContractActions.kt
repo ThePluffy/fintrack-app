@@ -8,7 +8,7 @@ import com.example.data.model.InsuranceCheckEntity
 import com.example.data.model.InsuranceStatus
 import com.example.data.model.TariffAlertEntity
 import com.example.data.model.UserLifeProfileEntity
-import com.example.domain.CsvBankImporter
+import com.example.domain.CsvFixedItemMatching
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.IndividualTariff
@@ -186,7 +186,7 @@ interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions 
                 it.isActive && it.isContract && it.type == entity.type && entity.providerName.isNotBlank() &&
                     it.providerName.equals(entity.providerName, ignoreCase = true) &&
                     IndividualTariff.kindOf(it) == IndividualTariff.kindOf(entity) &&
-                    it.interval == entity.interval && CsvBankImporter.isPlausibleFixedAmount(it, entity.amountCents)
+                    it.interval == entity.interval && CsvFixedItemMatching.isPlausibleFixedAmount(it, entity.amountCents)
             }
             if (sameContract != null) {
                 updateContractFromUpload(sameContract, entity)
