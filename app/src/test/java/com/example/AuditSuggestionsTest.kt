@@ -598,6 +598,13 @@ class AuditSuggestionsTest {
         // With its parts: both go
         vm.deleteTransactionWithSplitParts(repo.getAllTransactionsOnce().single { it.id == main.id })
         waitUntil("both deleted") { repo.getAllTransactionsOnce().isEmpty() }
+
+        // One Undo brings both back, still linked: the booking alone would miss the split-off amount
+        vm.undoLastActionNow()
+        val restored = repo.getAllTransactionsOnce()
+        assertEquals(setOf(main.id, part.id), restored.map { it.id }.toSet())
+        assertEquals(main.id, restored.single { it.id == part.id }.splitParentTxId)
+        assertEquals(7_000L, restored.single { it.id == main.id }.amountCents)
     }
 
     @Test

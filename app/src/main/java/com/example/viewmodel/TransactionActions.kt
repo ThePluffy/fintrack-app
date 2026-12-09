@@ -74,9 +74,20 @@ class TransactionActions(
 
     /** Deletes [tx] together with the parts once split off it ("Teil einer Buchung ändern / aufteilen"). */
     fun deleteTransactionWithSplitParts(tx: TransactionEntity) {
-        core.launchIo {
-            repository.getAllTransactionsOnce().filter { it.splitParentTxId == tx.id }.forEach { deleteTransactionNow(it) }
-            deleteTransactionNow(tx)
+        core.launchIo { deleteTransactionWithSplitPartsNow(tx) }
+    }
+
+    /** All in one transaction and one undo step: a single Undo brings the booking back together with its parts. */
+    suspend fun deleteTransactionWithSplitPartsNow(tx: TransactionEntity) {
+        val deletions = repository.atomically {
+            val parts = repository.getAllTransactionsOnce().filter { it.splitParentTxId == tx.id }
+            parts.map { deleteTransactionSteps(it) } + deleteTransactionSteps(tx)
+        }
+        val partCount = deletions.size - 1
+        val label = if (partCount == 0) deletions.last().label
+        else "Buchung „${tx.merchantName}“ mit $partCount Teilbuchung(en) gelöscht"
+        core.pushUndo(label) {
+            repository.atomically { deletions.asReversed().forEach { it.revert() } }
         }
     }
 
@@ -85,7 +96,15 @@ class TransactionActions(
     }
 
     suspend fun deleteTransactionNow(tx: TransactionEntity) {
-        run {
+        // Undo is offered only once every write of the delete has landed
+        val deletion = repository.atomically { deleteTransactionSteps(tx) }
+        core.pushUndo(deletion.label) { repository.atomically { deletion.revert() } }
+    }
+
+    private class Deletion(val label: String, val revert: suspend () -> Unit)
+
+    private suspend fun deleteTransactionSteps(tx: TransactionEntity): Deletion {
+        return run {
             val pointingRefunds = repository.getAllTransactionsOnce()
                 .filter { it.linkedRefundTxId == tx.id }
             pointingRefunds.forEach { refund ->
@@ -126,7 +145,7 @@ class TransactionActions(
             } else {
                 "Buchung „${tx.merchantName}“ gelöscht"
             }
-            core.pushUndo(label) {
+            Deletion(label) {
                 repository.upsertTransaction(tx)
                 if (!wasKeptHidden && expenseIouShares.isNotEmpty()) {
                     repository.upsertIouShares(expenseIouShares)
