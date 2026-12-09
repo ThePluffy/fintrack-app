@@ -10,13 +10,14 @@ import com.example.data.model.IouShareEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.model.isProratedFixedShare
+import com.example.domain.MonthlyTotalCalculations.CategoryPeriodNet
 import kotlin.math.max
 
 /**
  * Looking back and ahead: six-month trend, forecast for the next month and the year-to-date summary.
- * Layer 9 of [FinanceCalculator].
+ * Builds on the month totals of [MonthlyTotalCalculations].
  */
-sealed class TrendAndForecastCalculations : OverviewCalculations() {
+object TrendAndForecastCalculations {
 
     fun computeTrends(
         selectedYearMonth: String,
@@ -28,9 +29,9 @@ sealed class TrendAndForecastCalculations : OverviewCalculations() {
     ): List<MonthlyTrendPoint> {
         return (-5..0).map { offset ->
             val ym = DateUtils.addMonths(selectedYearMonth, offset)
-            val income = computeMonthlyIncomeCents(ym, fixedItems, transactions, categories, budgets, iouShares)
-            val fixedExp = computeMonthlyFixedExpensesCents(ym, fixedItems, transactions)
-            val monthlyNets = computeMonthlyVariableCategoryNets(ym, transactions, categories, budgets, iouShares)
+            val income = MonthlyTotalCalculations.computeMonthlyIncomeCents(ym, fixedItems, transactions, categories, budgets, iouShares)
+            val fixedExp = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents(ym, fixedItems, transactions)
+            val monthlyNets = MonthlyTotalCalculations.computeMonthlyVariableCategoryNets(ym, transactions, categories, budgets, iouShares)
             val varNetExp = monthlyNets.values.sumOf { it.netExpenseCents }
             val excessRefunds = monthlyNets.values.sumOf { it.excessRefundCents }
             MonthlyTrendPoint(
@@ -56,24 +57,24 @@ sealed class TrendAndForecastCalculations : OverviewCalculations() {
         iouShares: List<IouShareEntity> = emptyList()
     ): NextMonthForecast {
         val nextYm = DateUtils.addMonths(selectedYearMonth, 1)
-        val (frontedByExp, _) = buildExclusionMaps(iouShares, transactions)
-        val expectedIncome = computeMonthlyFixedIncomeCents(nextYm, fixedItems, transactions)
-        val expectedFixed = computeMonthlyFixedExpensesCents(nextYm, fixedItems, transactions)
+        val (frontedByExp, _) = IouAndLinkedCostCalculations.buildExclusionMaps(iouShares, transactions)
+        val expectedIncome = MonthlyTotalCalculations.computeMonthlyFixedIncomeCents(nextYm, fixedItems, transactions)
+        val expectedFixed = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents(nextYm, fixedItems, transactions)
 
-        val annualCatIds = annualScopedCategoryIds(categories, budgets)
+        val annualCatIds = MonthlyTotalCalculations.annualScopedCategoryIds(categories, budgets)
         val spreadByCategory = transactions
             .filter {
                 !it.isHidden && it.fixedItemId == null &&
                     it.allocationMode != ExpenseAllocationMode.SINGLE_MONTH && it.categoryId !in annualCatIds
             }
             .groupBy { it.categoryId }
-            .mapValues { (_, txs) -> txs.sumOf { expenseImpactForMonth(it, nextYm, frontedByExp[it.id] ?: 0L) } }
+            .mapValues { (_, txs) -> txs.sumOf { BookingImpactCalculations.expenseImpactForMonth(it, nextYm, frontedByExp[it.id] ?: 0L) } }
         val monthlyBudgets = budgets.filter { it.period == BudgetPeriod.MONTHLY }
         val budgetedCategoryIds = monthlyBudgets.map { it.categoryId }.toSet()
         // Budgets cover variable spending only (Fixposten are already counted in expectedFixed)
         val expectedBudgets = monthlyBudgets.sumOf { budget ->
             val extraAllocated = allocations
-                .filter { allocationAppliesTo(it, budget, nextYm) }
+                .filter { BudgetCalculations.allocationAppliesTo(it, budget, nextYm) }
                 .sumOf { it.amountCents }
             max(budget.limitCents + extraAllocated, spreadByCategory[budget.categoryId] ?: 0L)
         }
@@ -95,18 +96,18 @@ sealed class TrendAndForecastCalculations : OverviewCalculations() {
         iouShares: List<IouShareEntity> = emptyList()
     ): YearToDateSummary {
         val visibleTransactions = transactions.filter { !it.isHidden }
-        val (frontedByExp, repaidByInc) = buildExclusionMaps(iouShares, transactions)
-        val coverageKeys = realFixedCoverageKeys(visibleTransactions)
+        val (frontedByExp, repaidByInc) = IouAndLinkedCostCalculations.buildExclusionMaps(iouShares, transactions)
+        val coverageKeys = FixedItemCalculations.realFixedCoverageKeys(visibleTransactions)
         val eligibleTx = visibleTransactions.filter {
-            !it.isProratedFixedShare && !isSupersededAutoPlaceholder(it, coverageKeys)
+            !it.isProratedFixedShare && !FixedItemCalculations.isSupersededAutoPlaceholder(it, coverageKeys)
         }
         val fixedCosts = eligibleTx
             .filter { it.type == TransactionType.EXPENSE && it.fixedItemId != null && DateUtils.yearOf(it.yearMonth) == year }
-            .sumOf { effectiveOwnExpenseCents(it, frontedByExp[it.id] ?: 0L) }
+            .sumOf { BookingImpactCalculations.effectiveOwnExpenseCents(it, frontedByExp[it.id] ?: 0L) }
         val fixedIncome = eligibleTx
             .filter { it.type == TransactionType.INCOME && it.fixedItemId != null }
-            .sumOf { incomeImpactForYear(it, year, repaidByInc[it.id] ?: 0L) }
-        val refundShares = buildRefundShares(eligibleTx)
+            .sumOf { BookingImpactCalculations.incomeImpactForYear(it, year, repaidByInc[it.id] ?: 0L) }
+        val refundShares = BookingImpactCalculations.buildRefundShares(eligibleTx)
 
         val varExpByCat = mutableMapOf<Long?, Long>()
         val varRefByCat = mutableMapOf<Long?, Long>()
@@ -117,27 +118,27 @@ sealed class TrendAndForecastCalculations : OverviewCalculations() {
             val catId = tx.categoryId
             when (tx.type) {
                 TransactionType.EXPENSE -> {
-                    val impact = expenseImpactForYear(tx, year, frontedByExp[tx.id] ?: 0L)
+                    val impact = BookingImpactCalculations.expenseImpactForYear(tx, year, frontedByExp[tx.id] ?: 0L)
                     if (impact > 0L) {
                         varKeys.add(catId)
                         varExpByCat[catId] = (varExpByCat[catId] ?: 0L) + impact
                     }
                 }
                 TransactionType.REFUND -> {
-                    val share = refundShareOf(tx, refundShares)
-                    val impact = refundImpactForYear(tx, year, share)
+                    val share = BookingImpactCalculations.refundShareOf(tx, refundShares)
+                    val impact = BookingImpactCalculations.refundImpactForYear(tx, year, share)
                     if (impact > 0L) {
                         varKeys.add(catId)
                         varRefByCat[catId] = (varRefByCat[catId] ?: 0L) + impact
                     }
-                    val excess = refundExcessForYear(tx, year, share)
+                    val excess = BookingImpactCalculations.refundExcessForYear(tx, year, share)
                     if (excess > 0L) {
                         varKeys.add(null)
                         varIncByCat[null] = (varIncByCat[null] ?: 0L) + excess
                     }
                 }
                 TransactionType.INCOME -> {
-                    val ownInc = incomeImpactForYear(tx, year, repaidByInc[tx.id] ?: 0L)
+                    val ownInc = BookingImpactCalculations.incomeImpactForYear(tx, year, repaidByInc[tx.id] ?: 0L)
                     if (ownInc > 0L) {
                         varKeys.add(catId)
                         varIncByCat[catId] = (varIncByCat[catId] ?: 0L) + ownInc

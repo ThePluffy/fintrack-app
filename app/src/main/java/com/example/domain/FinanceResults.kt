@@ -1,5 +1,5 @@
-// Result types returned by FinanceCalculator: account balances, budget progress, overview and annual pool,
-// trends, forecasts and the what-if planner. Plain data classes, the calculations live in the *Calculations files.
+// Result types returned by the *Calculations objects: account balances, budget progress, overview and annual pool,
+// trends, forecasts and the what-if planner. Plain data classes.
 
 package com.example.domain
 

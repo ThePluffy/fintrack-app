@@ -12,9 +12,11 @@ import com.example.data.model.SavingsGoalEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.repository.FinanceRepository
+import com.example.domain.AnnualPoolCalculations
 import com.example.domain.BackupSerializer
-import com.example.domain.FinanceCalculator
 import com.example.domain.FullBackupPayload
+import com.example.domain.IouAndLinkedCostCalculations
+import com.example.domain.OverviewCalculations
 import com.example.viewmodel.FinanzKompassViewModel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -50,7 +52,7 @@ class LinkedIncomeCostsTest {
         CategoryEntity(id = 2, name = "Versand")
     )
 
-    private fun overview(txs: List<TransactionEntity>, yearMonth: String = ym) = FinanceCalculator.computeOverviewSummary(
+    private fun overview(txs: List<TransactionEntity>, yearMonth: String = ym) = OverviewCalculations.computeOverviewSummary(
         selectedYearMonth = yearMonth,
         financialMonthStartDay = 1,
         fixedItems = emptyList(),
@@ -65,10 +67,10 @@ class LinkedIncomeCostsTest {
     @Test
     fun `cost of a savings goal income is not own spending and the goal gets the net amount`() {
         val txs = listOf(income(1, 2_100, goalId = 7), expense(2, 300, costOf = 1))
-        val maps = FinanceCalculator.buildLinkedCostMaps(txs)
+        val maps = IouAndLinkedCostCalculations.buildLinkedCostMaps(txs)
         assertEquals(mapOf(2L to 300L), maps.coveredByExpense)
-        assertEquals(1_800L, FinanceCalculator.netGoalCreditCents(txs[0], maps.costByIncome))
-        assertEquals(1_800L, FinanceCalculator.computeTotalSavedInYearCents(2026, emptyList(), txs))
+        assertEquals(1_800L, IouAndLinkedCostCalculations.netGoalCreditCents(txs[0], maps.costByIncome))
+        assertEquals(1_800L, AnnualPoolCalculations.computeTotalSavedInYearCents(2026, emptyList(), txs))
 
         val o = overview(txs)
         assertEquals(0L, o.totalMonthlyIncomeCents)
@@ -98,7 +100,7 @@ class LinkedIncomeCostsTest {
     @Test
     fun `costs beyond the income stay own spending`() {
         val txs = listOf(income(1, 500), expense(2, 300, costOf = 1, day = 11), expense(3, 400, costOf = 1, day = 12))
-        val maps = FinanceCalculator.buildLinkedCostMaps(txs)
+        val maps = IouAndLinkedCostCalculations.buildLinkedCostMaps(txs)
         assertEquals(mapOf(2L to 300L, 3L to 200L), maps.coveredByExpense)
         assertEquals(500L, maps.costByIncome[1L])
         val o = overview(txs)
@@ -109,9 +111,9 @@ class LinkedIncomeCostsTest {
     @Test
     fun `hidden income or fixed expense carries no cost`() {
         val hidden = listOf(income(1, 2_100).copy(isHidden = true), expense(2, 300, costOf = 1))
-        assertEquals(emptyMap<Long, Long>(), FinanceCalculator.buildLinkedCostMaps(hidden).coveredByExpense)
+        assertEquals(emptyMap<Long, Long>(), IouAndLinkedCostCalculations.buildLinkedCostMaps(hidden).coveredByExpense)
         val fixed = listOf(income(1, 2_100), expense(2, 300, costOf = 1).copy(fixedItemId = 9))
-        assertEquals(emptyMap<Long, Long>(), FinanceCalculator.buildLinkedCostMaps(fixed).coveredByExpense)
+        assertEquals(emptyMap<Long, Long>(), IouAndLinkedCostCalculations.buildLinkedCostMaps(fixed).coveredByExpense)
     }
 
     // --- ViewModel: savings goal progress follows the links ---------------------------------------------------

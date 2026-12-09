@@ -7,8 +7,8 @@ import com.example.data.model.MerchantRuleEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.repository.syncSavingsGoalsForChanges
+import com.example.domain.BookingImpactCalculations
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
 import com.example.domain.MerchantNameExtractor
 import kotlinx.coroutines.flow.update
 
@@ -279,7 +279,7 @@ interface TransactionActions : ViewModelCore, TransactionHelpers, TransferAction
                     movedRefundSnapshots += moveLinkedRefundsWithExpense(other, categoryId)
                 }
             }
-            movedRefundSnapshots.forEach { affectedMonths.add(FinanceCalculator.effectiveRefundYearMonth(it)) }
+            movedRefundSnapshots.forEach { affectedMonths.add(BookingImpactCalculations.effectiveRefundYearMonth(it)) }
 
             val catName = targetCat?.name ?: "Kategorie"
             val label = if (modifiedSnapshots.size > 1) {

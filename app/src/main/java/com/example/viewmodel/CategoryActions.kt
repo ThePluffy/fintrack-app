@@ -7,7 +7,7 @@ import com.example.data.model.CategoryEntity
 import com.example.data.model.IncomeAllocationScope
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
-import com.example.domain.FinanceCalculator
+import com.example.domain.BudgetCalculations
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -192,7 +192,7 @@ interface CategoryActions : ViewModelCore {
             val currentCategories = repository.getCategoriesOnce()
             if (currentCategories.size <= 1) return@launchIo
             val transactions = repository.getAllTransactionsOnce()
-            val sorted = FinanceCalculator.sortCategoriesByUsage(currentCategories, transactions)
+            val sorted = BudgetCalculations.sortCategoriesByUsage(currentCategories, transactions)
             if (sorted == currentCategories) {
                 emitMessage("Kategorien sind bereits nach Häufigkeit sortiert.")
                 return@launchIo

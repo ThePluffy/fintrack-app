@@ -8,17 +8,17 @@ import com.example.bank.BankSyncManager
 import com.example.bank.FirstImport
 import com.example.data.model.AccountEntity
 import com.example.domain.CsvPreviewEditing
-import com.example.domain.StatementBalance
 import com.example.data.model.BalanceAnchorSource
 import com.example.data.model.CategoryEntity
 import com.example.data.model.TransactionType
+import com.example.domain.AccountBalanceCalculations
 import com.example.domain.BankCsvFormat
 import com.example.domain.CsvBankImporter
 import com.example.domain.CsvParseResult
 import com.example.domain.CurrencyUtils
-import com.example.domain.FinanceCalculator
 import com.example.domain.ImportPreviewItem
 import com.example.domain.MerchantNameExtractor
+import com.example.domain.StatementBalance
 import com.example.system.AppErrorLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -554,7 +554,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
         BankSyncManager.adoptBalance(
             repository, accountId, statement.cents, statement.dateKey, System.currentTimeMillis(), BalanceAnchorSource.CSV
         )
-        val balance = FinanceCalculator.computeAccountBalances(
+        val balance = AccountBalanceCalculations.computeAccountBalances(
             repository.getAccountsOnce().filter { it.id == accountId },
             repository.getAllTransactionsOnce(),
             _todayDateKey.value

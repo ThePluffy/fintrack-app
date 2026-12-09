@@ -4,10 +4,10 @@ import android.content.Context
 import com.example.data.model.BudgetPeriod
 import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.repository.FinanceRepository
+import com.example.domain.BudgetCalculations
 import com.example.domain.ContractDeadlines
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
 
 object BudgetAlerts {
     /**
@@ -35,7 +35,7 @@ object BudgetAlerts {
         val allocations = repository.getBudgetAllocationsOnce()
         val iouShares = repository.getIouSharesOnce()
 
-        val progressList = FinanceCalculator.computeBudgetProgressList(
+        val progressList = BudgetCalculations.computeBudgetProgressList(
             budgets = budgets,
             categories = categories,
             transactions = transactions,

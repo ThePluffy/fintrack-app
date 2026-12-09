@@ -465,7 +465,7 @@ class BankSyncManager(
                 ?: throw IllegalStateException("Enable Banking ist noch nicht eingerichtet.")
         )
 
-        /** Makes [cents] the real balance of the app account [accountId] (see FinanceCalculator.countsAfterAnchor). */
+        /** Makes [cents] the real balance of the app account [accountId] (see AccountBalanceCalculations.countsAfterAnchor). */
         suspend fun adoptBalance(
             repository: FinanceRepository,
             accountId: Long,

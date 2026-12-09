@@ -476,7 +476,7 @@ class BankConnectionTest {
         assertEquals(com.example.data.model.BalanceAnchorSource.BANK_SYNC, account.balanceAnchorSource)
         assertEquals(-1_234L, store.load().connections.single().accounts.single().balanceCents)
         // The fetched booking is part of the bank's balance and is not added again
-        val balance = com.example.domain.FinanceCalculator.computeAccountBalances(
+        val balance = com.example.domain.AccountBalanceCalculations.computeAccountBalances(
             repository.getAccountsOnce(), repository.getAllTransactionsOnce(), today().replace("-", "").toInt()
         ).single { it.account.id == accountId }
         assertEquals(-1_234L, balance.balanceCents)
@@ -488,7 +488,7 @@ class BankConnectionTest {
                 dateKey = today().replace("-", "").toInt(), accountId = accountId, createdAt = clock + 1_000L
             )
         )
-        val later = com.example.domain.FinanceCalculator.computeAccountBalances(
+        val later = com.example.domain.AccountBalanceCalculations.computeAccountBalances(
             repository.getAccountsOnce(), repository.getAllTransactionsOnce(), today().replace("-", "").toInt()
         ).single { it.account.id == accountId }
         assertEquals(-1_534L, later.balanceCents)

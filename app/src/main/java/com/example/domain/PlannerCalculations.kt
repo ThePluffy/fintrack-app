@@ -4,9 +4,9 @@ import kotlin.math.roundToLong
 
 /**
  * The what-if planner: monthly result with recommendations and the multi-month projection against the baseline.
- * Top layer of [FinanceCalculator] (it uses none of the layers below).
+ * Uses no other calculation object.
  */
-sealed class PlannerCalculations : TrendAndForecastCalculations() {
+object PlannerCalculations {
 
     fun computePlannerResult(allItems: List<PlannerItem>, yearMonth: String? = null): PlannerResult {
         // The monthly result is about [yearMonth]: items that start later or already ended don't count there

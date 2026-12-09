@@ -13,14 +13,22 @@ import com.example.data.model.MerchantRuleEntity
 import com.example.data.model.MonthlySavingsEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
+import com.example.domain.AccountBalanceCalculations
+import com.example.domain.AnnualPoolCalculations
 import com.example.domain.BackupSerializer
+import com.example.domain.BookingImpactCalculations
+import com.example.domain.BudgetCalculations
 import com.example.domain.CsvBankImporter
 import com.example.domain.CsvMerchantRuleMatching
 import com.example.domain.CsvPreviewEditing
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
+import com.example.domain.FixedItemCalculations
 import com.example.domain.MerchantNameExtractor
+import com.example.domain.MonthlyTotalCalculations
+import com.example.domain.OverviewCalculations
+import com.example.domain.PlannerCalculations
 import com.example.domain.PlannerItem
+import com.example.domain.TrendAndForecastCalculations
 import com.example.system.AppErrorLogger
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -67,10 +75,10 @@ class FinanceEngineUnitTest {
         assertEquals(TransactionType.EXPENSE, parsed.items[1].type)
 
         val entities = parsed.items.map { CsvPreviewEditing.toTransactionEntity(it) }
-        val balances = FinanceCalculator.computeAccountBalances(listOf(commerzbank, paypal), entities)
+        val balances = AccountBalanceCalculations.computeAccountBalances(listOf(commerzbank, paypal), entities)
         assertEquals(100_000L - 4_990L - 5_000L, balances.first { it.account.id == 1L }.balanceCents)
 
-        val progress = FinanceCalculator.computeBudgetProgressList(
+        val progress = BudgetCalculations.computeBudgetProgressList(
             budgets = listOf(budget),
             categories = listOf(shopping),
             transactions = entities,
@@ -127,7 +135,7 @@ class FinanceEngineUnitTest {
             )
         )
 
-        val progress = FinanceCalculator.computeBudgetProgressList(
+        val progress = BudgetCalculations.computeBudgetProgressList(
             budgets = listOf(budget),
             categories = listOf(shopping),
             transactions = txs,
@@ -161,13 +169,13 @@ class FinanceEngineUnitTest {
             spreadMonthsCount = 3
         )
 
-        assertEquals(10_000L, FinanceCalculator.expenseImpactForMonth(vacation, "2026-03"))
-        assertEquals(10_000L, FinanceCalculator.expenseImpactForMonth(vacation, "2026-08"))
-        assertEquals(0L, FinanceCalculator.expenseImpactForMonth(vacation, "2027-03"))
+        assertEquals(10_000L, BookingImpactCalculations.expenseImpactForMonth(vacation, "2026-03"))
+        assertEquals(10_000L, BookingImpactCalculations.expenseImpactForMonth(vacation, "2026-08"))
+        assertEquals(0L, BookingImpactCalculations.expenseImpactForMonth(vacation, "2027-03"))
 
-        assertEquals(10_000L, FinanceCalculator.expenseImpactForMonth(semesterTicket, "2026-03"))
-        assertEquals(10_000L, FinanceCalculator.expenseImpactForMonth(semesterTicket, "2026-05"))
-        assertEquals(0L, FinanceCalculator.expenseImpactForMonth(semesterTicket, "2026-06"))
+        assertEquals(10_000L, BookingImpactCalculations.expenseImpactForMonth(semesterTicket, "2026-03"))
+        assertEquals(10_000L, BookingImpactCalculations.expenseImpactForMonth(semesterTicket, "2026-05"))
+        assertEquals(0L, BookingImpactCalculations.expenseImpactForMonth(semesterTicket, "2026-06"))
     }
 
     @Test
@@ -189,7 +197,7 @@ class FinanceEngineUnitTest {
         // User allocates 300 EUR of free year money to a budget -> 800 EUR free year money left
         val allocations = listOf(BudgetAllocationEntity(budgetId = 1, year = 2025, targetYearMonth = "2025-01", amountCents = 30_000L))
 
-        val freeYear = FinanceCalculator.computeFreeYearMoneyCents(
+        val freeYear = AnnualPoolCalculations.computeFreeYearMoneyCents(
             year = 2025,
             fixedItems = listOf(income, rent),
             transactions = listOf(expense, bonusAnnual),
@@ -207,7 +215,7 @@ class FinanceEngineUnitTest {
             PlannerItem(id = "3", title = "Internet", amountCents = 4_000L, divisor = 2), // 20 EUR
             PlannerItem(id = "4", title = "Lebensmittel", amountCents = 35_000L, isBudget = true)
         )
-        val result = FinanceCalculator.computePlannerResult(items)
+        val result = PlannerCalculations.computePlannerResult(items)
         assertEquals(90_000L, result.totalIncomeCents)
         assertEquals(62_000L, result.totalFixedExpensesCents)
         assertEquals(35_000L, result.totalBudgetsCents)
@@ -291,7 +299,7 @@ class FinanceEngineUnitTest {
             accountId = 2, categoryId = 5
         )
         val allTxs = listOf(kinoExpense) + parsed.items.map { CsvPreviewEditing.toTransactionEntity(it) }
-        val progress = FinanceCalculator.computeBudgetProgressList(
+        val progress = BudgetCalculations.computeBudgetProgressList(
             budgets = listOf(budget),
             categories = listOf(freizeit),
             transactions = allTxs,
@@ -678,7 +686,7 @@ class FinanceEngineUnitTest {
             )
         )
 
-        val progressList = FinanceCalculator.computeBudgetProgressList(
+        val progressList = BudgetCalculations.computeBudgetProgressList(
             budgets = budgets,
             categories = categories,
             transactions = txs,
@@ -689,7 +697,7 @@ class FinanceEngineUnitTest {
         assertEquals(60_000L, urlaubProgress.netSpentCents)
         assertEquals(50, urlaubProgress.percentInt)
 
-        val overview = FinanceCalculator.computeOverviewSummary(
+        val overview = OverviewCalculations.computeOverviewSummary(
             selectedYearMonth = "2025-03",
             financialMonthStartDay = 1,
             fixedItems = listOf(salary, rent),
@@ -705,7 +713,7 @@ class FinanceEngineUnitTest {
         assertEquals(80_000L, overview.annualCategoryExpensesInMonthCents)
 
         // Monthly Trends exclude annual-category expenses (only Miete 1000 + REWE 150 = 1150 EUR)
-        val trends = FinanceCalculator.computeTrends(
+        val trends = TrendAndForecastCalculations.computeTrends(
             selectedYearMonth = "2025-03",
             fixedItems = listOf(salary, rent),
             transactions = txs,
@@ -718,7 +726,7 @@ class FinanceEngineUnitTest {
         // Month surplus (excl. annual expenses) = 3000 - 1000 - 150 = 1850 EUR
         // Annual category expenses = 600 + 200 = 800 EUR (200 EUR unbudgeted)
         // Free year money = 1850 - 800 = 1050 EUR
-        val pool = FinanceCalculator.computeAnnualPoolBreakdown(
+        val pool = AnnualPoolCalculations.computeAnnualPoolBreakdown(
             year = 2025,
             fixedItems = listOf(salary, rent),
             transactions = txs,
@@ -764,7 +772,7 @@ class FinanceEngineUnitTest {
 
         val salary = FixedItemEntity(id = 1, title = "Gehalt", amountCents = 200_000L, type = FixedItemType.INCOME)
         // Monthly income must NOT include annual-scoped Zinsen (stays 2000 EUR)
-        val monthlyIncome = FinanceCalculator.computeMonthlyIncomeCents(
+        val monthlyIncome = MonthlyTotalCalculations.computeMonthlyIncomeCents(
             yearMonth = "2025-03",
             fixedItems = listOf(salary),
             transactions = listOf(importedTx),
@@ -773,7 +781,7 @@ class FinanceEngineUnitTest {
         assertEquals(200_000L, monthlyIncome)
 
         // Annual pool includes Zinsen (+45 EUR) directly in annualScopedIncomeCents & freeYearMoneyCents
-        val pool = FinanceCalculator.computeAnnualPoolBreakdown(
+        val pool = AnnualPoolCalculations.computeAnnualPoolBreakdown(
             year = 2025,
             fixedItems = listOf(salary),
             transactions = listOf(importedTx),
@@ -846,7 +854,7 @@ class FinanceEngineUnitTest {
         val txs = listOf(purchase, crossMonthRefund)
 
         // February budget receives the 40 EUR refund -> netSpent = 60 EUR
-        val febProgress = FinanceCalculator.computeBudgetProgressList(
+        val febProgress = BudgetCalculations.computeBudgetProgressList(
             budgets = listOf(shoppingBudget),
             categories = listOf(shopping),
             transactions = txs,
@@ -858,7 +866,7 @@ class FinanceEngineUnitTest {
         assertEquals(6_000L, febProgress.netSpentCents)
 
         // March budget does NOT get the refund (it was attributed to February)
-        val marProgress = FinanceCalculator.computeBudgetProgressList(
+        val marProgress = BudgetCalculations.computeBudgetProgressList(
             budgets = listOf(shoppingBudget),
             categories = listOf(shopping),
             transactions = txs,
@@ -870,7 +878,7 @@ class FinanceEngineUnitTest {
         assertEquals(0L, marProgress.netSpentCents)
 
         // Trends: Feb has 60 EUR net expense, Mar has 0 EUR
-        val trends = FinanceCalculator.computeTrends(
+        val trends = TrendAndForecastCalculations.computeTrends(
             selectedYearMonth = "2025-03",
             fixedItems = listOf(salary),
             transactions = txs,
@@ -883,11 +891,11 @@ class FinanceEngineUnitTest {
         assertEquals(0L, marTrend.expenseCents)
 
         // Account balance stays exact (1000 - 100 + 40 = 940 EUR)
-        val balances = FinanceCalculator.computeAccountBalances(listOf(acc), txs)
+        val balances = AccountBalanceCalculations.computeAccountBalances(listOf(acc), txs)
         assertEquals(94_000L, balances.single().balanceCents)
 
         // YTD 2025 includes the cross-month refund attributed to 2025-02 -> ongoingExpensesCents == 60 EUR
-        val ytd2025 = FinanceCalculator.computeYearToDateSummary(
+        val ytd2025 = TrendAndForecastCalculations.computeYearToDateSummary(
             year = 2025,
             transactions = txs
         )
@@ -903,11 +911,11 @@ class FinanceEngineUnitTest {
         )
         assertEquals(
             5_000L,
-            FinanceCalculator.computeYearToDateSummary(2025, txs + crossYearRefund).ongoingExpensesCents
+            TrendAndForecastCalculations.computeYearToDateSummary(2025, txs + crossYearRefund).ongoingExpensesCents
         )
         assertEquals(
             0L,
-            FinanceCalculator.computeYearToDateSummary(2026, txs + crossYearRefund).ongoingExpensesCents
+            TrendAndForecastCalculations.computeYearToDateSummary(2026, txs + crossYearRefund).ongoingExpensesCents
         )
     }
 
@@ -939,8 +947,8 @@ class FinanceEngineUnitTest {
             // No booking for Strom -> must use planned 100 EUR
         )
 
-        val marchIncome = FinanceCalculator.computeMonthlyIncomeCents("2025-03", fixedItems, txsMarch)
-        val marchFixedExp = FinanceCalculator.computeMonthlyFixedExpensesCents("2025-03", fixedItems, txsMarch)
+        val marchIncome = MonthlyTotalCalculations.computeMonthlyIncomeCents("2025-03", fixedItems, txsMarch)
+        val marchFixedExp = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents("2025-03", fixedItems, txsMarch)
         assertEquals(220_000L, marchIncome)
         assertEquals(105_000L, marchFixedExp)
 
@@ -952,7 +960,7 @@ class FinanceEngineUnitTest {
                 accountId = 1L, fixedItemId = 2L, isAutoGeneratedFixed = false
             )
         )
-        val aprilFixedExp = FinanceCalculator.computeMonthlyFixedExpensesCents("2025-04", fixedItems, txsLowerRent)
+        val aprilFixedExp = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents("2025-04", fixedItems, txsLowerRent)
         assertEquals(90_000L, aprilFixedExp) // 800 real rent + 100 planned Strom
     }
 
@@ -982,8 +990,8 @@ class FinanceEngineUnitTest {
             )
         )
 
-        assertEquals(31, FinanceCalculator.resolveLatestFixedDayOfMonth(5L, txs))
-        assertEquals(null, FinanceCalculator.resolveLatestFixedDayOfMonth(99L, txs))
+        assertEquals(31, FixedItemCalculations.resolveLatestFixedDayOfMonth(5L, txs))
+        assertEquals(null, FixedItemCalculations.resolveLatestFixedDayOfMonth(99L, txs))
     }
 
     @Test
@@ -1095,8 +1103,8 @@ class FinanceEngineUnitTest {
             )
         )
 
-        val monthlyIncome = FinanceCalculator.computeMonthlyIncomeCents("2025-05", emptyList(), txs, cats)
-        val overview = FinanceCalculator.computeOverviewSummary(
+        val monthlyIncome = MonthlyTotalCalculations.computeMonthlyIncomeCents("2025-05", emptyList(), txs, cats)
+        val overview = OverviewCalculations.computeOverviewSummary(
             selectedYearMonth = "2025-05",
             financialMonthStartDay = 1,
             fixedItems = emptyList(),
@@ -1112,14 +1120,14 @@ class FinanceEngineUnitTest {
         assertEquals(4_451L, overview.availableCents)
         // Bank balance matches exact cashflow (+50.00 - 5.49 = +44.51)
         val acc = AccountEntity(id = 1L, name = "Giro", initialBalanceCents = 0L)
-        assertEquals(4_451L, FinanceCalculator.computeAccountBalances(listOf(acc), txs).single().balanceCents)
+        assertEquals(4_451L, AccountBalanceCalculations.computeAccountBalances(listOf(acc), txs).single().balanceCents)
 
         // Deficit case: shipping (-70 EUR) exceeds sale (+50 EUR) -> 0 EUR net income, 20 EUR unbudgeted expense, -20 EUR available
         val deficitTxs = listOf(
             txs[0],
             txs[1].copy(amountCents = 7_000L)
         )
-        val deficitOverview = FinanceCalculator.computeOverviewSummary(
+        val deficitOverview = OverviewCalculations.computeOverviewSummary(
             selectedYearMonth = "2025-05",
             financialMonthStartDay = 1,
             fixedItems = emptyList(),
@@ -1166,7 +1174,7 @@ class FinanceEngineUnitTest {
             )
         )
 
-        val partialProgress = FinanceCalculator.computeBudgetProgressList(
+        val partialProgress = BudgetCalculations.computeBudgetProgressList(
             budgets = listOf(budget),
             categories = cats,
             transactions = partialTxs,
@@ -1176,7 +1184,7 @@ class FinanceEngineUnitTest {
         assertEquals(3_000L, partialProgress.single().netSpentCents)
         assertEquals(7_000L, partialProgress.single().remainingCents)
 
-        val partialOverview = FinanceCalculator.computeOverviewSummary(
+        val partialOverview = OverviewCalculations.computeOverviewSummary(
             selectedYearMonth = "2025-06",
             financialMonthStartDay = 1,
             fixedItems = emptyList(),
@@ -1194,7 +1202,7 @@ class FinanceEngineUnitTest {
             partialTxs[0],
             partialTxs[1].copy(amountCents = 10_000L)
         )
-        val surplusProgress = FinanceCalculator.computeBudgetProgressList(
+        val surplusProgress = BudgetCalculations.computeBudgetProgressList(
             budgets = listOf(budget),
             categories = cats,
             transactions = surplusTxs,
@@ -1203,7 +1211,7 @@ class FinanceEngineUnitTest {
         )
         assertEquals(0L, surplusProgress.single().netSpentCents)
 
-        val surplusOverview = FinanceCalculator.computeOverviewSummary(
+        val surplusOverview = OverviewCalculations.computeOverviewSummary(
             selectedYearMonth = "2025-06",
             financialMonthStartDay = 1,
             fixedItems = emptyList(),
@@ -1233,7 +1241,7 @@ class FinanceEngineUnitTest {
             TransactionEntity(id = 6L, merchantName = "S2", amountCents = 500L, type = TransactionType.INCOME, yearMonth = "2025-05", dayOfMonth = 6, dateKey = 20250506, accountId = 1L, categoryId = 5L)
         )
 
-        val sorted = FinanceCalculator.sortCategoriesByUsage(listOf(catA, catB, catC, incA, incB), txs)
+        val sorted = BudgetCalculations.sortCategoriesByUsage(listOf(catA, catB, catC, incA, incB), txs)
         val sortedExp = sorted.filter { !it.isIncome }.sortedBy { it.sortOrder }
         val sortedInc = sorted.filter { it.isIncome }.sortedBy { it.sortOrder }
 
@@ -1248,7 +1256,7 @@ class FinanceEngineUnitTest {
             BudgetEntity(id = 11L, name = "Gamma Budget", categoryId = 3L, limitCents = 10_000L, period = BudgetPeriod.MONTHLY),
             BudgetEntity(id = 12L, name = "Beta Budget", categoryId = 2L, limitCents = 10_000L, period = BudgetPeriod.MONTHLY)
         )
-        val orderedBudgets = FinanceCalculator.computeBudgetProgressList(
+        val orderedBudgets = BudgetCalculations.computeBudgetProgressList(
             budgets = budgets,
             categories = sorted,
             transactions = txs,

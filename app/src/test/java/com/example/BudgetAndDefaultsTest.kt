@@ -19,10 +19,15 @@ import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.model.autoFixedPurpose
 import com.example.data.repository.FinanceRepository
+import com.example.domain.AccountBalanceCalculations
+import com.example.domain.AnnualPoolCalculations
+import com.example.domain.BudgetCalculations
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
+import com.example.domain.OverviewCalculations
 import com.example.domain.OverviewSummary
+import com.example.domain.PlannerCalculations
 import com.example.domain.PlannerItem
+import com.example.domain.TrendAndForecastCalculations
 import com.example.ui.screens.shouldStartOnboarding
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -50,7 +55,7 @@ class BudgetAndDefaultsTest {
         )
 
     private fun overview(limit: Long, transactions: List<TransactionEntity>): OverviewSummary =
-        FinanceCalculator.computeOverviewSummary(
+        OverviewCalculations.computeOverviewSummary(
             selectedYearMonth = ym,
             financialMonthStartDay = 1,
             fixedItems = listOf(income, rent),
@@ -96,7 +101,7 @@ class BudgetAndDefaultsTest {
 
     @Test
     fun `unspent budget is still available`() {
-        val o = FinanceCalculator.computeOverviewSummary(
+        val o = OverviewCalculations.computeOverviewSummary(
             ym, 1, listOf(income, rent.copy(categoryId = null)),
             listOf(BudgetEntity(id = 1, name = "Wohnen", categoryId = 1, limitCents = 60_000)),
             listOf(wohnen), emptyList(), emptyList()
@@ -143,7 +148,7 @@ class BudgetAndDefaultsTest {
         val variable = expense(12, 8_000)
         val txs = listOf(rentBooking, yearlyPayment, yearlyShare, variable)
 
-        val progress = FinanceCalculator.computeBudgetProgressList(
+        val progress = BudgetCalculations.computeBudgetProgressList(
             budgets = listOf(monthlyBudget, annualBudget),
             categories = listOf(wohnen),
             transactions = txs,
@@ -152,7 +157,7 @@ class BudgetAndDefaultsTest {
         )
         val monthlyProgress = progress.first { it.budget.id == 1L }
         val annualProgress = progress.first { it.budget.id == 2L }
-        val o = FinanceCalculator.computeOverviewSummary(
+        val o = OverviewCalculations.computeOverviewSummary(
             selectedYearMonth = ym,
             financialMonthStartDay = 1,
             fixedItems = listOf(income, rent, yearlyFixed),
@@ -167,12 +172,12 @@ class BudgetAndDefaultsTest {
         assertEquals(8_000L, annualProgress.netSpentCents)
         assertEquals(o.budgetSpentCents, monthlyProgress.netSpentCents)
         assertEquals(52_000L, o.fixedExpensesCents)
-        assertEquals(0L, FinanceCalculator.computeOverdrawnTotalCents(progress))
+        assertEquals(0L, BudgetCalculations.computeOverdrawnTotalCents(progress))
     }
 
     @Test
     fun `next month forecast reserves fixed costs and variable budgets separately`() {
-        val forecast = FinanceCalculator.computeNextMonthForecast(
+        val forecast = TrendAndForecastCalculations.computeNextMonthForecast(
             ym, listOf(income, rent), listOf(BudgetEntity(id = 1, name = "Wohnen", categoryId = 1, limitCents = 60_000))
         )
         assertEquals(50_000L, forecast.expectedFixedExpensesCents)
@@ -203,7 +208,7 @@ class BudgetAndDefaultsTest {
         assertEquals(0, repo.ensureAutoFixedTransactionsForMonth(month))
         val stored = repo.getAllTransactionsOnce().single()
         assertTrue(stored.isHidden)
-        assertEquals(0L, FinanceCalculator.computeAccountBalances(repo.getAccountsOnce(), listOf(stored)).sumOf { it.balanceCents })
+        assertEquals(0L, AccountBalanceCalculations.computeAccountBalances(repo.getAccountsOnce(), listOf(stored)).sumOf { it.balanceCents })
 
         // Other months are unaffected
         assertEquals(1, repo.ensureAutoFixedTransactionsForMonth(DateUtils.addMonths(month, 1)))
@@ -269,7 +274,7 @@ class BudgetAndDefaultsTest {
                 amountCents = 5_000
             )
         )
-        val o = FinanceCalculator.computeOverviewSummary(
+        val o = OverviewCalculations.computeOverviewSummary(
             selectedYearMonth = ym,
             financialMonthStartDay = 1,
             fixedItems = listOf(income, rent),
@@ -278,7 +283,7 @@ class BudgetAndDefaultsTest {
             transactions = txs,
             allocations = allocations
         )
-        val pfm = FinanceCalculator.computePlannedFreeMoneySummary(ym, listOf(income, rent), o, budgets, allocations)
+        val pfm = OverviewCalculations.computePlannedFreeMoneySummary(ym, listOf(income, rent), o, budgets, allocations)
         // 2000 income - 500 rent = 1500 planned free; 1500 - 120 - 45 = 1335 remaining
         assertEquals(150_000L, pfm.plannedFreeCents)
         assertEquals(16_500L, pfm.netVariableSpentCents)
@@ -295,7 +300,7 @@ class BudgetAndDefaultsTest {
             BudgetEntity(id = 1, name = "Wohnen", categoryId = 1, limitCents = 90_000, period = BudgetPeriod.MONTHLY),
             BudgetEntity(id = 3, name = "Shopping", categoryId = 2, limitCents = 80_000, period = BudgetPeriod.MONTHLY)
         )
-        val overPfm = FinanceCalculator.computePlannedFreeMoneySummary(ym, listOf(income, rent), o, overPlannedBudgets)
+        val overPfm = OverviewCalculations.computePlannedFreeMoneySummary(ym, listOf(income, rent), o, overPlannedBudgets)
         assertEquals(170_000L, overPfm.plannedMonthlyBudgetsCents)
         assertEquals(20_000L, overPfm.budgetsVsPlannedFreeDeltaCents)
         assertEquals(0L, overPfm.unplannedFreeCents)
@@ -328,7 +333,7 @@ class BudgetAndDefaultsTest {
             )
         )
 
-        val filtered = FinanceCalculator.filterValidBudgetSuggestions(
+        val filtered = BudgetCalculations.filterValidBudgetSuggestions(
             suggestions = rawSuggestions,
             categories = listOf(foodCat, funCat),
             existingBudgets = existing,
@@ -375,7 +380,7 @@ class BudgetAndDefaultsTest {
                 reduceToLimitCents = 8_000
             )
         )
-        val resExplicit = FinanceCalculator.filterValidBudgetSuggestions(
+        val resExplicit = BudgetCalculations.filterValidBudgetSuggestions(
             suggestions = explicitShift,
             categories = listOf(foodCat, shopCat, funCat),
             existingBudgets = existing,
@@ -407,7 +412,7 @@ class BudgetAndDefaultsTest {
                 reason = "Kaum genutzt."
             )
         )
-        val resPaired = FinanceCalculator.filterValidBudgetSuggestions(
+        val resPaired = BudgetCalculations.filterValidBudgetSuggestions(
             suggestions = separateItems,
             categories = listOf(foodCat, shopCat, funCat),
             existingBudgets = existing,
@@ -440,11 +445,11 @@ class BudgetAndDefaultsTest {
         val txs = listOf(goalIncome)
 
         // Account balance increases by +400 EUR
-        val balance = FinanceCalculator.computeAccountBalances(listOf(acc), txs, todayKey = 20261130).single().balanceCents
+        val balance = AccountBalanceCalculations.computeAccountBalances(listOf(acc), txs, todayKey = 20261130).single().balanceCents
         assertEquals(140_000L, balance)
 
         // Total saved in year includes monthly savings + goal-assigned incomes
-        val savedTotal = FinanceCalculator.computeTotalSavedInYearCents(
+        val savedTotal = AnnualPoolCalculations.computeTotalSavedInYearCents(
             2026,
             listOf(MonthlySavingsEntity(ym, savedCents = 10_000L)),
             txs
@@ -452,7 +457,7 @@ class BudgetAndDefaultsTest {
         assertEquals(50_000L, savedTotal)
 
         // Monthly available money and free year money do NOT include the earmarked 400 EUR
-        val o = FinanceCalculator.computeOverviewSummary(
+        val o = OverviewCalculations.computeOverviewSummary(
             selectedYearMonth = ym,
             financialMonthStartDay = 1,
             fixedItems = listOf(income, rent),
@@ -463,7 +468,7 @@ class BudgetAndDefaultsTest {
         )
         assertEquals(150_000L, o.availableCents)
 
-        val freeYear = FinanceCalculator.computeFreeYearMoneyCents(
+        val freeYear = AnnualPoolCalculations.computeFreeYearMoneyCents(
             year = 2026,
             fixedItems = emptyList(),
             transactions = txs,
@@ -478,7 +483,7 @@ class BudgetAndDefaultsTest {
 
     @Test
     fun `year to date summary exposes surplus and deficit accurately`() {
-        val surplusYtd = FinanceCalculator.computeYearToDateSummary(
+        val surplusYtd = TrendAndForecastCalculations.computeYearToDateSummary(
             2026,
             listOf(
                 expense(1, 50_000, fixedItemId = 2),
@@ -488,7 +493,7 @@ class BudgetAndDefaultsTest {
         assertTrue(surplusYtd.isSurplus)
         assertEquals(70_000L, surplusYtd.netBalanceCents)
 
-        val deficitYtd = FinanceCalculator.computeYearToDateSummary(
+        val deficitYtd = TrendAndForecastCalculations.computeYearToDateSummary(
             2026,
             listOf(
                 expense(1, 90_000, fixedItemId = 2),
@@ -514,7 +519,7 @@ class BudgetAndDefaultsTest {
             PlannerItem(id = "gym", title = "Fitness", amountCents = 5_000L, endYearMonth = "2026-12")
         )
 
-        val proj = FinanceCalculator.computePlannerProjection(
+        val proj = PlannerCalculations.computePlannerProjection(
             startYearMonth = "2026-11",
             startingWealthCents = 100_000L,
             simulatedItems = simulated,

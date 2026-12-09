@@ -8,16 +8,16 @@ import com.example.data.model.FixedItemEntity
 import com.example.data.model.FixedItemType
 import com.example.data.model.IouShareEntity
 import com.example.data.model.TransactionEntity
-import com.example.data.model.TransactionType
+import com.example.domain.MonthlyTotalCalculations.CategoryPeriodNet
 import kotlin.math.roundToLong
 
 private const val MAX_INDIVIDUAL_BUDGET_SEGMENTS = 4
 
 /**
  * The overview of a month: income, fixed costs, budgets and free money with the bar segments, the daily
- * allowance and the planned free money. Layer 8 of [FinanceCalculator].
+ * allowance and the planned free money. Builds on [MonthlyTotalCalculations] and [BudgetCalculations].
  */
-sealed class OverviewCalculations : AnnualPoolCalculations() {
+object OverviewCalculations {
 
     fun computePlannedFreeMoneySummary(
         selectedYearMonth: String,
@@ -27,15 +27,15 @@ sealed class OverviewCalculations : AnnualPoolCalculations() {
         allocations: List<BudgetAllocationEntity> = emptyList()
     ): PlannedFreeMoneySummary {
         val plannedIncome = fixedItems
-            .filter { it.type == FixedItemType.INCOME && isFixedItemActiveInMonth(it, selectedYearMonth) }
+            .filter { it.type == FixedItemType.INCOME && FixedItemCalculations.isFixedItemActiveInMonth(it, selectedYearMonth) }
             .sumOf { it.monthlyEquivalentCents() }
         val plannedFixed = fixedItems
-            .filter { it.type == FixedItemType.EXPENSE && isFixedItemActiveInMonth(it, selectedYearMonth) }
+            .filter { it.type == FixedItemType.EXPENSE && FixedItemCalculations.isFixedItemActiveInMonth(it, selectedYearMonth) }
             .sumOf { it.monthlyEquivalentCents() }
         val monthlyBudgets = budgets.filter { it.period == BudgetPeriod.MONTHLY }
         val plannedMonthlyBudgets = monthlyBudgets.sumOf { it.limitCents }
         val extraAllocatedMonthly = allocations
-            .filter { alloc -> monthlyBudgets.any { allocationAppliesTo(alloc, it, selectedYearMonth) } }
+            .filter { alloc -> monthlyBudgets.any { BudgetCalculations.allocationAppliesTo(alloc, it, selectedYearMonth) } }
             .sumOf { it.amountCents }
         return PlannedFreeMoneySummary(
             plannedFixedIncomeCents = plannedIncome,
@@ -48,6 +48,10 @@ sealed class OverviewCalculations : AnnualPoolCalculations() {
         )
     }
 
+    /**
+     * The overview of [selectedYearMonth]: income, fixed costs, variable spending inside and outside of monthly
+     * budgets, the free money with the bar segments, the annual categories of the month and the daily allowance.
+     */
     fun computeOverviewSummary(
         selectedYearMonth: String,
         financialMonthStartDay: Int,
@@ -59,16 +63,12 @@ sealed class OverviewCalculations : AnnualPoolCalculations() {
         todayDateKey: Int = DateUtils.currentDateKey(),
         iouShares: List<IouShareEntity> = emptyList()
     ): OverviewSummary {
-        val remainingDays = DateUtils.remainingDaysInFinancialMonth(
-            selectedYearMonth,
-            financialMonthStartDay,
-            todayDateKey
+        val remainingDays = DateUtils.remainingDaysInFinancialMonth(selectedYearMonth, financialMonthStartDay, todayDateKey)
+        val totalIncome = MonthlyTotalCalculations.computeMonthlyIncomeCents(
+            selectedYearMonth, fixedItems, transactions, categories, budgets, iouShares
         )
-        val (frontedByExp, repaidByInc) = buildExclusionMaps(iouShares, transactions)
-        val totalIncome = computeMonthlyIncomeCents(selectedYearMonth, fixedItems, transactions, categories, budgets, iouShares)
-        val fixedExp = computeMonthlyFixedExpensesCents(selectedYearMonth, fixedItems, transactions)
-
-        val monthlyProgress = computeBudgetProgressList(
+        val fixedExp = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents(selectedYearMonth, fixedItems, transactions)
+        val monthlyProgress = BudgetCalculations.computeBudgetProgressList(
             budgets = budgets.filter { it.period == BudgetPeriod.MONTHLY },
             categories = categories,
             transactions = transactions,
@@ -76,108 +76,99 @@ sealed class OverviewCalculations : AnnualPoolCalculations() {
             selectedYearMonth = selectedYearMonth,
             iouShares = iouShares
         )
-        val budgetedCategoryIds = monthlyProgress.map { it.budget.categoryId }.toSet()
-        val annualCatIds = annualScopedCategoryIds(categories, budgets)
-
         // Budgets only count variable bookings (Fixposten are already part of fixedExp)
         val budgetSpent = monthlyProgress.sumOf { it.netSpentCents }
-
-        val monthlyNets = computeMonthlyVariableCategoryNets(selectedYearMonth, transactions, categories, budgets, iouShares)
-        val unbudgetedNets = monthlyNets.filterKeys { it == null || it !in budgetedCategoryIds }.values
-        val unbudgetedCategoryIds = unbudgetedNets
-            .filter { it.netExpenseCents > 0L || it.excessRefundCents > 0L }
-            .map { it.categoryId }
-            .toSet()
-        val signedNetUnbudgeted = unbudgetedNets.sumOf { it.netExpenseCents } -
-            unbudgetedNets.sumOf { it.excessRefundCents }
-        val netUnbudgeted = signedNetUnbudgeted.coerceAtLeast(0L)
-        val budgetedExcessRefunds = monthlyNets
-            .filterKeys { it != null && it in budgetedCategoryIds }
-            .values
-            .sumOf { it.excessRefundCents }
-        val netMonthlyExcessRefunds = (-signedNetUnbudgeted).coerceAtLeast(0L) + budgetedExcessRefunds
+        val monthlyNets = MonthlyTotalCalculations.computeMonthlyVariableCategoryNets(
+            selectedYearMonth, transactions, categories, budgets, iouShares
+        )
+        val outside = spendingOutsideBudgets(monthlyNets, monthlyProgress.map { it.budget.categoryId }.toSet())
+        val available = totalIncome - fixedExp - budgetSpent - outside.signedNetCents + outside.budgetedExcessRefundCents
 
         // Net annual-category expenses occurring in the selected month (informational badge only)
-        val annualMonthExpByCat = mutableMapOf<Long, Long>()
-        val annualMonthRefByCat = mutableMapOf<Long, Long>()
-        val annualMonthIncByCat = mutableMapOf<Long, Long>()
-        val annualMonthCats = mutableSetOf<Long>()
-        val refundShares = buildRefundShares(transactions)
-        for (tx in transactions) {
-            if (tx.isHidden) continue
-            if (tx.fixedItemId != null) continue
-            val catId = tx.categoryId ?: continue
-            if (catId !in annualCatIds) continue
-            when (tx.type) {
-                TransactionType.EXPENSE -> {
-                    val impact = expenseImpactForMonth(tx, selectedYearMonth, frontedByExp[tx.id] ?: 0L)
-                    if (impact > 0L) {
-                        annualMonthCats.add(catId)
-                        annualMonthExpByCat[catId] = (annualMonthExpByCat[catId] ?: 0L) + impact
-                    }
-                }
-                TransactionType.REFUND -> {
-                    val impact = refundImpactForMonth(tx, selectedYearMonth, refundShareOf(tx, refundShares))
-                    if (impact > 0L) {
-                        annualMonthCats.add(catId)
-                        annualMonthRefByCat[catId] = (annualMonthRefByCat[catId] ?: 0L) + impact
-                    }
-                }
-                TransactionType.INCOME -> {
-                    val ownInc = incomeImpactForMonth(tx, selectedYearMonth, repaidByInc[tx.id] ?: 0L)
-                    if (!isAssignedToSavingsGoal(tx) && ownInc > 0L) {
-                        annualMonthCats.add(catId)
-                        annualMonthIncByCat[catId] = (annualMonthIncByCat[catId] ?: 0L) + ownInc
-                    }
-                }
-            }
-        }
-        val annualMonthNets = annualMonthCats.map { catId ->
-            CategoryPeriodNet(
-                categoryId = catId,
-                grossExpenseCents = annualMonthExpByCat[catId] ?: 0L,
-                refundCents = annualMonthRefByCat[catId] ?: 0L,
-                variableIncomeCents = annualMonthIncByCat[catId] ?: 0L
+        val annualMonthNets = MonthlyTotalCalculations.annualCategoryNets(
+            MonthlyTotalCalculations.Period.Month(selectedYearMonth),
+            transactions,
+            iouShares,
+            MonthlyTotalCalculations.annualScopedCategoryIds(categories, budgets)
+        )
+
+        val spentBudgets = monthlyProgress.filter { it.netSpentCents > 0L }
+        val segments = barSegments(fixedExp, spentBudgets, outside, available)
+        return OverviewSummary(
+            selectedYearMonth = selectedYearMonth,
+            remainingDays = remainingDays,
+            totalMonthlyIncomeCents = totalIncome,
+            fixedExpensesCents = fixedExp,
+            budgetSpentCents = budgetSpent,
+            unbudgetedVariableExpensesCents = outside.netCents,
+            availableCents = available,
+            segments = segments,
+            annualCategoryExpensesInMonthCents =
+                MonthlyTotalCalculations.signedNetExpenseCents(annualMonthNets.values).coerceAtLeast(0L),
+            annualCategoryIdsInMonth = annualMonthNets.keys.toSet(),
+            variableCategoryIds = segments.filter { it.id != "fixed" && it.id != "free" }
+                .flatMap { it.categoryIds }
+                .toSet(),
+            variableExpenseSegments = variableExpenseSegments(spentBudgets, outside),
+            unbudgetedExcessRefundCents = outside.allExcessRefundCents,
+            dailyAvailableCents = dailyAllowanceCents(
+                selectedYearMonth, remainingDays, available, fixedItems, todayDateKey, financialMonthStartDay
             )
-        }
-        val netAnnualInMonth = (
-            annualMonthNets.sumOf { it.netExpenseCents } -
-                annualMonthNets.sumOf { it.excessRefundCents }
-            ).coerceAtLeast(0L)
+        )
+    }
 
-        val available = totalIncome - fixedExp - budgetSpent - signedNetUnbudgeted + budgetedExcessRefunds
+    /**
+     * Variable spending of a month outside of the monthly budgets, and the refunds that went beyond the expenses of
+     * their category (inside or outside of budgets): such refunds add to the free money.
+     */
+    private class SpendingOutsideBudgets(
+        /** Unbudgeted net expenses minus unbudgeted refunds beyond expenses; negative when those refunds are larger. */
+        val signedNetCents: Long,
+        /** Unbudgeted categories (null = without category) with net expenses or refunds beyond them. */
+        val categoryIds: Set<Long?>,
+        /** Refunds beyond the expenses of budgeted categories. */
+        val budgetedExcessRefundCents: Long
+    ) {
+        val netCents: Long get() = signedNetCents.coerceAtLeast(0L)
+        val allExcessRefundCents: Long get() = (-signedNetCents).coerceAtLeast(0L) + budgetedExcessRefundCents
+    }
 
+    private fun spendingOutsideBudgets(
+        monthlyNets: Map<Long?, CategoryPeriodNet>,
+        budgetedCategoryIds: Set<Long>
+    ): SpendingOutsideBudgets {
+        val budgetedNets = monthlyNets.filterKeys { it != null && it in budgetedCategoryIds }.values
+        val unbudgetedNets = monthlyNets.filterKeys { it == null || it !in budgetedCategoryIds }.values
+        return SpendingOutsideBudgets(
+            signedNetCents = MonthlyTotalCalculations.signedNetExpenseCents(unbudgetedNets),
+            categoryIds = unbudgetedNets
+                .filter { it.netExpenseCents > 0L || it.excessRefundCents > 0L }
+                .map { it.categoryId }
+                .toSet(),
+            budgetedExcessRefundCents = budgetedNets.sumOf { it.excessRefundCents }
+        )
+    }
+
+    /**
+     * The bar of the month: fixed costs, the first spent budgets one by one, everything else that was spent, and
+     * what is still free.
+     */
+    private fun barSegments(
+        fixedExp: Long,
+        spentBudgets: List<BudgetProgress>,
+        outside: SpendingOutsideBudgets,
+        available: Long
+    ): List<BarSegment> {
         val segments = mutableListOf<BarSegment>()
         if (fixedExp > 0L) {
-            segments.add(
-                BarSegment(
-                    id = "fixed",
-                    label = "Fixkosten",
-                    amountCents = fixedExp,
-                    colorHex = "#857AF5",
-                    targetTab = 2
-                )
-            )
+            segments.add(BarSegment(id = "fixed", label = "Fixkosten", amountCents = fixedExp, colorHex = "#857AF5", targetTab = 2))
         }
         // Only money that is really spent; the unspent rest of a budget is still part of "Frei".
         // The first budgets are shown individually, all further ones together with
         // the unbudgeted spending as "Weitere Ausgaben".
-        val spentBudgets = monthlyProgress.filter { it.netSpentCents > 0L }
-        spentBudgets.take(MAX_INDIVIDUAL_BUDGET_SEGMENTS).forEach { bp ->
-            segments.add(
-                BarSegment(
-                    id = "budget_${bp.budget.id}",
-                    label = bp.budget.name,
-                    amountCents = bp.netSpentCents,
-                    colorHex = bp.budget.colorHex,
-                    targetTab = 3,
-                    targetBudgetId = bp.budget.id,
-                    categoryIds = setOf(bp.budget.categoryId)
-                )
-            )
-        }
+        spentBudgets.take(MAX_INDIVIDUAL_BUDGET_SEGMENTS).forEach { segments.add(budgetSegment(it)) }
         val restBudgets = spentBudgets.drop(MAX_INDIVIDUAL_BUDGET_SEGMENTS)
-        val otherExpenses = restBudgets.sumOf { it.netSpentCents } + netUnbudgeted
+        val otherExpenses = restBudgets.sumOf { it.netSpentCents } + outside.netCents
         if (otherExpenses > 0L) {
             val restCategoryIds = restBudgets.map { it.budget.categoryId }.toSet()
             segments.add(
@@ -187,86 +178,73 @@ sealed class OverviewCalculations : AnnualPoolCalculations() {
                     amountCents = otherExpenses,
                     colorHex = "#F59E0B",
                     targetTab = 3,
-                    categoryIds = if (netUnbudgeted > 0L) restCategoryIds + unbudgetedCategoryIds else restCategoryIds
+                    categoryIds = if (outside.netCents > 0L) restCategoryIds + outside.categoryIds else restCategoryIds
                 )
             )
         }
         if (available > 0L) {
-            segments.add(
-                BarSegment(
-                    id = "free",
-                    label = "Frei",
-                    amountCents = available,
-                    colorHex = "#34D3C5",
-                    targetTab = 1
-                )
-            )
+            segments.add(BarSegment(id = "free", label = "Frei", amountCents = available, colorHex = "#34D3C5", targetTab = 1))
         }
+        return segments
+    }
 
-        val variableExpenseSegments = mutableListOf<BarSegment>()
-        spentBudgets
-            .sortedByDescending { it.netSpentCents }
-            .forEach { bp ->
-                variableExpenseSegments.add(
-                    BarSegment(
-                        id = "budget_${bp.budget.id}",
-                        label = bp.budget.name,
-                        amountCents = bp.netSpentCents,
-                        colorHex = bp.budget.colorHex,
-                        targetTab = 3,
-                        targetBudgetId = bp.budget.id,
-                        categoryIds = setOf(bp.budget.categoryId)
-                    )
-                )
-            }
-        if (netUnbudgeted > 0L) {
-            variableExpenseSegments.add(
-                BarSegment(
-                    id = "unbudgeted",
-                    label = "Weitere Ausgaben",
-                    amountCents = netUnbudgeted,
-                    colorHex = "#94A3B8",
-                    targetTab = 3,
-                    categoryIds = unbudgetedCategoryIds
-                )
-            )
-        }
+    /** Variable expenses only: every spent budget (largest first) and the unbudgeted spending. */
+    private fun variableExpenseSegments(
+        spentBudgets: List<BudgetProgress>,
+        outside: SpendingOutsideBudgets
+    ): List<BarSegment> {
+        val budgetSegments = spentBudgets.sortedByDescending { it.netSpentCents }.map(::budgetSegment)
+        if (outside.netCents <= 0L) return budgetSegments
+        return budgetSegments + BarSegment(
+            id = "unbudgeted",
+            label = "Weitere Ausgaben",
+            amountCents = outside.netCents,
+            colorHex = "#94A3B8",
+            targetTab = 3,
+            categoryIds = outside.categoryIds
+        )
+    }
 
-        val todayYm = DateUtils.formatYearMonthKey(todayDateKey / 10000, (todayDateKey / 100) % 100)
+    private fun budgetSegment(progress: BudgetProgress) = BarSegment(
+        id = "budget_${progress.budget.id}",
+        label = progress.budget.name,
+        amountCents = progress.netSpentCents,
+        colorHex = progress.budget.colorHex,
+        targetTab = 3,
+        targetBudgetId = progress.budget.id,
+        categoryIds = setOf(progress.budget.categoryId)
+    )
+
+    /**
+     * Free money per day that is left in the financial month, today included: 0 for past months and when nothing
+     * is free.
+     */
+    private fun dailyAllowanceCents(
+        selectedYearMonth: String,
+        remainingDays: Int,
+        available: Long,
+        fixedItems: List<FixedItemEntity>,
+        todayDateKey: Int,
+        financialMonthStartDay: Int
+    ): Long {
+        val todayYm = yearMonthOfDateKey(todayDateKey)
+        if (selectedYearMonth < todayYm) return 0L
+        val isCurrentMonth = selectedYearMonth == todayYm
         // remainingDays counts the days after today; a future month has no "today" in it, all its days are left already
-        val inclusiveDaysLeft = (if (selectedYearMonth == todayYm) remainingDays + 1 else remainingDays).coerceAtLeast(1)
+        val inclusiveDaysLeft = (if (isCurrentMonth) remainingDays + 1 else remainingDays).coerceAtLeast(1)
         // With a month start other than the 1st the days run until the day before the next start: the money for
         // them has to follow the same period (Fixposten belong to the period in which they are due)
-        val periodMoney = if (selectedYearMonth == todayYm) {
+        val periodMoney = if (isCurrentMonth) {
             available + financialPeriodFixedAdjustment(fixedItems, todayDateKey, financialMonthStartDay)
         } else {
             available
         }
-        val dailyAvailable = when {
-            selectedYearMonth < todayYm -> 0L
-            periodMoney <= 0L -> 0L
-            else -> (periodMoney / inclusiveDaysLeft.toDouble()).roundToLong()
-        }
-
-        return OverviewSummary(
-            selectedYearMonth = selectedYearMonth,
-            remainingDays = remainingDays,
-            totalMonthlyIncomeCents = totalIncome,
-            fixedExpensesCents = fixedExp,
-            budgetSpentCents = budgetSpent,
-            unbudgetedVariableExpensesCents = netUnbudgeted,
-            availableCents = available,
-            segments = segments,
-            annualCategoryExpensesInMonthCents = netAnnualInMonth,
-            annualCategoryIdsInMonth = annualMonthCats.toSet(),
-            variableCategoryIds = segments.filter { it.id != "fixed" && it.id != "free" }
-                .flatMap { it.categoryIds }
-                .toSet(),
-            variableExpenseSegments = variableExpenseSegments,
-            unbudgetedExcessRefundCents = netMonthlyExcessRefunds,
-            dailyAvailableCents = dailyAvailable
-        )
+        if (periodMoney <= 0L) return 0L
+        return (periodMoney / inclusiveDaysLeft.toDouble()).roundToLong()
     }
+
+    private fun yearMonthOfDateKey(dateKey: Int): String =
+        DateUtils.formatYearMonthKey(dateKey / 10000, (dateKey / 100) % 100)
 
     /**
      * Correction of the calendar month's free money to the financial period of [todayDateKey] (month start
@@ -277,15 +255,15 @@ sealed class OverviewCalculations : AnnualPoolCalculations() {
     internal fun financialPeriodFixedAdjustment(fixedItems: List<FixedItemEntity>, todayDateKey: Int, startDay: Int): Long {
         val start = startDay.coerceIn(1, 28)
         if (start == 1) return 0L
-        val todayYm = DateUtils.formatYearMonthKey(todayDateKey / 10000, (todayDateKey / 100) % 100)
+        val todayYm = yearMonthOfDateKey(todayDateKey)
         val today = todayDateKey % 100
         fun signed(item: FixedItemEntity): Long =
             if (item.type == FixedItemType.INCOME) item.monthlyEquivalentCents() else -item.monthlyEquivalentCents()
         return if (today < start) {
-            -fixedItems.filter { isFixedItemActiveInMonth(it, todayYm) && it.dayOfMonth >= start }.sumOf(::signed)
+            -fixedItems.filter { FixedItemCalculations.isFixedItemActiveInMonth(it, todayYm) && it.dayOfMonth >= start }.sumOf(::signed)
         } else {
             val nextYm = DateUtils.addMonths(todayYm, 1)
-            fixedItems.filter { isFixedItemActiveInMonth(it, nextYm) && it.dayOfMonth < start }.sumOf(::signed)
+            fixedItems.filter { FixedItemCalculations.isFixedItemActiveInMonth(it, nextYm) && it.dayOfMonth < start }.sumOf(::signed)
         }
     }
 }

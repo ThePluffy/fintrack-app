@@ -6,9 +6,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.ai.AiDisabledException
 import com.example.ai.FinanceAiService
 import com.example.ai.sanitizePurposeForAi
-import com.example.data.db.AppDatabase
 import com.example.bank.BankNotificationParser
 import com.example.bank.TradeRepublicNotificationService
+import com.example.data.db.AppDatabase
 import com.example.data.model.AccountEntity
 import com.example.data.model.AccountType
 import com.example.data.model.BalanceAnchorSource
@@ -19,11 +19,15 @@ import com.example.data.model.TransactionType
 import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.repository.FinanceRepository
 import com.example.domain.CsvAmountParsing
+import com.example.domain.AccountBalanceCalculations
+import com.example.domain.AnnualPoolCalculations
 import com.example.domain.CsvBankImporter
 import com.example.domain.CsvDuplicateDetection
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
+import com.example.domain.FixedItemCalculations
+import com.example.domain.OverviewCalculations
+import com.example.domain.PlannerCalculations
 import com.example.viewmodel.FinanzKompassViewModel
 import com.example.viewmodel.MAX_CSV_BYTES
 import com.example.viewmodel.TransactionSplitSpec
@@ -148,12 +152,12 @@ class AuditSuggestionsTest {
             placeholder(1, TransactionType.EXPENSE, 80_000), // rent on the 1st: already paid
             placeholder(5, TransactionType.EXPENSE, 1_000) // due on the anchor day itself: part of it
         )
-        val balance = FinanceCalculator.computeAccountBalances(listOf(account), txs, today).single().balanceCents
+        val balance = AccountBalanceCalculations.computeAccountBalances(listOf(account), txs, today).single().balanceCents
         assertEquals(200_000L, balance)
 
         // A placeholder created BEFORE the anchor but due after it counts once it is due (D-M1)
         val later = placeholder(15, TransactionType.EXPENSE, 5_000).copy(createdAt = 500L)
-        val onThe16th = FinanceCalculator.computeAccountBalances(listOf(account), txs + later, 20261216).single().balanceCents
+        val onThe16th = AccountBalanceCalculations.computeAccountBalances(listOf(account), txs + later, 20261216).single().balanceCents
         assertEquals(195_000L, onThe16th)
     }
 
@@ -170,7 +174,7 @@ class AuditSuggestionsTest {
         val ym = DateUtils.currentYearMonth()
         repo.upsertFixedItem(FixedItemEntity(title = "Einkommen", type = FixedItemType.INCOME, amountCents = 250_000, dayOfMonth = 1, startYearMonth = ym))
         repo.ensureAutoFixedTransactionsForMonth(ym)
-        val balance = FinanceCalculator.computeAccountBalances(repo.getAccountsOnce(), repo.getAllTransactionsOnce()).single().balanceCents
+        val balance = AccountBalanceCalculations.computeAccountBalances(repo.getAccountsOnce(), repo.getAllTransactionsOnce()).single().balanceCents
         assertEquals(123_45L, balance)
     }
 
@@ -229,11 +233,11 @@ class AuditSuggestionsTest {
             id = 7, title = "DSL", amountCents = 3_000, isContract = true,
             contractEndDate = "30.06.2026", cancellationNoticeDays = 0, cancellationNoticeMonths = 3
         )
-        assertTrue(FinanceCalculator.isFixedItemActiveInMonth(dsl, "2026-09"))
-        assertFalse(FinanceCalculator.isFixedItemActiveInMonth(dsl.copy(isCancelled = true), "2026-09"))
+        assertTrue(FixedItemCalculations.isFixedItemActiveInMonth(dsl, "2026-09"))
+        assertFalse(FixedItemCalculations.isFixedItemActiveInMonth(dsl.copy(isCancelled = true), "2026-09"))
         // Not a contract (e.g. an instalment loan): ends with its date
-        assertFalse(FinanceCalculator.isFixedItemActiveInMonth(dsl.copy(isContract = false), "2026-09"))
-        assertEquals(null, FinanceCalculator.effectiveEndYearMonth(dsl))
+        assertFalse(FixedItemCalculations.isFixedItemActiveInMonth(dsl.copy(isContract = false), "2026-09"))
+        assertEquals(null, FixedItemCalculations.effectiveEndYearMonth(dsl))
 
         // "3 Monate zum 30.06." -> 31.03., not 01.04. (90 days)
         assertEquals(20260331, com.example.domain.ContractDeadlines.deadlineDateKey(dsl, 20260630))
@@ -257,7 +261,7 @@ class AuditSuggestionsTest {
             tx(1, "2026-01", TransactionType.INCOME, 50_000),
             tx(2, "2026-02", TransactionType.EXPENSE, 30_000)
         )
-        val pool = FinanceCalculator.computeAnnualPoolBreakdown(
+        val pool = AnnualPoolCalculations.computeAnnualPoolBreakdown(
             year = 2026, fixedItems = emptyList(), transactions = txs, monthlySavings = emptyList(),
             allocations = emptyList(), categories = cats, budgets = emptyList(), currentYearMonth = "2026-03"
         )
@@ -270,10 +274,10 @@ class AuditSuggestionsTest {
         val salary = FixedItemEntity(id = 1, title = "Gehalt", type = FixedItemType.INCOME, amountCents = 300_000, dayOfMonth = 15)
         val rent = FixedItemEntity(id = 2, title = "Miete", amountCents = 100_000, dayOfMonth = 1)
         // 05.01., payday 15th: the salary of the 15th belongs to the next period
-        assertEquals(-300_000L, FinanceCalculator.financialPeriodFixedAdjustment(listOf(salary, rent), 20270105, 15))
+        assertEquals(-300_000L, OverviewCalculations.financialPeriodFixedAdjustment(listOf(salary, rent), 20270105, 15))
         // 20.01.: the period runs to 14.02. – the rent of 01.02. is paid from today's money
-        assertEquals(-100_000L, FinanceCalculator.financialPeriodFixedAdjustment(listOf(salary, rent), 20270120, 15))
-        assertEquals(0L, FinanceCalculator.financialPeriodFixedAdjustment(listOf(salary, rent), 20270120, 1))
+        assertEquals(-100_000L, OverviewCalculations.financialPeriodFixedAdjustment(listOf(salary, rent), 20270120, 15))
+        assertEquals(0L, OverviewCalculations.financialPeriodFixedAdjustment(listOf(salary, rent), 20270120, 1))
     }
 
     @Test
@@ -306,8 +310,8 @@ class AuditSuggestionsTest {
             com.example.domain.PlannerItem(id = "a", title = "Gehalt", amountCents = 300_000, isIncome = true),
             com.example.domain.PlannerItem(id = "b", title = "Neue Miete", amountCents = 120_000, startYearMonth = "2027-04")
         )
-        val now = FinanceCalculator.computePlannerResult(items, "2027-01")
-        val later = FinanceCalculator.computePlannerResult(items, "2027-05")
+        val now = PlannerCalculations.computePlannerResult(items, "2027-01")
+        val later = PlannerCalculations.computePlannerResult(items, "2027-05")
         assertTrue(now.toString(), later.toString() != now.toString())
     }
 

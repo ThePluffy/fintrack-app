@@ -3,7 +3,7 @@ package com.example.data.repository
 import com.example.data.model.SavingsGoalEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
-import com.example.domain.FinanceCalculator
+import com.example.domain.IouAndLinkedCostCalculations
 
 /** What each savings-goal income in [incomeIds] credits to its goal: incomeId -> (goalId, net cents after its costs). */
 internal fun goalCreditsFor(
@@ -11,11 +11,11 @@ internal fun goalCreditsFor(
     transactions: Collection<TransactionEntity>
 ): Map<Long, Pair<Long, Long>> {
     if (incomeIds.isEmpty()) return emptyMap()
-    val costByIncome = FinanceCalculator.buildLinkedCostMaps(transactions.toList()).costByIncome
+    val costByIncome = IouAndLinkedCostCalculations.buildLinkedCostMaps(transactions.toList()).costByIncome
     return transactions
         .filter { it.id in incomeIds && !it.isHidden && it.type == TransactionType.INCOME && it.savingsGoalId != null }
         .mapNotNull { tx ->
-            val net = FinanceCalculator.netGoalCreditCents(tx, costByIncome)
+            val net = IouAndLinkedCostCalculations.netGoalCreditCents(tx, costByIncome)
             if (net > 0L) tx.id to (tx.savingsGoalId!! to net) else null
         }
         .toMap()

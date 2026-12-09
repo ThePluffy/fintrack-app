@@ -16,7 +16,7 @@ import com.example.domain.CsvDuplicateDetection
 import com.example.domain.CsvLiveCaptureMatching
 import com.example.domain.CsvPreviewEditing
 import com.example.domain.CurrencyUtils
-import com.example.domain.FinanceCalculator
+import com.example.domain.FixedItemCalculations
 import com.example.domain.ImportPreviewItem
 import com.example.domain.MerchantNameExtractor
 import com.example.domain.OwnTransferMatcher
@@ -739,7 +739,7 @@ class ImportCommitter(private val repository: FinanceRepository) {
     ): Int? {
         val currentFixed = repository.getFixedItemsOnce().firstOrNull { it.id == fixedItemId } ?: return null
         val allTx = repository.getAllTransactionsOnce()
-        val latestDay = FinanceCalculator.resolveLatestFixedDayOfMonth(fixedItemId, allTx) ?: return null
+        val latestDay = FixedItemCalculations.resolveLatestFixedDayOfMonth(fixedItemId, allTx) ?: return null
         if (latestDay != currentFixed.dayOfMonth) {
             previousFixedSnapshots.putIfAbsent(currentFixed.id, currentFixed)
             repository.upsertFixedItem(currentFixed.copy(dayOfMonth = latestDay))

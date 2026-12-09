@@ -11,12 +11,14 @@ import com.example.data.model.IouShareEntity
 import com.example.data.model.MonthlySavingsEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
+import com.example.domain.BookingImpactCalculations.RefundShare
+import com.example.domain.MonthlyTotalCalculations.CategoryPeriodNet
 
 /**
  * The annual pool ("Freies Geld dieses Jahr") and its breakdown, plus the total saved in a year.
- * Layer 7 of [FinanceCalculator].
+ * Builds on the month totals of [MonthlyTotalCalculations].
  */
-sealed class AnnualPoolCalculations : BudgetCalculations() {
+object AnnualPoolCalculations {
 
     /**
      * Computes "Freies Geld dieses Jahr" and its transparent annual breakdown:
@@ -38,163 +40,45 @@ sealed class AnnualPoolCalculations : BudgetCalculations() {
         iouShares: List<IouShareEntity> = emptyList()
     ): AnnualPoolBreakdown {
         val visibleTransactions = transactions.filter { !it.isHidden }
-        val (frontedByExp, repaidByInc) = buildExclusionMaps(iouShares, transactions)
-        val refundShares = buildRefundShares(visibleTransactions)
-        val annualCatIds = annualScopedCategoryIds(categories, budgets)
-        val monthlyBudgetCatIds = budgets
-            .filter { it.period == BudgetPeriod.MONTHLY }
-            .map { it.categoryId }
-            .toSet()
-        val annualBudgetedCatIds = budgets
-            .filter { it.period == BudgetPeriod.ANNUAL }
-            .map { it.categoryId }
-            .toSet()
-
+        val annualCatIds = MonthlyTotalCalculations.annualScopedCategoryIds(categories, budgets)
+        val monthlyBudgetCatIds = budgets.filter { it.period == BudgetPeriod.MONTHLY }.map { it.categoryId }.toSet()
+        val annualBudgetedCatIds = budgets.filter { it.period == BudgetPeriod.ANNUAL }.map { it.categoryId }.toSet()
         val savingsByMonth = monthlySavings.associateBy { it.yearMonth }
-        val currentYear = DateUtils.yearOf(currentYearMonth)
-        // Completed past years accrue all active months in that year; the current year accrues only up to currentYearMonth
-        // so future-dated bookings don't prematurely pull next month's planned salary surplus into today's free pool.
-        val maxAccrualYm: String? = when {
-            year < currentYear -> "$year-12"
-            year == currentYear -> currentYearMonth
-            else -> null
-        }
-        val activeMonthsInYear = mutableSetOf<String>()
-        if (maxAccrualYm != null) {
-            fun addIfEligible(ym: String) {
-                if (ym.matches(ymRegex) && DateUtils.yearOf(ym) == year && ym <= maxAccrualYm) {
-                    activeMonthsInYear.add(ym)
-                }
-            }
-            for (tx in visibleTransactions) {
-                addIfEligible(tx.yearMonth)
-                if (tx.type == TransactionType.REFUND) {
-                    refundEffectMonths(tx, refundShareOf(tx, refundShares)).forEach(::addIfEligible)
-                }
-                incomeSpread(tx)?.let { spread -> spreadMonths(spread).forEach(::addIfEligible) }
-                if (tx.type == TransactionType.EXPENSE &&
-                    tx.allocationMode != ExpenseAllocationMode.SINGLE_MONTH &&
-                    (tx.categoryId == null || tx.categoryId !in annualCatIds)
-                ) {
-                    val startYm = tx.spreadStartYearMonth.ifBlank { tx.yearMonth }
-                    val count = if (tx.allocationMode == ExpenseAllocationMode.ANNUAL_SPREAD) {
-                        12
-                    } else {
-                        tx.spreadMonthsCount.coerceIn(1, 60)
-                    }
-                    for (i in 0 until count) {
-                        addIfEligible(DateUtils.addMonths(startYm, i))
-                    }
-                }
-            }
-            for (saving in monthlySavings) {
-                if (saving.savedCents > 0L) {
-                    addIfEligible(saving.yearMonth)
-                }
-            }
-            if (year == currentYear) {
-                activeMonthsInYear.add(currentYearMonth)
-            }
-        }
 
         var accumulatedSurplus = 0L
         var negativeBudgetCredits = 0L
-        for (ym in activeMonthsInYear) {
-            val income = computeMonthlyIncomeCents(ym, fixedItems, transactions, categories, budgets, iouShares)
-            val fixedExp = computeMonthlyFixedExpensesCents(ym, fixedItems, transactions)
-            val monthlyNets = computeMonthlyVariableCategoryNets(ym, visibleTransactions, categories, budgets, iouShares)
-            val varNetExp = monthlyNets.values.sumOf { it.netExpenseCents }
-            val excessRefunds = monthlyNets.values.sumOf { it.excessRefundCents }
-            val saved = savingsByMonth[ym]?.savedCents ?: 0L
-
-            if (ym < currentYearMonth && monthlyBudgetCatIds.isNotEmpty()) {
-                // Completed month: any monthly budget that ended negative (refunds/credits > expenses)
-                // transfers its credit directly into the yearly budget pool without double-counting.
-                val budgetedNets = monthlyNets.filterKeys { it != null && it in monthlyBudgetCatIds }.values
-                val budgetExcessRefunds = budgetedNets.sumOf { it.excessRefundCents }
-                val budgetExcessIncome = budgetedNets.sumOf { it.netIncomeCents }
-                val monthBudgetCredit = budgetExcessRefunds + budgetExcessIncome
-                negativeBudgetCredits += monthBudgetCredit
-
-                val regularIncome = (income - budgetExcessIncome).coerceAtLeast(0L)
-                val unbudgetedExcessRefunds = excessRefunds - budgetExcessRefunds
-                val monthNet = regularIncome - fixedExp - varNetExp + unbudgetedExcessRefunds
-                accumulatedSurplus += monthNet - saved
+        for (ym in accrualMonths(year, currentYearMonth, visibleTransactions, monthlySavings, annualCatIds)) {
+            // Income and fixed costs need the hidden bookings too: a removed auto-booking means nothing is due
+            val income = MonthlyTotalCalculations.computeMonthlyIncomeCents(
+                ym, fixedItems, transactions, categories, budgets, iouShares
+            )
+            val fixedExp = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents(ym, fixedItems, transactions)
+            val monthlyNets = MonthlyTotalCalculations.computeMonthlyVariableCategoryNets(
+                ym, visibleTransactions, categories, budgets, iouShares
+            )
+            val credit = if (ym < currentYearMonth && monthlyBudgetCatIds.isNotEmpty()) {
+                budgetCredit(monthlyNets, monthlyBudgetCatIds)
             } else {
-                val monthNet = income - fixedExp - varNetExp + excessRefunds
-                accumulatedSurplus += monthNet - saved
+                null
             }
+            negativeBudgetCredits += credit?.totalCents ?: 0L
+            accumulatedSurplus += monthSurplus(income, fixedExp, monthlyNets, credit) - (savingsByMonth[ym]?.savedCents ?: 0L)
         }
         // A month in the red and saving more than was left over both use up money of the pool; the pool itself
         // never goes below zero
         accumulatedSurplus = accumulatedSurplus.coerceAtLeast(0L)
 
         // Per-category net offsetting across all ANNUAL-scoped categories in this year
-        val annualExpByCat = mutableMapOf<Long, Long>()
-        val annualRefByCat = mutableMapOf<Long, Long>()
-        val annualIncByCat = mutableMapOf<Long, Long>()
-        val annualActiveCats = mutableSetOf<Long>()
-        var adHocAnnualIncome = 0L
-
-        for (tx in visibleTransactions) {
-            if (tx.fixedItemId != null) continue
-            val catId = tx.categoryId
-            if (catId != null && catId in annualCatIds) {
-                when (tx.type) {
-                    TransactionType.EXPENSE -> {
-                        val impact = expenseImpactForYear(tx, year, frontedByExp[tx.id] ?: 0L)
-                        if (impact > 0L) {
-                            annualActiveCats.add(catId)
-                            annualExpByCat[catId] = (annualExpByCat[catId] ?: 0L) + impact
-                        }
-                    }
-                    TransactionType.REFUND -> {
-                        val impact = refundImpactForYear(tx, year, refundShareOf(tx, refundShares))
-                        if (impact > 0L) {
-                            annualActiveCats.add(catId)
-                            annualRefByCat[catId] = (annualRefByCat[catId] ?: 0L) + impact
-                        }
-                    }
-                    TransactionType.INCOME -> {
-                        val ownInc = incomeImpactForYear(tx, year, repaidByInc[tx.id] ?: 0L)
-                        if (!isAssignedToSavingsGoal(tx) && ownInc > 0L) {
-                            annualActiveCats.add(catId)
-                            annualIncByCat[catId] = (annualIncByCat[catId] ?: 0L) + ownInc
-                        }
-                    }
-                }
-            } else if (tx.type == TransactionType.INCOME &&
-                !isAssignedToSavingsGoal(tx) &&
-                tx.incomeAllocationScope == IncomeAllocationScope.ANNUAL
-            ) {
-                adHocAnnualIncome += incomeImpactForYear(tx, year, repaidByInc[tx.id] ?: 0L)
-            }
-        }
-
-        val annualCatNets = annualActiveCats.associateWith { catId ->
-            CategoryPeriodNet(
-                categoryId = catId,
-                grossExpenseCents = annualExpByCat[catId] ?: 0L,
-                refundCents = annualRefByCat[catId] ?: 0L,
-                variableIncomeCents = annualIncByCat[catId] ?: 0L
-            )
-        }
-
-        val annualScopedVariableIncome = annualCatNets.values.sumOf { it.netIncomeCents } + adHocAnnualIncome
-        val netAnnualCategoryExpenses = (
-            annualCatNets.values.sumOf { it.netExpenseCents } -
-                annualCatNets.values.sumOf { it.excessRefundCents }
-            ).coerceAtLeast(0L)
-
-        val unbudgetedAnnualNets = annualCatNets.filterKeys { it !in annualBudgetedCatIds }.values
-        val netUnbudgetedAnnual = (
-            unbudgetedAnnualNets.sumOf { it.netExpenseCents } -
-                unbudgetedAnnualNets.sumOf { it.excessRefundCents }
-            ).coerceAtLeast(0L)
-
-        val transferredToBudgets = allocations
-            .filter { it.year == year }
-            .sumOf { it.amountCents }
+        val annualCatNets = MonthlyTotalCalculations.annualCategoryNets(
+            MonthlyTotalCalculations.Period.Year(year), transactions, iouShares, annualCatIds
+        )
+        val annualScopedVariableIncome = annualCatNets.values.sumOf { it.netIncomeCents } +
+            annualScopedIncomeOutsideAnnualCategories(year, transactions, iouShares, annualCatIds)
+        val netAnnualCategoryExpenses = MonthlyTotalCalculations.signedNetExpenseCents(annualCatNets.values).coerceAtLeast(0L)
+        val netUnbudgetedAnnual = MonthlyTotalCalculations.signedNetExpenseCents(
+            annualCatNets.filterKeys { it !in annualBudgetedCatIds }.values
+        ).coerceAtLeast(0L)
+        val transferredToBudgets = allocations.filter { it.year == year }.sumOf { it.amountCents }
 
         val freeYearMoney = (
             accumulatedSurplus +
@@ -211,6 +95,115 @@ sealed class AnnualPoolCalculations : BudgetCalculations() {
             unbudgetedAnnualExpensesCents = netUnbudgetedAnnual,
             negativeBudgetCreditsCents = negativeBudgetCredits
         )
+    }
+
+    /**
+     * Months of [year] whose surplus goes into the pool: months with a booking or with an effect of one (refund
+     * months, spread incomes, spread expenses outside annual categories), months with a saved amount, and the
+     * current month. Completed past years accrue all active months in that year; the current year accrues only up to
+     * [currentYearMonth] so future-dated bookings don't prematurely pull next month's planned salary surplus into
+     * today's free pool. Future years accrue nothing.
+     */
+    private fun accrualMonths(
+        year: Int,
+        currentYearMonth: String,
+        visibleTransactions: List<TransactionEntity>,
+        monthlySavings: List<MonthlySavingsEntity>,
+        annualCatIds: Set<Long>
+    ): Set<String> {
+        val currentYear = DateUtils.yearOf(currentYearMonth)
+        val maxAccrualYm = when {
+            year < currentYear -> "$year-12"
+            year == currentYear -> currentYearMonth
+            else -> return emptySet()
+        }
+        val refundShares = BookingImpactCalculations.buildRefundShares(visibleTransactions)
+        val touchedMonths = visibleTransactions.flatMap { monthsWithEffect(it, refundShares, annualCatIds) } +
+            monthlySavings.filter { it.savedCents > 0L }.map { it.yearMonth }
+        val months = touchedMonths.filterTo(linkedSetOf()) {
+            it.matches(BookingImpactCalculations.ymRegex) && DateUtils.yearOf(it) == year && it <= maxAccrualYm
+        }
+        if (year == currentYear) months.add(currentYearMonth)
+        return months
+    }
+
+    /** The booking month of [tx] and every other month it affects. */
+    private fun monthsWithEffect(
+        tx: TransactionEntity,
+        refundShares: Map<Long, RefundShare>,
+        annualCatIds: Set<Long>
+    ): List<String> {
+        val months = mutableListOf(tx.yearMonth)
+        if (tx.type == TransactionType.REFUND) {
+            val share = BookingImpactCalculations.refundShareOf(tx, refundShares)
+            months += BookingImpactCalculations.refundEffectMonths(tx, share)
+        }
+        BookingImpactCalculations.incomeSpread(tx)?.let { months += BookingImpactCalculations.spreadMonths(it) }
+        // Spread expenses in annual categories belong to the year, not to the months they are spread over
+        if (tx.type == TransactionType.EXPENSE &&
+            tx.allocationMode != ExpenseAllocationMode.SINGLE_MONTH &&
+            tx.categoryId !in annualCatIds
+        ) {
+            val startYm = tx.spreadStartYearMonth.ifBlank { tx.yearMonth }
+            val count = if (tx.allocationMode == ExpenseAllocationMode.ANNUAL_SPREAD) 12 else tx.spreadMonthsCount.coerceIn(1, 60)
+            months += BookingImpactCalculations.spreadMonths(startYm to count)
+        }
+        return months
+    }
+
+    /** Credit of the monthly budgets in a completed month: what refunds and income brought in beyond the expenses. */
+    private class BudgetCredit(val excessRefundCents: Long, val excessIncomeCents: Long) {
+        val totalCents: Long get() = excessRefundCents + excessIncomeCents
+    }
+
+    /**
+     * Completed month: any monthly budget that ended negative (refunds/credits > expenses) transfers its credit
+     * directly into the yearly budget pool without double-counting.
+     */
+    private fun budgetCredit(monthlyNets: Map<Long?, CategoryPeriodNet>, monthlyBudgetCatIds: Set<Long>): BudgetCredit {
+        val budgetedNets = monthlyNets.filterKeys { it != null && it in monthlyBudgetCatIds }.values
+        return BudgetCredit(
+            excessRefundCents = budgetedNets.sumOf { it.excessRefundCents },
+            excessIncomeCents = budgetedNets.sumOf { it.netIncomeCents }
+        )
+    }
+
+    /**
+     * What a month leaves over before saving: income - fixed costs - net variable expenses + refunds beyond expenses.
+     * The [credit] of its budgets (completed months only) is counted separately, so it is taken out here.
+     */
+    private fun monthSurplus(
+        income: Long,
+        fixedExp: Long,
+        monthlyNets: Map<Long?, CategoryPeriodNet>,
+        credit: BudgetCredit?
+    ): Long {
+        val variableExpenses = monthlyNets.values.sumOf { it.netExpenseCents }
+        val excessRefunds = monthlyNets.values.sumOf { it.excessRefundCents }
+        if (credit == null) return income - fixedExp - variableExpenses + excessRefunds
+        val regularIncome = (income - credit.excessIncomeCents).coerceAtLeast(0L)
+        return regularIncome - fixedExp - variableExpenses + (excessRefunds - credit.excessRefundCents)
+    }
+
+    /**
+     * Variable income outside of annual categories that the user assigned to the whole year (ANNUAL scope), without
+     * income for savings goals.
+     */
+    private fun annualScopedIncomeOutsideAnnualCategories(
+        year: Int,
+        transactions: List<TransactionEntity>,
+        iouShares: List<IouShareEntity>,
+        annualCatIds: Set<Long>
+    ): Long {
+        val repaidByInc = IouAndLinkedCostCalculations.buildExclusionMaps(iouShares, transactions).second
+        return transactions
+            .filter {
+                !it.isHidden && it.fixedItemId == null && it.type == TransactionType.INCOME &&
+                    it.categoryId !in annualCatIds &&
+                    !BookingImpactCalculations.isAssignedToSavingsGoal(it) &&
+                    it.incomeAllocationScope == IncomeAllocationScope.ANNUAL
+            }
+            .sumOf { BookingImpactCalculations.incomeImpactForYear(it, year, repaidByInc[it.id] ?: 0L) }
     }
 
     fun computeFreeYearMoneyCents(
@@ -245,15 +238,15 @@ sealed class AnnualPoolCalculations : BudgetCalculations() {
         val fromMonthly = monthlySavings
             .filter { DateUtils.yearOf(it.yearMonth) == year }
             .sumOf { it.savedCents }
-        val costByIncome = buildLinkedCostMaps(transactions).costByIncome
+        val costByIncome = IouAndLinkedCostCalculations.buildLinkedCostMaps(transactions).costByIncome
         val fromGoalIncomes = transactions
             .filter {
                 !it.isHidden &&
-                    isAssignedToSavingsGoal(it) &&
+                    BookingImpactCalculations.isAssignedToSavingsGoal(it) &&
                     DateUtils.yearOf(it.yearMonth) == year &&
                     it.amountCents > 0L
             }
-            .sumOf { netGoalCreditCents(it, costByIncome) }
+            .sumOf { IouAndLinkedCostCalculations.netGoalCreditCents(it, costByIncome) }
         return fromMonthly + fromGoalIncomes
     }
 }

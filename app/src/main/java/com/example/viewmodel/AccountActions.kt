@@ -3,7 +3,7 @@ package com.example.viewmodel
 import com.example.data.model.AccountEntity
 import com.example.data.model.BalanceAnchorSource
 import com.example.data.model.TransactionType
-import com.example.domain.FinanceCalculator
+import com.example.domain.AccountBalanceCalculations
 
 /**
  * Accounts of [FinanzKompassViewModel]: save and delete (moving or removing their bookings and bank links).
@@ -82,7 +82,7 @@ interface AccountActions : ViewModelCore, BankConnectionActions {
             val mergedBalanceAnchor = if (targetAccount != null &&
                 (account.balanceAnchorCents != null || targetAccount.balanceAnchorCents != null)
             ) {
-                FinanceCalculator.computeAccountBalances(
+                AccountBalanceCalculations.computeAccountBalances(
                     listOf(account, targetAccount),
                     repository.getAllTransactionsOnce(),
                     _todayDateKey.value

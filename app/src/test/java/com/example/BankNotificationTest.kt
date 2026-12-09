@@ -5,8 +5,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.ai.FinanceAiService
 import com.example.bank.BankNotificationParser
-import com.example.bank.LiveCaptureBanks
 import com.example.bank.BankNotificationParser.EventKind
+import com.example.bank.LiveCaptureBanks
 import com.example.bank.TradeRepublicNotificationService
 import com.example.data.db.AppDatabase
 import com.example.data.model.AccountEntity
@@ -18,10 +18,11 @@ import com.example.data.model.isTransferCounterpart
 import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.repository.FinanceRepository
 import com.example.data.repository.ImportCommitter
+import com.example.domain.AccountBalanceCalculations
 import com.example.domain.CsvBankImporter
 import com.example.domain.CsvLiveCaptureMatching
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
+import com.example.domain.MonthlyTotalCalculations
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -157,7 +158,7 @@ class BankNotificationTest {
 
             val afterLiveTxs = repo.getAllTransactionsOnce()
             val accounts = repo.getAccountsOnce()
-            val balancesAfterLive = FinanceCalculator.computeAccountBalances(
+            val balancesAfterLive = AccountBalanceCalculations.computeAccountBalances(
                 accounts = accounts,
                 transactions = afterLiveTxs,
                 todayKey = 20261125
@@ -166,7 +167,7 @@ class BankNotificationTest {
             // Commerzbank dropped by 500 €, Trade Republic rose by 500 €, and monthly income stayed 0 €!
             assertEquals(50_000L, balancesAfterLive[cobaId])
             assertEquals(70_000L, balancesAfterLive[trId])
-            assertEquals(0L, FinanceCalculator.computeMonthlyIncomeCents("2026-11", emptyList(), afterLiveTxs))
+            assertEquals(0L, MonthlyTotalCalculations.computeMonthlyIncomeCents("2026-11", emptyList(), afterLiveTxs))
 
             // 2 days later, Commerzbank CSV/PSD2 imports the real -500 € outgoing transfer to Trade Republic
             repo.upsertTransaction(
@@ -185,7 +186,7 @@ class BankNotificationTest {
             committer.markCertainTransfers()
 
             val reconciledTxs = repo.getAllTransactionsOnce().filter { !it.isHidden }
-            val balancesAfterReconcile = FinanceCalculator.computeAccountBalances(
+            val balancesAfterReconcile = AccountBalanceCalculations.computeAccountBalances(
                 accounts = accounts,
                 transactions = reconciledTxs,
                 todayKey = 20261125

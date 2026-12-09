@@ -12,7 +12,7 @@ import com.example.data.model.IncomeAllocationScope
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.repository.FinanceRepository
-import com.example.domain.FinanceCalculator
+import com.example.domain.AccountBalanceCalculations
 import com.example.ui.screens.canMarkAsRefund
 import com.example.ui.sheets.ExpenseLinkCandidate
 import com.example.ui.sheets.isValidBackPayMonths
@@ -72,7 +72,7 @@ class AuditFixesTest {
     )
 
     private suspend fun balances(repo: FinanceRepository): Map<String, Long> =
-        FinanceCalculator.computeAccountBalances(repo.getAccountsOnce(), repo.getAllTransactionsOnce(), 20261231)
+        AccountBalanceCalculations.computeAccountBalances(repo.getAccountsOnce(), repo.getAllTransactionsOnce(), 20261231)
             .associate { it.account.name to it.balanceCents }
 
     // --- M1: editing one side of a transfer keeps the pair --------------------------------------------------

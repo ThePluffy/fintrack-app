@@ -19,11 +19,14 @@ import com.example.data.model.FixedItemType
 import com.example.data.model.IouShareEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
+import com.example.domain.AccountBalanceCalculations
 import com.example.domain.BackupSerializer
+import com.example.domain.BudgetCalculations
 import com.example.domain.ContractDeadlines
-import com.example.domain.FinanceCalculator
 import com.example.domain.FullBackupPayload
 import com.example.domain.IouMatcher
+import com.example.domain.MonthlyTotalCalculations
+import com.example.domain.OverviewCalculations
 import com.example.ui.screens.displayedMonthlyAmountCents
 import com.example.viewmodel.FinanzKompassViewModel
 import kotlinx.coroutines.delay
@@ -76,14 +79,14 @@ class IouAndDeadlinesTest {
         )
 
         // 1. Bank balance drops by full 30 € (to 970 €), but budget & overview count only own 10 €!
-        val balancesBeforeRepay = FinanceCalculator.computeAccountBalances(
+        val balancesBeforeRepay = AccountBalanceCalculations.computeAccountBalances(
             accounts = listOf(giro),
             transactions = listOf(dinnerTx),
             todayKey = 20261115
         )
         assertEquals(97_000L, balancesBeforeRepay.single().balanceCents)
 
-        val progress = FinanceCalculator.computeBudgetProgressList(
+        val progress = BudgetCalculations.computeBudgetProgressList(
             budgets = listOf(gastroBudget),
             categories = listOf(gastroCat),
             transactions = listOf(dinnerTx),
@@ -116,7 +119,7 @@ class IouAndDeadlinesTest {
 
         // 3. Once linked, bank balance rises by +10 € (to 980 €), while monthly income remains 0 €!
         val settledMaxShare = maxShare.copy(isSettled = true, settledByTransactionId = maxRepaymentTx.id)
-        val balancesAfterRepay = FinanceCalculator.computeAccountBalances(
+        val balancesAfterRepay = AccountBalanceCalculations.computeAccountBalances(
             accounts = listOf(giro),
             transactions = listOf(dinnerTx, maxRepaymentTx),
             todayKey = 20261115
@@ -124,7 +127,7 @@ class IouAndDeadlinesTest {
         assertEquals(98_000L, balancesAfterRepay.single().balanceCents)
         assertEquals(
             0L,
-            FinanceCalculator.computeMonthlyIncomeCents(
+            MonthlyTotalCalculations.computeMonthlyIncomeCents(
                 yearMonth = "2026-11",
                 fixedItems = emptyList(),
                 transactions = listOf(dinnerTx, maxRepaymentTx),
@@ -180,7 +183,7 @@ class IouAndDeadlinesTest {
         val salary = FixedItemEntity(id = 1L, title = "Gehalt", type = FixedItemType.INCOME, amountCents = 300_000L)
 
         // 21.11.2026: 9 days after today -> 10 days including today -> 3.000 € / 10 = 300 €/day
-        val midMonth = FinanceCalculator.computeOverviewSummary(
+        val midMonth = OverviewCalculations.computeOverviewSummary(
             selectedYearMonth = "2026-11",
             financialMonthStartDay = 1,
             fixedItems = listOf(salary),
@@ -194,7 +197,7 @@ class IouAndDeadlinesTest {
         assertEquals(30_000L, midMonth.dailyAvailableCents)
 
         // 30.11.2026 (last day of month): remainingDays == 0 -> full availableCents for today, no division by zero
-        val lastDay = FinanceCalculator.computeOverviewSummary(
+        val lastDay = OverviewCalculations.computeOverviewSummary(
             selectedYearMonth = "2026-11",
             financialMonthStartDay = 1,
             fixedItems = listOf(salary),

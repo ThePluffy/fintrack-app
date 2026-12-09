@@ -13,12 +13,12 @@ import com.example.data.model.TransactionType
 import com.example.data.model.isProratedFixedShare
 import com.example.data.model.isTransferCounterpart
 import com.example.data.repository.syncSavingsGoalsForChanges
+import com.example.domain.BookingImpactCalculations
 import com.example.domain.CashDepositMatcher
 import com.example.domain.CsvFixedItemMatching
 import com.example.domain.CsvMerchantRuleMatching
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
 import com.example.domain.MerchantNameExtractor
 import com.example.domain.PayPalTransferMatcher
 import kotlinx.coroutines.flow.update
@@ -653,12 +653,12 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
                     movedRefundSnapshots += moveLinkedRefundsWithExpense(before, currentById[before.id]?.categoryId)
                 }
             }
-            movedRefundSnapshots.forEach { affectedBudgetMonths.add(FinanceCalculator.effectiveRefundYearMonth(it)) }
+            movedRefundSnapshots.forEach { affectedBudgetMonths.add(BookingImpactCalculations.effectiveRefundYearMonth(it)) }
 
             // A back payment linked to a Fixposten replaces the auto-bookings of every month it covers
             if (isIncomeBackPay && resolvedFixedId != null) {
-                FinanceCalculator.incomeSpread(txToSave)?.let { spread ->
-                    FinanceCalculator.spreadMonths(spread).forEach { ym ->
+                BookingImpactCalculations.incomeSpread(txToSave)?.let { spread ->
+                    BookingImpactCalculations.spreadMonths(spread).forEach { ym ->
                         removeAutoPlaceholdersForFixed(
                             fixedItemId = resolvedFixedId,
                             yearMonth = ym,

@@ -4,16 +4,26 @@ import com.example.data.model.ExpenseAllocationMode
 import com.example.data.model.IncomeAllocationScope
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
-import com.example.domain.FinanceCalculator.RefundShare
 import kotlin.math.min
 
 /**
  * How much of a single booking counts in a month or year: refund shares, bookings spread over several months,
- * own shares of expenses and incomes, and the months a booking touches. Layer 2 of [FinanceCalculator].
+ * own shares of expenses and incomes, and the months a booking touches. Uses no other calculation object.
  */
-sealed class BookingImpactCalculations : IouAndLinkedCostCalculations() {
+object BookingImpactCalculations {
 
-    protected val ymRegex = Regex("\\d{4}-\\d{2}")
+    /**
+     * How a refund counts: [refundPartCents] offsets its category (at most what is left of the linked expense),
+     * [excessCents] beyond the linked expense counts as variable income. A refund linked to a spread expense
+     * ([spreadExpense]) is spread over the same months as that expense.
+     */
+    data class RefundShare(
+        val refundPartCents: Long,
+        val excessCents: Long,
+        val spreadExpense: TransactionEntity? = null
+    )
+
+    internal val ymRegex = Regex("\\d{4}-\\d{2}")
 
     /**
      * Returns the month in which a refund offsets expenses/budgets (defaults to its bank booking month,
@@ -116,7 +126,7 @@ sealed class BookingImpactCalculations : IouAndLinkedCostCalculations() {
     }
 
     /** Month in which the excess of a refund counts as variable income. */
-    fun refundExcessYearMonth(tx: TransactionEntity, share: RefundShare): String =
+    private fun refundExcessYearMonth(tx: TransactionEntity, share: RefundShare): String =
         if (share.spreadExpense != null) tx.yearMonth else effectiveRefundYearMonth(tx)
 
     fun refundExcessForMonth(tx: TransactionEntity, yearMonth: String, share: RefundShare): Long =
@@ -160,7 +170,7 @@ sealed class BookingImpactCalculations : IouAndLinkedCostCalculations() {
     fun effectiveOwnExpenseCents(tx: TransactionEntity, frontedCents: Long = 0L): Long =
         (tx.amountCents - frontedCents.coerceAtLeast(0L)).coerceAtLeast(0L)
 
-    fun effectiveOwnIncomeCents(tx: TransactionEntity, repaidCents: Long = 0L): Long =
+    private fun effectiveOwnIncomeCents(tx: TransactionEntity, repaidCents: Long = 0L): Long =
         (tx.amountCents - repaidCents.coerceAtLeast(0L)).coerceAtLeast(0L)
 
     /**

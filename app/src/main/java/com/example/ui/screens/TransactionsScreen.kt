@@ -36,10 +36,12 @@ import com.example.data.model.IouShareEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.model.isTransferCounterpart
+import com.example.domain.BookingImpactCalculations
 import com.example.domain.CashDepositMatcher
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
+import com.example.domain.FixedItemCalculations
+import com.example.domain.IouAndLinkedCostCalculations
 import com.example.ui.components.ChoiceDropdown
 import com.example.ui.components.DropdownOption
 import com.example.ui.components.MonthSelectorBar
@@ -110,7 +112,7 @@ fun TransactionsScreen(
         state.savingsGoals.associateBy { it.id }
     }
     val refundShares = remember(state.allTransactions) {
-        FinanceCalculator.buildRefundShares(state.allTransactions)
+        BookingImpactCalculations.buildRefundShares(state.allTransactions)
     }
     val refundsByExpenseId = remember(state.allTransactions) {
         state.allTransactions
@@ -121,10 +123,10 @@ fun TransactionsScreen(
         iouShares.groupBy { it.expenseTransactionId }
     }
     val iouShareMaps = remember(iouShares, state.allTransactions) {
-        FinanceCalculator.buildExclusionMaps(iouShares, state.allTransactions)
+        IouAndLinkedCostCalculations.buildExclusionMaps(iouShares, state.allTransactions)
     }
     val linkedCostMaps = remember(state.allTransactions) {
-        FinanceCalculator.buildLinkedCostMaps(state.allTransactions)
+        IouAndLinkedCostCalculations.buildLinkedCostMaps(state.allTransactions)
     }
     val settledSharesByIncomeId = remember(iouShares) {
         iouShares
@@ -194,12 +196,12 @@ fun TransactionsScreen(
 
     val isSearching = searchQuery.trim().isNotEmpty()
     val coverageKeys = remember(state.allTransactions) {
-        FinanceCalculator.realFixedCoverageKeys(state.allTransactions)
+        FixedItemCalculations.realFixedCoverageKeys(state.allTransactions)
     }
     val sourceTransactions = remember(isSearching, searchAllMonths, state.allTransactions, state.transactionsForMonth, state.selectedYearMonth, coverageKeys) {
         if (isSearching && searchAllMonths) {
             state.allTransactions.filter {
-                isShownInTransactionList(it) && !FinanceCalculator.isSupersededAutoPlaceholder(it, coverageKeys)
+                isShownInTransactionList(it) && !FixedItemCalculations.isSupersededAutoPlaceholder(it, coverageKeys)
             }
         } else {
             state.transactionsForMonth.filter {
@@ -538,7 +540,7 @@ fun TransactionsScreen(
                                 name = categoryLabel(categoryId),
                                 count = groupTxs.size,
                                 totalCents = groupTxs.sumOf {
-                                    FinanceCalculator.signedImpactForMonth(
+                                    BookingImpactCalculations.signedImpactForMonth(
                                         tx = it,
                                         yearMonth = state.selectedYearMonth,
                                         frontedCents = iouShareMaps.first[it.id] ?: 0L,
