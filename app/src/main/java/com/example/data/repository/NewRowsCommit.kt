@@ -44,7 +44,7 @@ internal class NewRowsCommit(
     private val bookedFixedItemIds = linkedSetOf<Long>()
 
     /** Bank side of reconciled cash deposits: inserted before the ordinary rows. */
-    private val cashDepositCounterparts = mutableListOf<TransactionEntity>()
+    private val receivingCounterparts = mutableListOf<TransactionEntity>()
 
     /** Data read once per commit, after the cash account exists. */
     private class Lookups(
@@ -134,7 +134,10 @@ internal class NewRowsCommit(
         when {
             // Bank cash deposit reconciles with a direct manual Bargeld -> Bank transfer (any custom title!)
             isDirectCashDeposit(row, manual, lookups.accountById) ->
-                cashDepositCounterparts.add(reconcileCashDeposit(row, manual))
+                receivingCounterparts.add(reconcileCashDeposit(row, manual))
+            // Bank row is the receiving side of a manual transfer from another own account (e.g. PayPal -> Bank)
+            isIncomingOwnTransfer(row, manual) ->
+                receivingCounterparts.add(reconcileIncomingTransfer(row, manual))
             // Imported ATM withdrawal reconciles with a manual Konto -> Bargeld transfer
             row.type == TransactionType.TRANSFER && manual.type == TransactionType.TRANSFER &&
                 manual.accountId == row.accountId -> {
@@ -154,6 +157,33 @@ internal class NewRowsCommit(
             manual.accountId != row.accountId &&
             manual.transferAccountId == row.accountId &&
             accountById[manual.accountId]?.let(CashDepositMatcher::isCashAccount) == true
+
+    private fun isIncomingOwnTransfer(row: ImportPreviewItem, manual: TransactionEntity): Boolean =
+        manual.type == TransactionType.TRANSFER &&
+            manual.accountId != row.accountId &&
+            manual.transferAccountId == row.accountId
+
+    /**
+     * The manual transfer keeps its direction and takes over the exact bank amount; returns the receiving side to
+     * insert. Moving the transfer onto the bank account instead would make it a transfer to itself.
+     */
+    private suspend fun reconcileIncomingTransfer(row: ImportPreviewItem, manual: TransactionEntity): TransactionEntity {
+        repository.upsertTransaction(manual.copy(amountCents = row.amountCents, isTransferReviewed = true))
+        return TransactionEntity(
+            merchantName = row.merchantName,
+            rawPurpose = row.rawPurpose,
+            amountCents = row.amountCents,
+            type = TransactionType.TRANSFER,
+            yearMonth = row.yearMonth,
+            dayOfMonth = row.dayOfMonth,
+            dateKey = row.dateKey,
+            accountId = row.accountId,
+            categoryId = null,
+            externalHash = row.externalHash,
+            transferAccountId = null,
+            isTransferReviewed = true
+        )
+    }
 
     /**
      * The manual transfer stays and is marked reviewed; returns the bank side to insert. If the cash covers the whole
@@ -308,8 +338,8 @@ internal class NewRowsCommit(
     // --- New rows ---
 
     private suspend fun insertNewRows(newRows: List<ImportPreviewItem>, lookups: Lookups) {
-        if (cashDepositCounterparts.isNotEmpty()) {
-            undo.insertedIds.addAll(repository.insertTransactions(cashDepositCounterparts))
+        if (receivingCounterparts.isNotEmpty()) {
+            undo.insertedIds.addAll(repository.insertTransactions(receivingCounterparts))
         }
         // A refund of a purchase in this import needs the purchase's id, so it is inserted after all other rows
         val (refundsOfNewPurchases, ordinaryRows) = newRows.partition {
