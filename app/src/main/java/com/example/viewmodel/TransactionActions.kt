@@ -1,6 +1,5 @@
 package com.example.viewmodel
 
-import com.example.data.model.BudgetPeriod
 import com.example.data.model.FixedItemEntity
 import com.example.data.model.IncomeAllocationScope
 import com.example.data.model.MerchantRuleEntity
@@ -218,17 +217,7 @@ class TransactionActions(
     fun quickAssignTransactionCategory(tx: TransactionEntity, categoryId: Long, rememberRule: Boolean) {
         core.launchIo {
             val targetCat = repository.getCategoriesOnce().firstOrNull { it.id == categoryId }
-            val resolvedScopeFor = { booking: TransactionEntity ->
-                if (booking.type == TransactionType.INCOME &&
-                    booking.fixedItemId == null &&
-                    booking.savingsGoalId == null &&
-                    targetCat?.isIncome == true
-                ) {
-                    if (targetCat.budgetPeriod == BudgetPeriod.ANNUAL) IncomeAllocationScope.ANNUAL else IncomeAllocationScope.MONTHLY
-                } else {
-                    booking.incomeAllocationScope
-                }
-            }
+            val resolvedScopeFor = { booking: TransactionEntity -> transactionHelpers.incomeScopeInCategory(booking, targetCat) }
 
             val modifiedSnapshots = mutableListOf(tx)
             val affectedMonths = mutableSetOf(tx.yearMonth)

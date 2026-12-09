@@ -1,8 +1,11 @@
 package com.example.viewmodel
 
 import com.example.data.model.AccountEntity
+import com.example.data.model.BudgetPeriod
+import com.example.data.model.CategoryEntity
 import com.example.data.model.FixedItemEntity
 import com.example.data.model.FixedItemType
+import com.example.data.model.IncomeAllocationScope
 import com.example.data.model.SavingsGoalEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
@@ -120,6 +123,22 @@ class TransactionHelpers(private val core: ViewModelCore) {
         createdAccountsForUndo.add(created.copy(id = newId))
         return newId
     }
+
+    /**
+     * Allocation scope of [booking] after moving it to [category]: a variable income (no Fixposten, no savings goal)
+     * in an income category counts for the year if the category has an annual budget, else for its month. Other
+     * bookings keep their scope.
+     */
+    fun incomeScopeInCategory(booking: TransactionEntity, category: CategoryEntity?): String =
+        if (booking.type == TransactionType.INCOME &&
+            booking.fixedItemId == null &&
+            booking.savingsGoalId == null &&
+            category?.isIncome == true
+        ) {
+            if (category.budgetPeriod == BudgetPeriod.ANNUAL) IncomeAllocationScope.ANNUAL else IncomeAllocationScope.MONTHLY
+        } else {
+            booking.incomeAllocationScope
+        }
 
     fun isCompatibleTypeForCategorySync(sourceType: String, otherType: String): Boolean =
         importCommitter.isCompatibleTypeForCategorySync(sourceType, otherType)

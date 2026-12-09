@@ -565,14 +565,35 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         isManualCashDeposit: Boolean = existing?.let(CashDepositMatcher::hasManualCashDepositMarker) ?: false,
         splitSpec: TransactionSplitSpec? = null,
         linkedCostExpenseIds: List<Long>? = null // Costs of an income ("Versand"); null keeps the current ones
-    ) =
-        transactionSaveActions.saveTransaction(
-            existing, merchantInput, rawPurpose, amountCents, type, yearMonth, dayOfMonth, accountId, categoryId,
-            allocationMode, spreadMonthsCount, incomeAllocationScope, fixedItemId, rememberMerchantRule,
-            fixedItemAdjustmentCents, createNewFixedItemTitle, linkedRefundTxId, refundTargetYearMonth,
-            applyFixedRuleToAll, spreadStartYearMonth, savingsGoalId, transferAccountId, isManualCashDeposit,
-            splitSpec, linkedCostExpenseIds
+    ) = transactionSaveActions.saveTransaction(
+        TransactionSaveRequest(
+            existing = existing,
+            merchantInput = merchantInput,
+            rawPurpose = rawPurpose,
+            amountCents = amountCents,
+            type = type,
+            yearMonth = yearMonth,
+            dayOfMonth = dayOfMonth,
+            accountId = accountId,
+            categoryId = categoryId,
+            allocationMode = allocationMode,
+            spreadMonthsCount = spreadMonthsCount,
+            incomeAllocationScope = incomeAllocationScope,
+            fixedItemId = fixedItemId,
+            rememberMerchantRule = rememberMerchantRule,
+            fixedItemAdjustmentCents = fixedItemAdjustmentCents,
+            createNewFixedItemTitle = createNewFixedItemTitle,
+            linkedRefundTxId = linkedRefundTxId,
+            refundTargetYearMonth = refundTargetYearMonth,
+            applyFixedRuleToAll = applyFixedRuleToAll,
+            spreadStartYearMonth = spreadStartYearMonth,
+            savingsGoalId = savingsGoalId,
+            transferAccountId = transferAccountId,
+            isManualCashDeposit = isManualCashDeposit,
+            splitSpec = splitSpec,
+            linkedCostExpenseIds = linkedCostExpenseIds
         )
+    )
     suspend fun linkedBookingsHint(tx: TransactionEntity, all: List<TransactionEntity>): String? =
         transactionSaveActions.linkedBookingsHint(tx, all)
     suspend fun saveTransactionNow(
@@ -601,14 +622,35 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         isManualCashDeposit: Boolean = existing?.let(CashDepositMatcher::hasManualCashDepositMarker) ?: false,
         splitSpec: TransactionSplitSpec? = null,
         linkedCostExpenseIds: List<Long>? = null // Costs of an income ("Versand"); null keeps the current ones
-    ) =
-        transactionSaveActions.saveTransactionNow(
-            existing, merchantInput, rawPurpose, amountCents, type, yearMonth, dayOfMonth, accountId, categoryId,
-            allocationMode, spreadMonthsCount, incomeAllocationScope, fixedItemId, rememberMerchantRule,
-            fixedItemAdjustmentCents, createNewFixedItemTitle, linkedRefundTxId, refundTargetYearMonth,
-            applyFixedRuleToAll, spreadStartYearMonth, savingsGoalId, transferAccountId, isManualCashDeposit,
-            splitSpec, linkedCostExpenseIds
+    ) = transactionSaveActions.saveTransactionNow(
+        TransactionSaveRequest(
+            existing = existing,
+            merchantInput = merchantInput,
+            rawPurpose = rawPurpose,
+            amountCents = amountCents,
+            type = type,
+            yearMonth = yearMonth,
+            dayOfMonth = dayOfMonth,
+            accountId = accountId,
+            categoryId = categoryId,
+            allocationMode = allocationMode,
+            spreadMonthsCount = spreadMonthsCount,
+            incomeAllocationScope = incomeAllocationScope,
+            fixedItemId = fixedItemId,
+            rememberMerchantRule = rememberMerchantRule,
+            fixedItemAdjustmentCents = fixedItemAdjustmentCents,
+            createNewFixedItemTitle = createNewFixedItemTitle,
+            linkedRefundTxId = linkedRefundTxId,
+            refundTargetYearMonth = refundTargetYearMonth,
+            applyFixedRuleToAll = applyFixedRuleToAll,
+            spreadStartYearMonth = spreadStartYearMonth,
+            savingsGoalId = savingsGoalId,
+            transferAccountId = transferAccountId,
+            isManualCashDeposit = isManualCashDeposit,
+            splitSpec = splitSpec,
+            linkedCostExpenseIds = linkedCostExpenseIds
         )
+    )
 
     // --- TransactionActions ---
     fun quickConvertToRefund(
