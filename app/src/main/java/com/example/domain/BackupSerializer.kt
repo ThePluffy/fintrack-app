@@ -5,6 +5,7 @@ import com.example.data.model.BudgetAllocationEntity
 import com.example.data.model.BudgetEntity
 import com.example.data.model.BudgetPeriod
 import com.example.data.model.CategoryEntity
+import com.example.data.model.ExpenseAllocationMode
 import com.example.data.model.FixedItemEntity
 import com.example.data.model.InsuranceCheckEntity
 import com.example.data.model.IouShareEntity
@@ -36,6 +37,10 @@ data class FullBackupPayload(
 )
 
 object BackupSerializer {
+
+    private val knownAllocationModes = setOf(
+        ExpenseAllocationMode.SINGLE_MONTH, ExpenseAllocationMode.ANNUAL_SPREAD, ExpenseAllocationMode.CUSTOM_RANGE
+    )
 
     internal fun resolveRestoredCategoryBudgetPeriod(
         rawBudgetPeriod: String?,
@@ -399,7 +404,9 @@ object BackupSerializer {
         accountId = o.optLong("accountId"),
         categoryId = o.optLongOrNull("categoryId"),
         fixedItemId = o.optLongOrNull("fixedItemId"),
-        allocationMode = o.optString("allocationMode", "SINGLE_MONTH"),
+        // An unknown mode (damaged or foreign file) counts the booking in its own month, as the totals already do
+        allocationMode = o.optString("allocationMode", ExpenseAllocationMode.SINGLE_MONTH)
+            .takeIf { it in knownAllocationModes } ?: ExpenseAllocationMode.SINGLE_MONTH,
         spreadStartYearMonth = o.optString("spreadStartYearMonth", ""),
         spreadMonthsCount = o.optInt("spreadMonthsCount", 1),
         incomeAllocationScope = o.optString("incomeAllocationScope", "MONTHLY"),
