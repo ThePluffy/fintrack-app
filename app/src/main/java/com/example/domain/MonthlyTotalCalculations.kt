@@ -10,6 +10,7 @@ import com.example.data.model.IncomeAllocationScope
 import com.example.data.model.IouShareEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
+import com.example.domain.BookingImpactCalculations.RefundShare
 import kotlin.math.min
 
 /**
@@ -36,6 +37,77 @@ object MonthlyTotalCalculations {
             get() = if (categoryId == null) 0L else min(remainingExpAfterRefundCents, variableIncomeCents)
         val netExpenseCents: Long get() = remainingExpAfterRefundCents - offsetByIncomeCents
         val netIncomeCents: Long get() = variableIncomeCents - offsetByIncomeCents
+    }
+
+    /** Net expenses of [nets] after refunds beyond the expenses; negative when those refunds are larger. */
+    internal fun signedNetExpenseCents(nets: Collection<CategoryPeriodNet>): Long =
+        nets.sumOf { it.netExpenseCents } - nets.sumOf { it.excessRefundCents }
+
+    /** The period whose share of each booking is counted: one month or one whole year. */
+    internal sealed interface Period {
+        data class Month(val yearMonth: String) : Period
+        data class Year(val year: Int) : Period
+    }
+
+    /**
+     * Net amounts per ANNUAL-scoped category ([annualCatIds], see [annualScopedCategoryIds]) of the visible variable
+     * bookings in [period]: expenses (without fronted IOU shares and income costs), refunds and incomes (not those
+     * assigned to a savings goal) of the same category offset each other. Only categories with a share are included.
+     */
+    internal fun annualCategoryNets(
+        period: Period,
+        transactions: List<TransactionEntity>,
+        iouShares: List<IouShareEntity>,
+        annualCatIds: Set<Long>
+    ): Map<Long, CategoryPeriodNet> {
+        val (frontedByExp, repaidByInc) = IouAndLinkedCostCalculations.buildExclusionMaps(iouShares, transactions)
+        val refundShares = BookingImpactCalculations.buildRefundShares(transactions)
+        val expenses = mutableMapOf<Long, Long>()
+        val refunds = mutableMapOf<Long, Long>()
+        val incomes = mutableMapOf<Long, Long>()
+        val categoriesWithShare = linkedSetOf<Long>()
+        fun add(sums: MutableMap<Long, Long>, categoryId: Long, cents: Long) {
+            if (cents <= 0L) return
+            categoriesWithShare.add(categoryId)
+            sums[categoryId] = (sums[categoryId] ?: 0L) + cents
+        }
+
+        for (tx in transactions) {
+            if (tx.isHidden || tx.fixedItemId != null) continue
+            val catId = tx.categoryId ?: continue
+            if (catId !in annualCatIds) continue
+            when (tx.type) {
+                TransactionType.EXPENSE -> add(expenses, catId, period.expenseShare(tx, frontedByExp[tx.id] ?: 0L))
+                TransactionType.REFUND ->
+                    add(refunds, catId, period.refundShare(tx, BookingImpactCalculations.refundShareOf(tx, refundShares)))
+                TransactionType.INCOME -> if (!BookingImpactCalculations.isAssignedToSavingsGoal(tx)) {
+                    add(incomes, catId, period.incomeShare(tx, repaidByInc[tx.id] ?: 0L))
+                }
+            }
+        }
+        return categoriesWithShare.associateWith { catId ->
+            CategoryPeriodNet(
+                categoryId = catId,
+                grossExpenseCents = expenses[catId] ?: 0L,
+                refundCents = refunds[catId] ?: 0L,
+                variableIncomeCents = incomes[catId] ?: 0L
+            )
+        }
+    }
+
+    private fun Period.expenseShare(tx: TransactionEntity, frontedCents: Long): Long = when (this) {
+        is Period.Month -> BookingImpactCalculations.expenseImpactForMonth(tx, yearMonth, frontedCents)
+        is Period.Year -> BookingImpactCalculations.expenseImpactForYear(tx, year, frontedCents)
+    }
+
+    private fun Period.refundShare(tx: TransactionEntity, share: RefundShare): Long = when (this) {
+        is Period.Month -> BookingImpactCalculations.refundImpactForMonth(tx, yearMonth, share)
+        is Period.Year -> BookingImpactCalculations.refundImpactForYear(tx, year, share)
+    }
+
+    private fun Period.incomeShare(tx: TransactionEntity, repaidCents: Long): Long = when (this) {
+        is Period.Month -> BookingImpactCalculations.incomeImpactForMonth(tx, yearMonth, repaidCents)
+        is Period.Year -> BookingImpactCalculations.incomeImpactForYear(tx, year, repaidCents)
     }
 
     /**
