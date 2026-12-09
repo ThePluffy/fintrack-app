@@ -70,7 +70,18 @@ fun SavingsGoalEditDialog(
                 )
             }
         },
+        // Same order as the other edit sheets: Löschen first, then Abbrechen, Speichern last
         confirmButton = {
+            val targetCents = CurrencyUtils.parseEuroInputToCents(targetText) ?: 0L
+            Button(
+                onClick = {
+                    val current = CurrencyUtils.parseEuroInputToCents(currentText) ?: 0L
+                    onSave(name, targetCents, current, iconKey, colorHex)
+                },
+                enabled = name.isNotBlank() && targetCents > 0L
+            ) { Text("Speichern") }
+        },
+        dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (existing != null && onDelete != null) {
                     TextButton(
@@ -78,13 +89,8 @@ fun SavingsGoalEditDialog(
                         colors = ButtonDefaults.textButtonColors(contentColor = ext.negative)
                     ) { Text("Löschen") }
                 }
-                Button(onClick = {
-                    val target = CurrencyUtils.parseEuroInputToCents(targetText) ?: 0L
-                    val current = CurrencyUtils.parseEuroInputToCents(currentText) ?: 0L
-                    if (name.isNotBlank() && target > 0L) onSave(name, target, current, iconKey, colorHex)
-                }) { Text("Speichern") }
+                TextButton(onClick = onDismiss) { Text("Abbrechen") }
             }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } }
+        }
     )
 }

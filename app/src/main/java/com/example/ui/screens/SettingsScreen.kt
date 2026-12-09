@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.ai.AiBudgetSuggestion
@@ -180,7 +181,7 @@ fun SettingsScreen(
         },
         topBar = {
             TopAppBar(
-                title = { Text(titleText) },
+                title = { Text(titleText, fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = handleBack, modifier = Modifier.testTag("settings_back_btn")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zurück")

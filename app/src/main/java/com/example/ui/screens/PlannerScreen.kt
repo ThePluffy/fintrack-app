@@ -113,7 +113,7 @@ fun PlannerScreen(
         snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
         topBar = {
             TopAppBar(
-                title = { Text("Was-wäre-wenn-Planer") },
+                title = { Text("Was-wäre-wenn-Planer", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("planner_back_btn")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zurück")

@@ -102,15 +102,13 @@ fun FixedCostsScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        if (state.availableYearMonths.size > 1) {
-            item {
-                MonthSelectorBar(
-                    selectedYearMonth = state.selectedYearMonth,
-                    availableYearMonths = state.availableYearMonths,
-                    onStepMonth = onStepMonth,
-                    onSelectMonth = onSelectMonth
-                )
-            }
+        item {
+            MonthSelectorBar(
+                selectedYearMonth = state.selectedYearMonth,
+                availableYearMonths = state.availableYearMonths,
+                onStepMonth = onStepMonth,
+                onSelectMonth = onSelectMonth
+            )
         }
 
         if (state.contractDeadlineWarnings.isNotEmpty()) {
