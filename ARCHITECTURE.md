@@ -40,9 +40,9 @@ Grundgerüst der Oberfläche mit den Tabs.
 |---|---|
 | `data/model` | Die Tabellen der Datenbank (`Entities.kt`): Konten, Kategorien, Budgets, Fixkosten, Buchungen, Händler-Regeln, Sparziele, Auslagen … sowie die erlaubten Werte als Konstanten (`TransactionType`, `BudgetPeriod`, …). |
 | `data/db` | `AppDatabase` (Datenbank-Version und Migrationen) und `FinanzKompassDao` (alle SQL-Abfragen). |
-| `data/repository` | `FinanceRepository` (Lesen/Schreiben, Transaktionen), `ImportCommitter` (speichert importierte Buchungen, auch ohne Oberfläche) und `SavingsGoalSync` (hält Sparziele mit Buchungen synchron). |
+| `data/repository` | `FinanceRepository` (Lesen/Schreiben, Transaktionen), `ImportCommitter` (Einstieg für importierte Buchungen, auch ohne Oberfläche: Sperre und Transaktion, Push-Buchungen bestätigen, Umbuchungen erkennen), `NewRowsCommit` (speichert die neuen Zeilen eines Imports als Folge benannter Schritte: Duplikatprüfung, Bargeld-Konto, Abgleich mit manuellen Buchungen, Einfügen, Fixposten, Händler-Regeln, Sparziele; `NewRowsUndo` sammelt den Rückgängig-Schritt) und `SavingsGoalSync` (hält Sparziele mit Buchungen synchron). |
 | `data/prefs` | `UserPreferencesRepository`: Einstellungen und Schalter der App (DataStore). |
-| `domain` | Rechen- und Erkennungslogik ohne Android: Übersicht, Budgets, Prognosen (`FinanceCalculator`), CSV-Import (`CsvBankImporter`), Datums-/Geldhilfen (`DateUtils`, `CurrencyUtils`), Erkennung von Umbuchungen, PayPal-Aufladungen, Bargeld-Einzahlungen und Auslagen (`*Matcher`), Händlernamen (`MerchantName*`), Backup (`BackupSerializer`), Kündigungsfristen (`ContractDeadlines`). |
+| `domain` | Rechen- und Erkennungslogik ohne Android: Übersicht, Budgets, Prognosen (`*Calculations`), CSV-Import (`CsvBankImporter` und `Csv*`), Datums-/Geldhilfen (`DateUtils`, `CurrencyUtils`), Erkennung von Umbuchungen, PayPal-Aufladungen, Bargeld-Einzahlungen und Auslagen (`*Matcher`), Händlernamen (`MerchantName*`), Backup (`BackupSerializer`), Kündigungsfristen (`ContractDeadlines`). |
 | `viewmodel` | `FinanzKompassViewModel` und der Zustand der Oberfläche. Hier wird alles zusammengeführt. |
 | `ui` | `FinanzKompassApp` (Grundgerüst, Tabs, Navigation), `screens/` (ganze Bildschirme, ein Tab je Datei), `sheets/` (aufklappende Bottom-Sheets zum Bearbeiten), `components/` (wiederverwendete Bausteine), `theme/` (Farben, Schrift). |
 | `bank` | Automatischer Bankabruf über Enable Banking (`EnableBankingClient`, `BankSyncManager`, `BankSyncJobService`) und Live-Erfassung aus Push-Benachrichtigungen von Bank-Apps (`BankNotificationParser`, `TradeRepublicNotificationService`, `LiveCaptureBanks`). |
@@ -53,21 +53,27 @@ Grundgerüst der Oberfläche mit den Tabs.
 
 ## Die großen Bereiche im Detail
 
-Die vier umfangreichsten Teile sind in Dateien nach Themen aufgeteilt. Jede Datei beginnt mit einem kurzen Kommentar,
+Die umfangreichsten Teile sind in Dateien nach Themen aufgeteilt. Jede Datei beginnt mit einem kurzen Kommentar,
 was sie enthält.
 
 ### ViewModel (`viewmodel/`)
 
-`FinanzKompassViewModel.kt` enthält nur noch den Kern: die beobachteten Daten, den Aufbau von `uiState`, den Start
-und die Monatsauswahl. Alle Nutzeraktionen liegen in **Interfaces mit Funktionsrumpf**, die das ViewModel
-implementiert. Für die Oberfläche bleibt es ein Aufruf wie `viewModel.saveTransaction(...)`. Den gemeinsamen
-Zustand (Datenbank, Repository, Flows) deklariert `ViewModelCore`.
+`FinanzKompassViewModel.kt` enthält nur den Kern: die beobachteten Daten, den Aufbau von `uiState`, den Start
+und die Monatsauswahl. Die Nutzeraktionen liegen in **Feature-Klassen** (`*Actions.kt`), die das ViewModel beim Start
+anlegt. Jede bekommt im Konstruktor `ViewModelCore` und die anderen Features, die sie braucht; was nur ein Feature
+betrifft, ist dort `private`. Für die Oberfläche bleibt es ein Aufruf wie `viewModel.saveTransaction(...)`: Das
+ViewModel reicht jede öffentliche Funktion in einer Zeile an die passende Feature-Klasse weiter.
+
+Abhängigkeiten der Features: `TransactionHelpers`, `TransferActions` ← `TransactionActions` ← `TransactionSaveActions`;
+`FixedItemActions` ← `ContractActions`; `AiAssistActions`, `BankStatus` ← `CsvImportActions` ← `BankConnectionActions`.
+`DataMaintenanceActions` bekommt die Features, deren Zustand das Zurücksetzen der App leert.
 
 | Datei | Inhalt |
 |---|---|
 | `UiState.kt` | Alle Zustandsklassen der Oberfläche (`FinanzKompassUiState`, `BankUiState`, …) |
-| `ViewModelCore.kt` | Gemeinsamer Zustand, Rückgängig-Funktion, Budget-Warnungen |
-| `TransactionSaveActions.kt` | Buchung speichern (mit allen Folgeänderungen) |
+| `ViewModelCore.kt` | Gemeinsamer Zustand (Repository, Einstellungen, gewählter Monat …), IO-Start, Rückgängig-Funktion, Budget-Warnungen |
+| `BankStatus.kt` | Zustand der Bankverbindung für die Oberfläche und die Sperre gegen gleichzeitige Bank-Aktionen |
+| `TransactionSaveActions.kt` | Buchung speichern: `TransactionSaveRequest` → `resolveBooking` → speichern → Folgeänderungen (Teilbuchung, Sparziele, Fixposten, Händler-Regel, Rückzahlungen, Platzhalter) → ein Rückgängig-Schritt (`SaveUndoLog`) |
 | `TransactionActions.kt` | Buchung löschen, verstecken, als Rückzahlung markieren, Kategorie ändern |
 | `TransactionHelpers.kt` | Hilfen, die beim Ändern von Buchungen mitlaufen (Fixposten, Sparziele, Bargeld-Konto) |
 | `TransferActions.kt` | Umbuchungen zwischen eigenen Konten, PayPal-Abbuchungen |
@@ -86,18 +92,25 @@ Zustand (Datenbank, Repository, Flows) deklariert `ViewModelCore`.
 
 ### Berechnungen (`domain/`)
 
-`FinanceCalculator` und `CsvBankImporter` sind aus **Schichten** zusammengesetzt: Jede Themen-Datei enthält eine
-`sealed class`, die auf der darunterliegenden aufbaut. Ganz oben steht das Objekt, das alles anbietet
-(`object FinanceCalculator : PlannerCalculations()`). Aufrufe bleiben `FinanceCalculator.irgendwas(...)`. Wer eine
-Funktion sucht, findet sie über den Dateinamen. Die Reihenfolge der Schichten steht im Kommentar des jeweiligen Objekts.
+Die Rechnungen liegen in einfachen **Themen-Objekten**, eins pro Datei, die sich gegenseitig mit Namen aufrufen
+(`BudgetCalculations.computeBudgetProgressList(...)`). Wer eine Funktion sucht, findet sie über den Dateinamen. Hilfen,
+die nur ein Objekt braucht, sind dort `private`.
 
-- **FinanceCalculator** (von unten nach oben): `FinanceResults` (Ergebnis-Klassen) → `IouAndLinkedCostCalculations` →
-  `BookingImpactCalculations` (in welchem Monat zählt eine Buchung wie viel) → `FixedItemCalculations` →
-  `AccountBalanceCalculations` → `MonthlyTotalCalculations` → `BudgetCalculations` → `AnnualPoolCalculations`
-  (Freies Geld) → `OverviewCalculations` → `TrendAndForecastCalculations` → `PlannerCalculations`.
-- **CsvBankImporter**: `CsvImportModels` → `CsvFormatDetection` (welche Bank, welche Spalten) → `CsvAmountParsing` →
-  `CsvMerchantRuleMatching` → `CsvCashAndManualMatching` → `CsvFixedItemMatching` → `CsvDuplicateDetection` →
-  `CsvLiveCaptureMatching` → `CsvPreviewEditing`. Das eigentliche Einlesen (`parseCsv`) steht in `CsvBankImporter.kt`.
+- **Geldrechnungen:** `IouAndLinkedCostCalculations` (Auslagen, Kosten zu einer Einnahme; `LinkedCostMaps`) ·
+  `BookingImpactCalculations` (wie viel eine Buchung in welchem Monat/Jahr zählt; `RefundShare`) ·
+  `FixedItemCalculations` (wann ein Fixposten gilt, welche Platzhalter ersetzt sind) · `AccountBalanceCalculations`
+  (Kontostände, Kontostand-Anker; `BookingsSinceAnchor`) · `MonthlyTotalCalculations` (Monatssummen, Netto je
+  Kategorie, `annualCategoryNets` für Monat oder Jahr) · `BudgetCalculations` (Budgetfortschritt, Umlegungen,
+  KI-Budgetvorschläge) · `AnnualPoolCalculations` (Freies Geld des Jahres) · `OverviewCalculations` (Übersicht,
+  Balken, Tagesbudget) · `TrendAndForecastCalculations` · `PlannerCalculations`. Die Ergebnis-Klassen stehen in
+  `FinanceResults.kt`.
+- **CSV-Import:** `CsvBankImporter.parseCsv` ist der Import selbst, eine Folge benannter Schritte; die private Klasse
+  `CsvImportRun` hält den Zustand eines Imports (eine Datei → Vorschauzeilen). Sie ruft diese Themen-Objekte auf:
+  `CsvFormatDetection` (Trennzeichen, Kopfzeile → `CsvColumns`, welche Bank) · `CsvRowReader` (eine Zeile lesen:
+  Datum, Betrag, Texte, übersprungene Zeilen) · `CsvAmountParsing` · `CsvMerchantRuleMatching` ·
+  `CsvCashAndManualMatching` · `CsvFixedItemMatching` · `CsvDuplicateDetection` (`DuplicatePair`, `DuplicateScan`) ·
+  `CsvLiveCaptureMatching` (Abgleich mit Push-Buchungen) · `CsvPreviewEditing` (Vorschau ändern, in Buchungen umwandeln).
+  ViewModel, `ImportCommitter` und `BankNotificationParser` rufen diese Objekte ebenfalls direkt auf.
 
 ### Oberfläche (`ui/`)
 
@@ -142,11 +155,11 @@ Funktion sucht, findet sie über den Dateinamen. Die Reihenfolge der Schichten s
 | Ich will … | Dann schau in … |
 |---|---|
 | verstehen, wie eine Zahl auf der Übersicht entsteht | `FinanzKompassViewModel` (Aufbau von `uiState`) → `domain/OverviewCalculations`, `BudgetCalculations`, `AnnualPoolCalculations` |
-| eine neue Bank für den CSV-Import ergänzen | `domain/CsvImportModels` (`BankCsvFormat`), `CsvFormatDetection`, `CsvBankImporter` (`parseCsv`) |
-| eine Bank-App für die Live-Erfassung ergänzen | `bank/LiveCaptureBanks`, `bank/BankNotificationParser` |
-| eine neue Spalte in der Datenbank anlegen | `data/model/Entities.kt` + Migration in `data/db/AppDatabase.kt` (Version erhöhen, Schema landet in `app/schemas/`) + `domain/BackupSerializer` |
+| eine neue Bank für den CSV-Import ergänzen | `domain/CsvImportModels` (`BankCsvFormat`), `CsvFormatDetection` (`detectColumns`, `detectFormat`), `CsvRowReader` (Sonderzeilen), `CsvBankImporter` (`parseCsv`) |
+| eine Bank-App für die Live-Erfassung ergänzen | `bank/LiveCaptureBanks`, `bank/BankNotificationParser` (neue Wortlaute in die benannten Schlüsselwort-Listen wie `incomingKeywords`, `outgoingKeywords` oder in `extractCounterparty`) |
+| eine neue Spalte in der Datenbank anlegen | `data/model/Entities.kt` + Migration in `data/db/AppDatabase.kt` (Version erhöhen, Schema landet in `app/schemas/`) + `domain/BackupSerializer` (Export in `exportFullJson`, Import im passenden `parse…` je Tabelle, mit Standardwert für ältere Backups) |
 | einen Bildschirm ändern | `ui/screens/` (Tabs) bzw. `ui/sheets/` (Bearbeiten-Dialoge) |
-| eine Nutzeraktion nachverfolgen | Aufruf in `ui/…` → gleichnamige Funktion in der passenden `viewmodel/…Actions.kt` → `FinanceRepository` |
+| eine Nutzeraktion nachverfolgen | Aufruf in `ui/…` → gleichnamige Funktion im ViewModel → Feature-Klasse in der passenden `viewmodel/…Actions.kt` → `FinanceRepository` |
 
 ---
 

@@ -179,6 +179,34 @@ object BankNotificationParser {
         "neue mitteilung"
     )
 
+    private val whitespaceRegex = Regex("\\s+")
+    private val confirmationCodeRegex = Regex("\\bcode\\s*:?\\s*\\d{4,8}\\b", RegexOption.IGNORE_CASE)
+
+    private val cashWithdrawalKeywords = listOf(
+        "abgehoben", "bargeldabhebung", "bargeldauszahlung", "geldautomat", "atm ", "withdrew", "cash withdrawal"
+    )
+
+    private val incomingKeywords = listOf(
+        "erhalten", "eingegangen", "gutgeschrieben", "gutschrift", "einzahlung", "zahlungseingang", "geldeingang",
+        "received", "deposited", "incoming transfer", "überweisung von ", "ueberweisung von ",
+        // Money from another person: "Max hat dir 20 € gesendet", "Max sent you €20", "Max paid you €20"
+        "hat dir ", "sent you", "paid you"
+    )
+
+    private val outgoingKeywords = listOf(
+        "bezahlt", "gezahlt", "ausgegeben", "gesendet", "überwiesen an", "ueberwiesen an", "überweisung an",
+        "ueberweisung an", "lastschrift", "abgebucht", "abbuchung", "belastet", "belastung", "zahlungsausgang",
+        "auszahlung", "kartenzahlung", "you paid", "you spent", "sent ", "direct debit"
+    )
+
+    /** Outgoing money that is a transfer or debit rather than a card payment. */
+    private val outgoingTransferKeywords = listOf("überweisung", "ueberweisung", "lastschrift", "gesendet", "direct debit")
+
+    /** Wording of an own top-up of a broker-like account from the reference Girokonto. */
+    private val ownTopUpKeywords = listOf(
+        "deine einzahlung", "your deposit", "einzahlung eingegangen", "dein konto", "deinem konto", "eigenes konto", "referenzkonto"
+    )
+
     /**
      * @param bankName shown when a notification names no counterparty ("Geldeingang (N26)").
      * @param detectOwnTransfers whether "Einzahlung eingegangen"-style texts are own top-ups/payouts of a
@@ -195,201 +223,220 @@ object BankNotificationParser {
         bankName: String = LiveCaptureBanks.TRADE_REPUBLIC.displayName,
         detectOwnTransfers: Boolean = true
     ): ParsedNotification? {
-        val cleanTitle = title.orEmpty().replace(Regex("\\s+"), " ").trim()
-        val cleanText = text.orEmpty().replace(Regex("\\s+"), " ").trim()
-            .replace(balanceClauseRegex, " ").replace(Regex("\\s+"), " ").trim()
-        val cleanSub = subText.orEmpty().replace(Regex("\\s+"), " ").trim()
-            .replace(balanceClauseRegex, " ").trim()
-        if (cleanTitle.isEmpty() && cleanText.isEmpty()) return null
-
-        val combined = listOf(cleanTitle, cleanText, cleanSub)
-            .filter { it.isNotBlank() }
-            .joinToString(" · ")
-        val lower = combined.lowercase(Locale.GERMANY)
-
+        val note = NotificationText.of(title, text, subText) ?: return null
         // 1. Drop security/3DS/declined/price-alert notifications immediately
-        if (ignoredSecurityOrAlertKeywords.any { lower.contains(it) }) return null
-        if (ignoredSecurityWordRegex.containsMatchIn(combined)) return null
-        if (Regex("\\bcode\\s*:?\\s*\\d{4,8}\\b", RegexOption.IGNORE_CASE).containsMatchIn(combined)) return null
-
+        if (isSecurityOrAlert(note)) return null
         // 2. Allow dividends & interest explicitly, otherwise drop securities/ETF/Sparplan/Saveback notifications
-        val isDividend = lower.contains("dividende") || lower.contains("dividend") || lower.contains("ausschüttung")
-        val isInterest = !isDividend && (
-            MerchantNameExtractor.isInterestText(combined) ||
-                lower.contains("zinsen erhalten") ||
-                lower.contains("zinszahlung") ||
-                lower.contains("interest received")
-            )
-        if (!isDividend && !isInterest &&
-            (ignoredInvestmentKeywords.any { lower.contains(it) } || ignoredInvestmentWordRegex.containsMatchIn(combined))
-        ) {
-            return null
-        }
-
-        // 3. Extract Euro amount (a title like "Kontostand 1.234,56 €" is a balance, not a booking)
-        val titleForAmount = cleanTitle.replace(balanceClauseRegex, " ")
-        val amountMatch = euroAmountRegex.find(cleanText) ?: euroAmountRegex.find(titleForAmount) ?: return null
-        // A payment in a foreign currency: the first amount is not in euro, a euro amount after it is only a fee
-        // ("50,00 USD … Gebühr 0,50 €"). The euro debit comes with the bank's statement, nothing is booked here.
-        val foreignMatch = foreignAmountRegex.find(cleanText)
-        if (foreignMatch != null && foreignMatch.range.first < amountMatch.range.first) return null
-        val rawAmountToken = amountMatch.value
-        val amountSign = signOf(rawAmountToken)
-        val parsedAbsCents = CurrencyUtils.parseEuroInputToCents(rawAmountToken.replace('−', '-').replace("-", ""))
-            ?.let { abs(it) } ?: return null
-        if (parsedAbsCents <= 0L) return null
-
+        val yieldKind = yieldKindOf(note)
+        if (yieldKind == null && isInvestment(note)) return null
+        // 3. Extract Euro amount
+        val amount = readEuroAmount(note) ?: return null
         // 4. Classify direction & event kind
-        val isCashWithdrawal = !isDividend && !isInterest && (
-            lower.contains("abgehoben") ||
-                lower.contains("bargeldabhebung") ||
-                lower.contains("bargeldauszahlung") ||
-                lower.contains("geldautomat") ||
-                lower.contains("atm ") ||
-                lower.contains("withdrew") ||
-                lower.contains("cash withdrawal")
-            )
-
-        val isExplicitRefund = !isDividend && !isInterest && (
-            MerchantNameExtractor.isRefundKeyword(combined) ||
-                lower.contains("zurückerstattet") ||
-                lower.contains("refunded")
-            )
-
-        val isExplicitIncoming = isDividend || isInterest || isExplicitRefund ||
-            amountSign > 0 ||
-            lower.contains("erhalten") ||
-            lower.contains("eingegangen") ||
-            lower.contains("gutgeschrieben") ||
-            lower.contains("gutschrift") ||
-            lower.contains("einzahlung") ||
-            lower.contains("zahlungseingang") ||
-            lower.contains("geldeingang") ||
-            lower.contains("received") ||
-            lower.contains("deposited") ||
-            lower.contains("incoming transfer") ||
-            lower.contains("überweisung von ") ||
-            lower.contains("ueberweisung von ") ||
-            // Money from another person: "Max hat dir 20 € gesendet", "Max sent you €20", "Max paid you €20"
-            lower.contains("hat dir ") ||
-            lower.contains("sent you") ||
-            lower.contains("paid you")
-
-        val isExplicitOutgoing = isCashWithdrawal ||
-            amountSign < 0 ||
-            lower.contains("bezahlt") ||
-            lower.contains("gezahlt") ||
-            lower.contains("ausgegeben") ||
-            lower.contains("gesendet") ||
-            lower.contains("überwiesen an") ||
-            lower.contains("ueberwiesen an") ||
-            lower.contains("überweisung an") ||
-            lower.contains("ueberweisung an") ||
-            lower.contains("lastschrift") ||
-            lower.contains("abgebucht") ||
-            lower.contains("abbuchung") ||
-            lower.contains("belastet") ||
-            lower.contains("belastung") ||
-            lower.contains("zahlungsausgang") ||
-            lower.contains("auszahlung") ||
-            lower.contains("kartenzahlung") ||
-            lower.contains("you paid") ||
-            lower.contains("you spent") ||
-            (lower.contains("paid ") && !lower.contains("got paid") && !lower.contains("paid you")) ||
-            lower.contains("sent ") ||
-            lower.contains("direct debit")
-
-        // Require at least one clear payment/transfer/yield signal so random marketing numbers with "€" aren't booked
-        if (!isExplicitIncoming && !isExplicitOutgoing) return null
-
-        val isIncoming = isExplicitIncoming && !isCashWithdrawal && amountSign >= 0
-        val signedCents = if (isIncoming) parsedAbsCents else -parsedAbsCents
-
-        val extractedMerchant = extractCounterparty(cleanTitle, cleanText, isInterest, isDividend, isCashWithdrawal)
-
-        // Check whether this is an own-account top-up or payout (e.g. "Einzahlung eingegangen" without third-party sender,
-        // or mentioning the user's configured reference Girokonto)
-        val refLower = referenceAccountName?.trim()?.lowercase(Locale.GERMANY).orEmpty()
-        val mentionsReferenceBank = refLower.length >= 3 && lower.contains(refLower)
-        val isGenericOwnTopUp = detectOwnTransfers && isIncoming && !isInterest && !isDividend && !isExplicitRefund && (
-            mentionsReferenceBank ||
-                lower.contains("deine einzahlung") ||
-                lower.contains("your deposit") ||
-                lower.contains("einzahlung eingegangen") ||
-                lower.contains("dein konto") ||
-                lower.contains("deinem konto") ||
-                lower.contains("eigenes konto") ||
-                lower.contains("referenzkonto") ||
-                ((lower.contains("einzahlung") || lower.contains("aufgeladen")) &&
-                    (extractedMerchant.isBlank() ||
-                        extractedMerchant.equals("Einzahlung", ignoreCase = true) ||
-                        extractedMerchant.equals(bankName, ignoreCase = true) ||
-                        isGenericTitle(extractedMerchant) ||
-                        MerchantNameExtractor.isGenericTechnicalLabel(extractedMerchant)))
-            )
-        val isGenericOwnPayout = detectOwnTransfers && !isIncoming && !isCashWithdrawal && (
-            mentionsReferenceBank ||
-                lower.contains("auszahlung auf dein") ||
-                lower.contains("referenzkonto") ||
-                (lower.contains("auszahlung") &&
-                    (extractedMerchant.isBlank() ||
-                        extractedMerchant.equals("Auszahlung", ignoreCase = true) ||
-                        extractedMerchant.equals(bankName, ignoreCase = true)))
-            )
-
-        val autoRefundByMerchant = isIncoming && !isInterest && !isDividend && !isGenericOwnTopUp &&
-            MerchantNameExtractor.isAutoRefundMerchant(extractedMerchant, combined)
-
+        val signals = Signals.of(note, amount.sign, yieldKind) ?: return null
+        val counterparty = extractCounterparty(note.title, note.text, signals.isInterest, signals.isDividend, signals.isCashWithdrawal)
+        val ownTransfer = if (detectOwnTransfers) ownTransferKind(note.lower, signals, counterparty, referenceAccountName, bankName) else null
+        val isAutoRefund = signals.isIncoming && !signals.isYield && ownTransfer != EventKind.OWN_TOPUP_TRANSFER &&
+            MerchantNameExtractor.isAutoRefundMerchant(counterparty, note.combined)
         val kind = when {
-            isInterest -> EventKind.INTEREST
-            isDividend -> EventKind.DIVIDEND
-            isCashWithdrawal -> EventKind.CASH_WITHDRAWAL
-            isGenericOwnTopUp -> EventKind.OWN_TOPUP_TRANSFER
-            isGenericOwnPayout -> EventKind.OWN_PAYOUT_TRANSFER
-            isExplicitRefund || autoRefundByMerchant -> EventKind.REFUND
-            isIncoming -> EventKind.INCOMING_TRANSFER
-            lower.contains("überweisung") || lower.contains("ueberweisung") ||
-                lower.contains("lastschrift") || lower.contains("gesendet") ||
-                lower.contains("direct debit") -> EventKind.OUTGOING_TRANSFER
+            signals.isInterest -> EventKind.INTEREST
+            signals.isDividend -> EventKind.DIVIDEND
+            signals.isCashWithdrawal -> EventKind.CASH_WITHDRAWAL
+            ownTransfer != null -> ownTransfer
+            signals.isExplicitRefund || isAutoRefund -> EventKind.REFUND
+            signals.isIncoming -> EventKind.INCOMING_TRANSFER
+            outgoingTransferKeywords.any { note.lower.contains(it) } -> EventKind.OUTGOING_TRANSFER
             else -> EventKind.CARD_EXPENSE
         }
+        return booking(
+            kind = kind,
+            signedCents = if (signals.isIncoming) amount.absCents else -amount.absCents,
+            amountCents = amount.absCents,
+            merchantName = displayMerchant(kind, counterparty, signals.isIncoming, referenceAccountName, bankName),
+            rawPurpose = note.combined,
+            postTimeMillis = postTimeMillis,
+            targetAccountId = targetAccountId
+        )
+    }
 
-        val finalMerchant = when (kind) {
-            EventKind.INTEREST -> "Zinsen"
-            EventKind.CASH_WITHDRAWAL -> "Geld abheben"
-            EventKind.OWN_TOPUP_TRANSFER -> referenceAccountName?.takeIf { it.isNotBlank() } ?: "Eigene Einzahlung"
-            EventKind.OWN_PAYOUT_TRANSFER -> referenceAccountName?.takeIf { it.isNotBlank() } ?: "Eigene Auszahlung"
-            EventKind.DIVIDEND -> if (extractedMerchant.isNotBlank() && !extractedMerchant.equals("Dividende", true)) {
-                "Dividende · $extractedMerchant"
-            } else {
-                "Dividende"
-            }
-            else -> extractedMerchant.ifBlank {
-                if (isIncoming) "Geldeingang ($bankName)" else "Kartenzahlung"
+    /** Whitespace-normalized texts of a notification; balance figures are cut out of text and subtext. */
+    private class NotificationText(val title: String, val text: String, val combined: String) {
+        val lower = combined.lowercase(Locale.GERMANY)
+
+        companion object {
+            fun of(title: String?, text: String?, subText: String?): NotificationText? {
+                val cleanTitle = title.orEmpty().replace(whitespaceRegex, " ").trim()
+                val cleanText = text.orEmpty().replace(whitespaceRegex, " ").trim()
+                    .replace(balanceClauseRegex, " ").replace(whitespaceRegex, " ").trim()
+                val cleanSub = subText.orEmpty().replace(whitespaceRegex, " ").trim()
+                    .replace(balanceClauseRegex, " ").trim()
+                if (cleanTitle.isEmpty() && cleanText.isEmpty()) return null
+                val combined = listOf(cleanTitle, cleanText, cleanSub)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                return NotificationText(cleanTitle, cleanText, combined)
             }
         }
+    }
 
+    private fun isSecurityOrAlert(note: NotificationText): Boolean =
+        ignoredSecurityOrAlertKeywords.any { note.lower.contains(it) } ||
+            ignoredSecurityWordRegex.containsMatchIn(note.combined) ||
+            confirmationCodeRegex.containsMatchIn(note.combined)
+
+    /** [EventKind.DIVIDEND], [EventKind.INTEREST] or null; a dividend is never interest. */
+    private fun yieldKindOf(note: NotificationText): EventKind? {
+        val lower = note.lower
+        if (lower.contains("dividende") || lower.contains("dividend") || lower.contains("ausschüttung")) return EventKind.DIVIDEND
+        val isInterest = MerchantNameExtractor.isInterestText(note.combined) ||
+            lower.contains("zinsen erhalten") ||
+            lower.contains("zinszahlung") ||
+            lower.contains("interest received")
+        return if (isInterest) EventKind.INTEREST else null
+    }
+
+    private fun isInvestment(note: NotificationText): Boolean =
+        ignoredInvestmentKeywords.any { note.lower.contains(it) } || ignoredInvestmentWordRegex.containsMatchIn(note.combined)
+
+    /** Booked euro amount: [absCents] > 0, [sign] -1/+1 when the amount carries one, else 0. */
+    private class EuroAmount(val absCents: Long, val sign: Int)
+
+    private fun readEuroAmount(note: NotificationText): EuroAmount? {
+        // A title like "Kontostand 1.234,56 €" is a balance, not a booking
+        val titleForAmount = note.title.replace(balanceClauseRegex, " ")
+        val amountMatch = euroAmountRegex.find(note.text) ?: euroAmountRegex.find(titleForAmount) ?: return null
+        // A payment in a foreign currency: the first amount is not in euro, a euro amount after it is only a fee
+        // ("50,00 USD … Gebühr 0,50 €"). The euro debit comes with the bank's statement, nothing is booked here.
+        val foreignMatch = foreignAmountRegex.find(note.text)
+        if (foreignMatch != null && foreignMatch.range.first < amountMatch.range.first) return null
+        val token = amountMatch.value
+        val absCents = CurrencyUtils.parseEuroInputToCents(token.replace('−', '-').replace("-", ""))
+            ?.let { abs(it) } ?: return null
+        if (absCents <= 0L) return null
+        return EuroAmount(absCents, signOf(token))
+    }
+
+    /** What the wording and the amount's sign say about the direction of the money. */
+    private class Signals(
+        val isDividend: Boolean,
+        val isInterest: Boolean,
+        val isCashWithdrawal: Boolean,
+        val isExplicitRefund: Boolean,
+        val isIncoming: Boolean
+    ) {
+        val isYield get() = isDividend || isInterest
+
+        companion object {
+            /** Null without any clear payment/transfer/yield signal, so random marketing numbers with "€" aren't booked. */
+            fun of(note: NotificationText, amountSign: Int, yieldKind: EventKind?): Signals? {
+                val lower = note.lower
+                val isYield = yieldKind != null
+                val isCashWithdrawal = !isYield && cashWithdrawalKeywords.any { lower.contains(it) }
+                val isExplicitRefund = !isYield && (
+                    MerchantNameExtractor.isRefundKeyword(note.combined) ||
+                        lower.contains("zurückerstattet") ||
+                        lower.contains("refunded")
+                    )
+                val hasIncomingSignal = isYield || isExplicitRefund || amountSign > 0 ||
+                    incomingKeywords.any { lower.contains(it) }
+                val hasOutgoingSignal = isCashWithdrawal || amountSign < 0 ||
+                    outgoingKeywords.any { lower.contains(it) } ||
+                    (lower.contains("paid ") && !lower.contains("got paid") && !lower.contains("paid you"))
+                if (!hasIncomingSignal && !hasOutgoingSignal) return null
+                return Signals(
+                    isDividend = yieldKind == EventKind.DIVIDEND,
+                    isInterest = yieldKind == EventKind.INTEREST,
+                    isCashWithdrawal = isCashWithdrawal,
+                    isExplicitRefund = isExplicitRefund,
+                    isIncoming = hasIncomingSignal && !isCashWithdrawal && amountSign >= 0
+                )
+            }
+        }
+    }
+
+    /**
+     * Own-account top-up or payout (e.g. "Einzahlung eingegangen" without third-party sender, or mentioning the
+     * user's configured reference Girokonto): [EventKind.OWN_TOPUP_TRANSFER], [EventKind.OWN_PAYOUT_TRANSFER] or null.
+     */
+    private fun ownTransferKind(
+        lower: String,
+        signals: Signals,
+        counterparty: String,
+        referenceAccountName: String?,
+        bankName: String
+    ): EventKind? {
+        val refLower = referenceAccountName?.trim()?.lowercase(Locale.GERMANY).orEmpty()
+        val mentionsReferenceBank = refLower.length >= 3 && lower.contains(refLower)
+        if (signals.isIncoming) {
+            if (signals.isYield || signals.isExplicitRefund) return null
+            val namesNoSender = counterparty.isBlank() ||
+                counterparty.equals("Einzahlung", ignoreCase = true) ||
+                counterparty.equals(bankName, ignoreCase = true) ||
+                isGenericTitle(counterparty) ||
+                MerchantNameExtractor.isGenericTechnicalLabel(counterparty)
+            val isTopUp = mentionsReferenceBank ||
+                ownTopUpKeywords.any { lower.contains(it) } ||
+                ((lower.contains("einzahlung") || lower.contains("aufgeladen")) && namesNoSender)
+            return if (isTopUp) EventKind.OWN_TOPUP_TRANSFER else null
+        }
+        if (signals.isCashWithdrawal) return null
+        val namesNoRecipient = counterparty.isBlank() ||
+            counterparty.equals("Auszahlung", ignoreCase = true) ||
+            counterparty.equals(bankName, ignoreCase = true)
+        val isPayout = mentionsReferenceBank ||
+            lower.contains("auszahlung auf dein") ||
+            lower.contains("referenzkonto") ||
+            (lower.contains("auszahlung") && namesNoRecipient)
+        return if (isPayout) EventKind.OWN_PAYOUT_TRANSFER else null
+    }
+
+    private fun displayMerchant(
+        kind: EventKind,
+        counterparty: String,
+        isIncoming: Boolean,
+        referenceAccountName: String?,
+        bankName: String
+    ): String = when (kind) {
+        EventKind.INTEREST -> "Zinsen"
+        EventKind.CASH_WITHDRAWAL -> "Geld abheben"
+        EventKind.OWN_TOPUP_TRANSFER -> referenceAccountName?.takeIf { it.isNotBlank() } ?: "Eigene Einzahlung"
+        EventKind.OWN_PAYOUT_TRANSFER -> referenceAccountName?.takeIf { it.isNotBlank() } ?: "Eigene Auszahlung"
+        EventKind.DIVIDEND -> if (counterparty.isNotBlank() && !counterparty.equals("Dividende", true)) {
+            "Dividende · $counterparty"
+        } else {
+            "Dividende"
+        }
+        else -> counterparty.ifBlank { if (isIncoming) "Geldeingang ($bankName)" else "Kartenzahlung" }
+    }
+
+    /** Dates the booking on the day of the push (Berlin time) and gives it its dedup key and hash. */
+    private fun booking(
+        kind: EventKind,
+        signedCents: Long,
+        amountCents: Long,
+        merchantName: String,
+        rawPurpose: String,
+        postTimeMillis: Long,
+        targetAccountId: Long
+    ): ParsedNotification {
         val cal = Calendar.getInstance(DateUtils.berlinTimeZone, Locale.GERMANY).apply {
             timeInMillis = postTimeMillis
         }
-        val year = cal.get(Calendar.YEAR)
-        val month = cal.get(Calendar.MONTH) + 1
+        val ym = DateUtils.formatYearMonthKey(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
         val day = cal.get(Calendar.DAY_OF_MONTH)
-        val ym = DateUtils.formatYearMonthKey(year, month)
         val dateKey = DateUtils.makeDateKey(ym, day)
 
         // 2-minute bucket deduplicates Android group/summary re-posts while allowing real repeat purchases later the same day
         val twoMinuteBucket = postTimeMillis / 120_000L
-        val normMerchant = finalMerchant.lowercase(Locale.GERMANY).trim()
+        val normMerchant = merchantName.lowercase(Locale.GERMANY).trim()
         val dedupBasis = "$targetAccountId|$dateKey|$signedCents|$normMerchant|$twoMinuteBucket"
         val hashHex = sha256Short("tr_live|$dedupBasis")
 
         return ParsedNotification(
             kind = kind,
             signedCents = signedCents,
-            amountCents = parsedAbsCents,
-            merchantName = finalMerchant,
-            rawPurpose = combined,
+            amountCents = amountCents,
+            merchantName = merchantName,
+            rawPurpose = rawPurpose,
             yearMonth = ym,
             dayOfMonth = day,
             dateKey = dateKey,
