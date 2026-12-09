@@ -19,7 +19,7 @@ class CategoryActions(private val core: ViewModelCore) {
 
     private val repository = core.repository
 
-    // --- Categories, Accounts, Merchant Rules, Insurance & Life Profile ---
+    // --- Save a category ---
 
     fun saveCategory(
         existing: CategoryEntity?,
@@ -31,13 +31,6 @@ class CategoryActions(private val core: ViewModelCore) {
         onSaved: ((Long) -> Unit)?
     ) {
         core.launchIo {
-            val normalizedPeriod = if (budgetPeriod == BudgetPeriod.ANNUAL) BudgetPeriod.ANNUAL else BudgetPeriod.MONTHLY
-            val allExisting = repository.getCategoriesOnce()
-            val resolvedSortOrder = if (existing != null && existing.isIncome == isIncome) {
-                existing.sortOrder
-            } else {
-                allExisting.filter { it.isIncome == isIncome }.maxOfOrNull { it.sortOrder }?.plus(1) ?: 0
-            }
             val entity = CategoryEntity(
                 id = existing?.id ?: 0L,
                 name = name.trim(),
@@ -45,83 +38,11 @@ class CategoryActions(private val core: ViewModelCore) {
                 colorHex = colorHex,
                 isIncome = isIncome,
                 isDefault = existing?.isDefault ?: false,
-                budgetPeriod = normalizedPeriod,
-                sortOrder = resolvedSortOrder
+                budgetPeriod = if (budgetPeriod == BudgetPeriod.ANNUAL) BudgetPeriod.ANNUAL else BudgetPeriod.MONTHLY,
+                sortOrder = sortOrderFor(existing, isIncome)
             )
             val id = repository.upsertCategory(entity)
-
-            val previousBudgets = mutableListOf<BudgetEntity>()
-            val previousAllocations = mutableListOf<BudgetAllocationEntity>()
-            val previousIncomeTxs = mutableListOf<TransactionEntity>()
-
-            if (existing != null) {
-                val linkedBudgets = repository.getBudgetsOnce().filter { it.categoryId == existing.id }
-                if (existing.budgetPeriod != normalizedPeriod) {
-                    // 1. Automatically switch existing budgets of this category to the new period (merging safely if >1 existed)
-                    if (linkedBudgets.isNotEmpty()) {
-                        previousBudgets.addAll(linkedBudgets)
-                        val primary = linkedBudgets.first()
-                        val extras = linkedBudgets.drop(1)
-                        val mergedLimit = linkedBudgets.sumOf { it.limitCents }
-                        val updatedName = if (primary.name.equals(existing.name, ignoreCase = true)) entity.name else primary.name
-                        repository.upsertBudget(
-                            primary.copy(
-                                name = updatedName,
-                                iconKey = entity.iconKey,
-                                colorHex = entity.colorHex,
-                                period = normalizedPeriod,
-                                limitCents = mergedLimit
-                            )
-                        )
-                        if (extras.isNotEmpty()) {
-                            val extraIds = extras.map { it.id }.toSet()
-                            val affectedAllocs = repository.getBudgetAllocationsOnce().filter { it.budgetId in extraIds }
-                            previousAllocations.addAll(affectedAllocs)
-                            affectedAllocs.forEach { alloc ->
-                                repository.upsertBudgetAllocation(alloc.copy(budgetId = primary.id))
-                            }
-                            extras.forEach { repository.deleteBudget(it) }
-                        }
-                    }
-                } else if (linkedBudgets.isNotEmpty() &&
-                    (existing.name != entity.name || existing.iconKey != entity.iconKey || existing.colorHex != entity.colorHex)
-                ) {
-                    // Keep linked budget visual metadata and matching names in sync with the edited category
-                    for (b in linkedBudgets) {
-                        val updatedName = if (b.name.equals(existing.name, ignoreCase = true)) entity.name else b.name
-                        if (b.name != updatedName || b.iconKey != entity.iconKey || b.colorHex != entity.colorHex) {
-                            previousBudgets.add(b)
-                            repository.upsertBudget(
-                                b.copy(
-                                    name = updatedName,
-                                    iconKey = entity.iconKey,
-                                    colorHex = entity.colorHex
-                                )
-                            )
-                        }
-                    }
-                }
-
-                // 2. Sync existing variable income transactions in this category whenever period or income flag changes
-                if ((existing.budgetPeriod != normalizedPeriod || existing.isIncome != isIncome) && (isIncome || existing.isIncome)) {
-                    val targetScope = if (isIncome && normalizedPeriod == BudgetPeriod.ANNUAL) {
-                        IncomeAllocationScope.ANNUAL
-                    } else {
-                        IncomeAllocationScope.MONTHLY
-                    }
-                    val matchingIncomeTxs = repository.getAllTransactionsOnce().filter { tx ->
-                        tx.categoryId == existing.id &&
-                            tx.type == TransactionType.INCOME &&
-                            tx.fixedItemId == null &&
-                            tx.savingsGoalId == null &&
-                            tx.incomeAllocationScope != targetScope
-                    }
-                    matchingIncomeTxs.forEach { tx ->
-                        previousIncomeTxs.add(tx)
-                        repository.upsertTransaction(tx.copy(incomeAllocationScope = targetScope))
-                    }
-                }
-            }
+            val followUps = if (existing == null) CategoryFollowUps() else syncWithEditedCategory(existing, entity)
 
             if (onSaved != null) {
                 withContext(Dispatchers.Main) {
@@ -129,41 +50,155 @@ class CategoryActions(private val core: ViewModelCore) {
                 }
             }
 
-            val periodLabel = if (normalizedPeriod == BudgetPeriod.ANNUAL) "Jahresbudget" else "Monatsbudget"
-            val label = buildString {
-                if (existing == null) {
-                    append("Kategorie „${entity.name}“ ($periodLabel) erstellt")
-                } else if (existing.budgetPeriod != normalizedPeriod) {
-                    append("„${entity.name}“ auf $periodLabel umgestellt")
-                    if (previousBudgets.isNotEmpty()) {
-                        append(" · ${previousBudgets.size} Budget${if (previousBudgets.size == 1) "" else "s"} angepasst")
-                    }
-                    if (previousIncomeTxs.isNotEmpty()) {
-                        append(" · ${previousIncomeTxs.size} Einnahme${if (previousIncomeTxs.size == 1) "" else "n"} angepasst")
-                    }
-                } else {
-                    append("Kategorie „${entity.name}“ aktualisiert")
-                    if (previousBudgets.isNotEmpty()) {
-                        append(" · ${previousBudgets.size} Budget${if (previousBudgets.size == 1) "" else "s"} synchronisiert")
-                    }
-                    if (previousIncomeTxs.isNotEmpty()) {
-                        append(" · ${previousIncomeTxs.size} Buchung${if (previousIncomeTxs.size == 1) "" else "en"} angepasst")
-                    }
-                }
-            }
-
-            core.pushUndo(label) {
+            core.pushUndo(saveCategoryLabel(existing, entity, followUps)) {
                 if (existing == null) {
                     repository.deleteCategory(entity.copy(id = id))
                 } else {
                     repository.upsertCategory(existing)
-                    previousBudgets.forEach { repository.upsertBudget(it) }
-                    previousAllocations.forEach { repository.upsertBudgetAllocation(it) }
-                    previousIncomeTxs.forEach { repository.upsertTransaction(it) }
+                    followUps.previousBudgets.forEach { repository.upsertBudget(it) }
+                    followUps.previousAllocations.forEach { repository.upsertBudgetAllocation(it) }
+                    followUps.previousIncomes.forEach { repository.upsertTransaction(it) }
                 }
             }
         }
     }
+
+    /** Budgets, allocations and incomes changed along with an edited category, in their state before the save. */
+    private class CategoryFollowUps(
+        val previousBudgets: List<BudgetEntity> = emptyList(),
+        val previousAllocations: List<BudgetAllocationEntity> = emptyList(),
+        val previousIncomes: List<TransactionEntity> = emptyList()
+    )
+
+    /** An edited category keeps its place; a new one (or one moved to the other group) goes to the end of its group. */
+    private suspend fun sortOrderFor(existing: CategoryEntity?, isIncome: Boolean): Int {
+        if (existing != null && existing.isIncome == isIncome) return existing.sortOrder
+        val sameGroup = repository.getCategoriesOnce().filter { it.isIncome == isIncome }
+        return sameGroup.maxOfOrNull { it.sortOrder }?.plus(1) ?: 0
+    }
+
+    /** Keeps the category's budgets and variable incomes in line with the edited category. */
+    private suspend fun syncWithEditedCategory(existing: CategoryEntity, edited: CategoryEntity): CategoryFollowUps {
+        val linkedBudgets = repository.getBudgetsOnce().filter { it.categoryId == existing.id }
+        val (previousBudgets, previousAllocations) = if (existing.budgetPeriod != edited.budgetPeriod) {
+            mergeBudgetsIntoNewPeriod(existing, edited, linkedBudgets)
+        } else {
+            syncBudgetLooks(existing, edited, linkedBudgets) to emptyList()
+        }
+        val previousIncomes = syncIncomeScopes(existing, edited)
+        return CategoryFollowUps(previousBudgets, previousAllocations, previousIncomes)
+    }
+
+    /** A budget named like the category follows its new name; a budget with its own name keeps it. */
+    private fun budgetName(budgetName: String, existing: CategoryEntity, edited: CategoryEntity): String =
+        if (budgetName.equals(existing.name, ignoreCase = true)) edited.name else budgetName
+
+    /**
+     * The category's budgets switch to the new period. Several budgets are merged into the first one (limits added
+     * up, allocations moved over), since two budgets of one period on the same category would count bookings twice.
+     * Returns the budgets and moved allocations as they were.
+     */
+    private suspend fun mergeBudgetsIntoNewPeriod(
+        existing: CategoryEntity,
+        edited: CategoryEntity,
+        linkedBudgets: List<BudgetEntity>
+    ): Pair<List<BudgetEntity>, List<BudgetAllocationEntity>> {
+        if (linkedBudgets.isEmpty()) return emptyList<BudgetEntity>() to emptyList()
+        val primary = linkedBudgets.first()
+        val extras = linkedBudgets.drop(1)
+        repository.upsertBudget(
+            primary.copy(
+                name = budgetName(primary.name, existing, edited),
+                iconKey = edited.iconKey,
+                colorHex = edited.colorHex,
+                period = edited.budgetPeriod,
+                limitCents = linkedBudgets.sumOf { it.limitCents }
+            )
+        )
+        if (extras.isEmpty()) return linkedBudgets to emptyList()
+
+        val extraIds = extras.map { it.id }.toSet()
+        val movedAllocations = repository.getBudgetAllocationsOnce().filter { it.budgetId in extraIds }
+        movedAllocations.forEach { alloc -> repository.upsertBudgetAllocation(alloc.copy(budgetId = primary.id)) }
+        extras.forEach { repository.deleteBudget(it) }
+        return linkedBudgets to movedAllocations
+    }
+
+    /**
+     * Same period: the linked budgets take over the new name (see [budgetName]), icon and colour. Returns the changed
+     * ones as they were.
+     */
+    private suspend fun syncBudgetLooks(
+        existing: CategoryEntity,
+        edited: CategoryEntity,
+        linkedBudgets: List<BudgetEntity>
+    ): List<BudgetEntity> {
+        val looksChanged = existing.name != edited.name ||
+            existing.iconKey != edited.iconKey ||
+            existing.colorHex != edited.colorHex
+        if (!looksChanged) return emptyList()
+        val previous = mutableListOf<BudgetEntity>()
+        for (budget in linkedBudgets) {
+            val updated = budget.copy(
+                name = budgetName(budget.name, existing, edited),
+                iconKey = edited.iconKey,
+                colorHex = edited.colorHex
+            )
+            if (updated != budget) {
+                previous.add(budget)
+                repository.upsertBudget(updated)
+            }
+        }
+        return previous
+    }
+
+    /**
+     * Variable incomes (no Fixposten, no savings goal) of the category follow a changed period or income flag: annual
+     * for an annual income category, else monthly. Returns the changed incomes as they were.
+     */
+    private suspend fun syncIncomeScopes(existing: CategoryEntity, edited: CategoryEntity): List<TransactionEntity> {
+        val periodOrKindChanged = existing.budgetPeriod != edited.budgetPeriod || existing.isIncome != edited.isIncome
+        if (!periodOrKindChanged || !(edited.isIncome || existing.isIncome)) return emptyList()
+        val targetScope = if (edited.isIncome && edited.budgetPeriod == BudgetPeriod.ANNUAL) {
+            IncomeAllocationScope.ANNUAL
+        } else {
+            IncomeAllocationScope.MONTHLY
+        }
+        val matchingIncomes = repository.getAllTransactionsOnce().filter { tx ->
+            tx.categoryId == existing.id &&
+                tx.type == TransactionType.INCOME &&
+                tx.fixedItemId == null &&
+                tx.savingsGoalId == null &&
+                tx.incomeAllocationScope != targetScope
+        }
+        matchingIncomes.forEach { tx -> repository.upsertTransaction(tx.copy(incomeAllocationScope = targetScope)) }
+        return matchingIncomes
+    }
+
+    private fun saveCategoryLabel(
+        existing: CategoryEntity?,
+        entity: CategoryEntity,
+        followUps: CategoryFollowUps
+    ): String {
+        val periodLabel = if (entity.budgetPeriod == BudgetPeriod.ANNUAL) "Jahresbudget" else "Monatsbudget"
+        if (existing == null) return "Kategorie „${entity.name}“ ($periodLabel) erstellt"
+        val budgets = followUps.previousBudgets.size
+        val incomes = followUps.previousIncomes.size
+        val budgetsText = "$budgets Budget${if (budgets == 1) "" else "s"}"
+        return buildString {
+            if (existing.budgetPeriod != entity.budgetPeriod) {
+                append("„${entity.name}“ auf $periodLabel umgestellt")
+                if (budgets > 0) append(" · $budgetsText angepasst")
+                if (incomes > 0) append(" · $incomes Einnahme${if (incomes == 1) "" else "n"} angepasst")
+            } else {
+                append("Kategorie „${entity.name}“ aktualisiert")
+                if (budgets > 0) append(" · $budgetsText synchronisiert")
+                if (incomes > 0) append(" · $incomes Buchung${if (incomes == 1) "" else "en"} angepasst")
+            }
+        }
+    }
+
+    // --- Order and delete ---
 
     fun moveCategoryOrder(category: CategoryEntity, direction: Int) {
         if (direction == 0) return
