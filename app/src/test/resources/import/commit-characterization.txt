@@ -1,0 +1,425 @@
+## allStripped
+result: 2 doppelte Buchung(en) gestrichen – nichts neu zu importieren. | imported=0 | latest=null
+-- after commit
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=101, merchantName=Rewe, amountCents=1000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=3, dateKey=20260503, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-rewe)
+TransactionEntity(id=102, merchantName=Café Lotte, amountCents=350, type=EXPENSE, yearMonth=2026-05, dayOfMonth=10, dateKey=20260510, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-cafe-old)
+-- after undo
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=101, merchantName=Rewe, amountCents=1000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=3, dateKey=20260503, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-rewe)
+TransactionEntity(id=102, merchantName=Café Lotte, amountCents=350, type=EXPENSE, yearMonth=2026-05, dayOfMonth=10, dateKey=20260510, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-cafe-old)
+
+## autoCashCreated
+result: 2 Buchungen verarbeitet | imported=2 | latest=2026-05
+-- after commit
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+AccountEntity(id=2, name=PayPal, accountType=WALLET, iconKey=account_balance, colorHex=#00A89D, sortOrder=4)
+AccountEntity(id=3, name=Bargeld, accountType=CASH, iconKey=payments, colorHex=#10B981, sortOrder=5)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=1, merchantName=Geldautomat, amountCents=10000, type=TRANSFER, yearMonth=2026-05, dayOfMonth=5, dateKey=20260505, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-atm, transferAccountId=3, isTransferReviewed=true)
+TransactionEntity(id=2, merchantName=Rewe, amountCents=1000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=6, dateKey=20260506, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-other)
+-- after undo
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+AccountEntity(id=2, name=PayPal, accountType=WALLET, iconKey=account_balance, colorHex=#00A89D, sortOrder=4)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+
+## autoCashExisting
+result: 2 Buchungen verarbeitet | imported=2 | latest=2026-05
+-- after commit
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+AccountEntity(id=3, name=Bargeld, accountType=CASH, iconKey=account_balance, colorHex=#00A89D, sortOrder=2)
+AccountEntity(id=4, name=Bar, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=1, merchantName=Geldautomat, amountCents=10000, type=TRANSFER, yearMonth=2026-05, dayOfMonth=5, dateKey=20260505, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-atm, transferAccountId=3, isTransferReviewed=true)
+TransactionEntity(id=2, merchantName=Einzahlung, amountCents=5000, type=TRANSFER, yearMonth=2026-05, dayOfMonth=6, dateKey=20260506, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-deposit, isTransferReviewed=true)
+-- after undo
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+AccountEntity(id=3, name=Bargeld, accountType=CASH, iconKey=account_balance, colorHex=#00A89D, sortOrder=2)
+AccountEntity(id=4, name=Bar, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+
+## dedupAtCommit
+result: 8 Buchungen verarbeitet · 2 Duplikat(e) gestrichen (1 manuelle abgeglichen) | imported=8 | latest=2026-05
+-- after commit
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=101, merchantName=Café Lotte, amountCents=350, type=EXPENSE, yearMonth=2026-05, dayOfMonth=10, dateKey=20260510, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-cafe1)
+TransactionEntity(id=102, merchantName=Café Lotte, amountCents=350, type=EXPENSE, yearMonth=2026-05, dayOfMonth=10, dateKey=20260510, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-cafe2)
+TransactionEntity(id=103, merchantName=Bäckerei, amountCents=220, type=EXPENSE, yearMonth=2026-05, dayOfMonth=11, dateKey=20260511, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-old)
+TransactionEntity(id=104, merchantName=Kiosk, amountCents=150, type=INCOME, yearMonth=2026-05, dayOfMonth=12, dateKey=20260512, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-kiosk)
+TransactionEntity(id=105, merchantName=Rossmann, amountCents=499, type=EXPENSE, yearMonth=2026-05, dayOfMonth=13, dateKey=20260513, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-kiosk)
+TransactionEntity(id=106, merchantName=Café Lotte, amountCents=350, type=EXPENSE, yearMonth=2026-05, dayOfMonth=10, dateKey=20260510, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-cafe3)
+TransactionEntity(id=107, merchantName=Edeka, amountCents=1234, type=EXPENSE, yearMonth=2026-05, dayOfMonth=14, dateKey=20260514, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-twice)
+TransactionEntity(id=108, merchantName=Kiosk, amountCents=150, type=EXPENSE, yearMonth=2026-05, dayOfMonth=12, dateKey=20260512, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-kiosk-out)
+TransactionEntity(id=109, merchantName=Markt, amountCents=700, type=EXPENSE, yearMonth=2026-05, dayOfMonth=15, dateKey=20260515, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=110, merchantName=Markt, amountCents=700, type=EXPENSE, yearMonth=2026-05, dayOfMonth=15, dateKey=20260515, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=111, merchantName=Dm, amountCents=300, type=EXPENSE, yearMonth=2026-05, dayOfMonth=16, dateKey=20260516, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-dm)
+TransactionEntity(id=112, merchantName=Geldautomat, amountCents=5000, type=TRANSFER, yearMonth=2026-05, dayOfMonth=17, dateKey=20260517, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-atm, transferAccountId=3, isTransferReviewed=true)
+-- after undo
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=101, merchantName=Café Lotte, amountCents=350, type=EXPENSE, yearMonth=2026-05, dayOfMonth=10, dateKey=20260510, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-cafe1)
+TransactionEntity(id=102, merchantName=Café Lotte, amountCents=350, type=EXPENSE, yearMonth=2026-05, dayOfMonth=10, dateKey=20260510, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-cafe2)
+TransactionEntity(id=103, merchantName=Bäckerei, amountCents=220, type=EXPENSE, yearMonth=2026-05, dayOfMonth=11, dateKey=20260511, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-old)
+TransactionEntity(id=104, merchantName=Kiosk, amountCents=150, type=INCOME, yearMonth=2026-05, dayOfMonth=12, dateKey=20260512, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-kiosk)
+TransactionEntity(id=105, merchantName=Rossmann, amountCents=499, type=EXPENSE, yearMonth=2026-05, dayOfMonth=13, dateKey=20260513, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+
+## firstPassAndRefunds
+result: 9 Buchungen verarbeitet · 2 Auto-Fixposten ersetzt | imported=9 | latest=2026-06
+-- after commit
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=24
+fixed 61 day=30
+fixed 62 day=18
+fixed 63 day=3
+TransactionEntity(id=402, merchantName=Netflix, amountCents=1299, type=EXPENSE, yearMonth=2026-04, dayOfMonth=15, dateKey=20260415, accountId=1, categoryId=15, fixedItemId=62, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, isAutoGeneratedFixed=true)
+TransactionEntity(id=404, merchantName=Amazon, amountCents=4000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=2, dateKey=20260502, accountId=1, categoryId=14, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=405, merchantName=NETFLIX.COM, amountCents=1299, type=EXPENSE, yearMonth=2026-05, dayOfMonth=18, dateKey=20260518, accountId=1, categoryId=15, fixedItemId=62, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-netflix)
+TransactionEntity(id=406, merchantName=Arbeitgeber, amountCents=250000, type=INCOME, yearMonth=2026-05, dayOfMonth=30, dateKey=20260530, accountId=1, categoryId=13, fixedItemId=61, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-salary)
+TransactionEntity(id=407, merchantName=Zalando, amountCents=6000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=19, dateKey=20260519, accountId=1, categoryId=14, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-shoes)
+TransactionEntity(id=408, merchantName=Amazon, amountCents=4000, type=REFUND, yearMonth=2026-05, dayOfMonth=21, dateKey=20260521, accountId=1, categoryId=14, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-refundStored, linkedRefundTxId=404)
+TransactionEntity(id=409, merchantName=Umbuchung, amountCents=1299, type=TRANSFER, yearMonth=2026-05, dayOfMonth=23, dateKey=20260523, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-transferFixed, isTransferReviewed=true)
+TransactionEntity(id=410, merchantName=Kfz, amountCents=48000, type=EXPENSE, yearMonth=2026-06, dayOfMonth=24, dateKey=20260624, accountId=1, categoryId=14, fixedItemId=60, allocationMode=ANNUAL_SPREAD, spreadStartYearMonth=2026-06, spreadMonthsCount=12, incomeAllocationScope=MONTHLY, externalHash=h-annual)
+TransactionEntity(id=411, merchantName=Verkauf, amountCents=3000, type=INCOME, yearMonth=2026-05, dayOfMonth=25, dateKey=20260525, accountId=1, categoryId=12, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=ANNUAL, externalHash=h-incomeAnnual)
+TransactionEntity(id=412, merchantName=Zalando, amountCents=1500, type=REFUND, yearMonth=2026-05, dayOfMonth=20, dateKey=20260520, accountId=1, categoryId=14, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-refundFirst, linkedRefundTxId=407, refundTargetYearMonth=2026-04)
+TransactionEntity(id=413, merchantName=Otto, amountCents=999, type=REFUND, yearMonth=2026-05, dayOfMonth=22, dateKey=20260522, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-refundUnknown)
+-- after undo
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=401, merchantName=Netflix, amountCents=1299, type=EXPENSE, yearMonth=2026-05, dayOfMonth=15, dateKey=20260515, accountId=1, categoryId=15, fixedItemId=62, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, isAutoGeneratedFixed=true)
+TransactionEntity(id=402, merchantName=Netflix, amountCents=1299, type=EXPENSE, yearMonth=2026-04, dayOfMonth=15, dateKey=20260415, accountId=1, categoryId=15, fixedItemId=62, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, isAutoGeneratedFixed=true)
+TransactionEntity(id=403, merchantName=Gehalt, amountCents=250000, type=INCOME, yearMonth=2026-05, dayOfMonth=28, dateKey=20260528, accountId=1, categoryId=13, fixedItemId=61, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, isAutoGeneratedFixed=true)
+TransactionEntity(id=404, merchantName=Amazon, amountCents=4000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=2, dateKey=20260502, accountId=1, categoryId=14, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+
+## liveContentDuplicate
+result: 1 doppelte Buchung(en) gestrichen – nichts neu zu importieren. | imported=0 | latest=null
+-- after commit
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=101, merchantName=Kartenzahlung, amountCents=1299, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=tr_notif_abc)
+-- after undo
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=101, merchantName=Kartenzahlung, amountCents=1299, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=tr_notif_abc)
+
+## liveContentSkipped
+result: 1 Buchungen verarbeitet | imported=1 | latest=2026-05
+-- after commit
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=101, merchantName=Kartenzahlung, amountCents=1299, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=tr_notif_abc)
+TransactionEntity(id=102, merchantName=Kartenzahlung, amountCents=1299, type=EXPENSE, yearMonth=2026-05, dayOfMonth=10, dateKey=20260510, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=tr_notif_def)
+-- after undo
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=101, merchantName=Kartenzahlung, amountCents=1299, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=tr_notif_abc)
+
+## liveUpgradeOnly
+result: 1 Live-Buchung(en) bestätigt | imported=0 | latest=null
+-- after commit
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=101, merchantName=Amazon, rawPurpose=Kauf 123, amountCents=1299, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, categoryId=14, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-bank-1)
+TransactionEntity(id=102, merchantName=Bäcker, amountCents=450, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=tr_notif_x)
+TransactionEntity(id=103, merchantName=Manuell, amountCents=800, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=104, merchantName=Kartenzahlung, amountCents=990, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-bank-old)
+-- after undo
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=101, merchantName=Kartenzahlung, amountCents=1299, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=tr_notif_abc)
+TransactionEntity(id=102, merchantName=Bäcker, amountCents=450, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=tr_notif_x)
+TransactionEntity(id=103, merchantName=Manuell, amountCents=800, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=104, merchantName=Kartenzahlung, amountCents=990, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-bank-old)
+
+## liveUpgradeWithNewRows
+result: 1 Buchungen verarbeitet · 1 Live-Buchung(en) bestätigt | imported=1 | latest=2026-05
+-- after commit
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=101, merchantName=Amazon, rawPurpose=Kauf 123, amountCents=1299, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, categoryId=14, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-bank-1)
+TransactionEntity(id=102, merchantName=Bäcker, amountCents=450, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=tr_notif_x)
+TransactionEntity(id=103, merchantName=Manuell, amountCents=800, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=104, merchantName=Kartenzahlung, amountCents=990, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-bank-old)
+TransactionEntity(id=105, merchantName=Rewe, amountCents=2000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=11, dateKey=20260511, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-new)
+-- after undo
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=101, merchantName=Kartenzahlung, amountCents=1299, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=tr_notif_abc)
+TransactionEntity(id=102, merchantName=Bäcker, amountCents=450, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=tr_notif_x)
+TransactionEntity(id=103, merchantName=Manuell, amountCents=800, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=104, merchantName=Kartenzahlung, amountCents=990, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-bank-old)
+
+## nothingSelected
+result: Keine neuen Buchungen zum Importieren ausgewählt. | imported=0 | latest=null
+-- after commit
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+-- after undo
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+
+## payPalNoFreizeit
+result: 1 Buchungen verarbeitet | imported=1 | latest=2026-05
+-- after commit
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+AccountEntity(id=2, name=PayPal, accountType=WALLET, iconKey=account_balance, colorHex=#00A89D, sortOrder=1)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=501, merchantName=Max Muster, amountCents=1000, type=INCOME, yearMonth=2026-05, dayOfMonth=1, dateKey=20260501, accountId=2, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=502, merchantName=Max Muster, amountCents=1500, type=INCOME, yearMonth=2026-05, dayOfMonth=2, dateKey=20260502, accountId=2, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=503, merchantName=Max Muster, amountCents=2000, type=INCOME, yearMonth=2026-05, dayOfMonth=8, dateKey=20260508, accountId=2, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-max)
+-- after undo
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+AccountEntity(id=2, name=PayPal, accountType=WALLET, iconKey=account_balance, colorHex=#00A89D, sortOrder=1)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=501, merchantName=Max Muster, amountCents=1000, type=INCOME, yearMonth=2026-05, dayOfMonth=1, dateKey=20260501, accountId=2, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=502, merchantName=Max Muster, amountCents=1500, type=INCOME, yearMonth=2026-05, dayOfMonth=2, dateKey=20260502, accountId=2, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+
+## payPalRepeatSenders
+result: 3 Buchungen verarbeitet | imported=3 | latest=2026-05
+-- after commit
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+AccountEntity(id=2, name=PayPal, accountType=WALLET, iconKey=account_balance, colorHex=#00A89D, sortOrder=1)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=501, merchantName=Max Muster, amountCents=1000, type=INCOME, yearMonth=2026-05, dayOfMonth=1, dateKey=20260501, accountId=2, categoryId=11, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=502, merchantName=max muster , amountCents=1500, type=INCOME, yearMonth=2026-05, dayOfMonth=2, dateKey=20260502, accountId=2, categoryId=13, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=503, merchantName=Buchung (ohne Händler), amountCents=500, type=INCOME, yearMonth=2026-05, dayOfMonth=3, dateKey=20260503, accountId=2, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=504, merchantName=Buchung (ohne Händler), amountCents=500, type=INCOME, yearMonth=2026-05, dayOfMonth=4, dateKey=20260504, accountId=2, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=505, merchantName=Erika, amountCents=700, type=INCOME, yearMonth=2026-05, dayOfMonth=5, dateKey=20260505, accountId=2, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=506, merchantName=Erika, amountCents=700, type=INCOME, yearMonth=2026-05, dayOfMonth=6, dateKey=20260506, accountId=2, fixedItemId=61, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=507, merchantName=Erika, amountCents=700, type=INCOME, yearMonth=2026-05, dayOfMonth=7, dateKey=20260507, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=508, merchantName=Max Muster, amountCents=2000, type=INCOME, yearMonth=2026-05, dayOfMonth=8, dateKey=20260508, accountId=2, categoryId=11, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-max)
+TransactionEntity(id=509, merchantName=Buchung (ohne Händler), amountCents=500, type=INCOME, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=2, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-generic)
+TransactionEntity(id=510, merchantName=Erika, amountCents=700, type=INCOME, yearMonth=2026-05, dayOfMonth=10, dateKey=20260510, accountId=2, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-erika)
+-- after undo
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+AccountEntity(id=2, name=PayPal, accountType=WALLET, iconKey=account_balance, colorHex=#00A89D, sortOrder=1)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=501, merchantName=Max Muster, amountCents=1000, type=INCOME, yearMonth=2026-05, dayOfMonth=1, dateKey=20260501, accountId=2, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=502, merchantName=max muster , amountCents=1500, type=INCOME, yearMonth=2026-05, dayOfMonth=2, dateKey=20260502, accountId=2, categoryId=13, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=503, merchantName=Buchung (ohne Händler), amountCents=500, type=INCOME, yearMonth=2026-05, dayOfMonth=3, dateKey=20260503, accountId=2, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=504, merchantName=Buchung (ohne Händler), amountCents=500, type=INCOME, yearMonth=2026-05, dayOfMonth=4, dateKey=20260504, accountId=2, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=505, merchantName=Erika, amountCents=700, type=INCOME, yearMonth=2026-05, dayOfMonth=5, dateKey=20260505, accountId=2, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=506, merchantName=Erika, amountCents=700, type=INCOME, yearMonth=2026-05, dayOfMonth=6, dateKey=20260506, accountId=2, fixedItemId=61, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=507, merchantName=Erika, amountCents=700, type=INCOME, yearMonth=2026-05, dayOfMonth=7, dateKey=20260507, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=508, merchantName=Max Muster, amountCents=2000, type=INCOME, yearMonth=2026-05, dayOfMonth=8, dateKey=20260508, accountId=2, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-max)
+
+## reconcileCashTransfers
+result: 5 Buchungen verarbeitet (5 manuelle abgeglichen) | imported=5 | latest=2026-05
+-- after commit
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+AccountEntity(id=2, name=PayPal, accountType=WALLET, iconKey=account_balance, colorHex=#00A89D, sortOrder=1)
+AccountEntity(id=3, name=Bargeld, accountType=CASH, iconKey=account_balance, colorHex=#00A89D, sortOrder=2)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=201, merchantName=Bareinzahlung, amountCents=8000, type=TRANSFER, yearMonth=2026-05, dayOfMonth=4, dateKey=20260504, accountId=3, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, transferAccountId=1, isTransferReviewed=true)
+TransactionEntity(id=202, merchantName=Mein Sparschwein, amountCents=5000, type=TRANSFER, yearMonth=2026-05, dayOfMonth=4, dateKey=20260504, accountId=3, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, transferAccountId=1, isTransferReviewed=true)
+TransactionEntity(id=203, merchantName=GA NR 123, rawPurpose=Automat, amountCents=20000, type=TRANSFER, yearMonth=2026-05, dayOfMonth=6, dateKey=20260506, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-atm, transferAccountId=3, isTransferReviewed=true)
+TransactionEntity(id=204, merchantName=Abhebung, rawPurpose=alt, amountCents=6000, type=TRANSFER, yearMonth=2026-05, dayOfMonth=7, dateKey=20260507, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-atmNoTarget, transferAccountId=3, isTransferReviewed=true)
+TransactionEntity(id=205, merchantName=PayPal Auszahlung, amountCents=3000, type=INCOME, yearMonth=2026-05, dayOfMonth=8, dateKey=20260508, accountId=1, categoryId=13, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-fromPaypal, transferAccountId=1)
+TransactionEntity(id=206, merchantName=BARGELDEINZAHLUNG, rawPurpose=Karte 1 · 80,00 € aus Bargeld abgezogen, amountCents=8000, type=TRANSFER, yearMonth=2026-05, dayOfMonth=8, dateKey=20260508, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-depositSmaller, isTransferReviewed=true)
+TransactionEntity(id=207, merchantName=BARGELDEINZAHLUNG, rawPurpose=Karte 2 · Urspr. 70,00 € · 50,00 € aus Bargeld abgezogen, amountCents=2000, type=INCOME, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, categoryId=12, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-depositLarger, isTransferReviewed=true)
+-- after undo
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+AccountEntity(id=2, name=PayPal, accountType=WALLET, iconKey=account_balance, colorHex=#00A89D, sortOrder=1)
+AccountEntity(id=3, name=Bargeld, accountType=CASH, iconKey=account_balance, colorHex=#00A89D, sortOrder=2)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=201, merchantName=Bareinzahlung, amountCents=10000, type=TRANSFER, yearMonth=2026-05, dayOfMonth=4, dateKey=20260504, accountId=3, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, transferAccountId=1)
+TransactionEntity(id=202, merchantName=Mein Sparschwein, amountCents=5000, type=TRANSFER, yearMonth=2026-05, dayOfMonth=4, dateKey=20260504, accountId=3, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, transferAccountId=1)
+TransactionEntity(id=203, rawPurpose=manuell, amountCents=20000, type=TRANSFER, yearMonth=2026-05, dayOfMonth=5, dateKey=20260505, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, transferAccountId=3)
+TransactionEntity(id=204, merchantName=Abhebung, rawPurpose=alt, amountCents=6000, type=TRANSFER, yearMonth=2026-05, dayOfMonth=6, dateKey=20260506, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=205, merchantName=Von PayPal, amountCents=3000, type=TRANSFER, yearMonth=2026-05, dayOfMonth=7, dateKey=20260507, accountId=2, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, transferAccountId=1)
+
+## reconcileManual
+result: 12 Buchungen verarbeitet (12 manuelle abgeglichen) · 2 Auto-Fixposten ersetzt | imported=12 | latest=2026-05
+-- after commit
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=12
+fixed 61 day=27
+fixed 62 day=16
+fixed 63 day=11
+SavingsGoalEntity(id=1, name=Urlaub, targetCents=100000, currentCents=5500, iconKey=savings, colorHex=#34D3C5)
+TransactionEntity(id=301, merchantName=REWE Markt, amountCents=1987, type=EXPENSE, yearMonth=2026-05, dayOfMonth=3, dateKey=20260503, accountId=1, categoryId=10, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-keepManualCat, isCategoryManual=true)
+TransactionEntity(id=302, merchantName=Versicherung, rawPurpose=manuell, amountCents=47999, type=EXPENSE, yearMonth=2026-05, dayOfMonth=12, dateKey=20260512, accountId=1, fixedItemId=60, allocationMode=ANNUAL_SPREAD, spreadStartYearMonth=2026-05, spreadMonthsCount=12, incomeAllocationScope=MONTHLY, externalHash=h-annualFixed)
+TransactionEntity(id=303, merchantName=Flohmarkt Verkauf, amountCents=5500, type=INCOME, yearMonth=2026-05, dayOfMonth=4, dateKey=20260504, accountId=1, categoryId=12, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=ANNUAL, externalHash=h-incomeGoal, savingsGoalId=1)
+TransactionEntity(id=304, merchantName=Arbeitgeber, amountCents=250100, type=INCOME, yearMonth=2026-05, dayOfMonth=27, dateKey=20260527, accountId=1, categoryId=13, fixedItemId=61, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-incomeFixed)
+TransactionEntity(id=305, merchantName=Zalando, amountCents=2999, type=REFUND, yearMonth=2026-05, dayOfMonth=5, dateKey=20260505, accountId=1, categoryId=14, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-refund, linkedRefundTxId=77, refundTargetYearMonth=2026-04)
+TransactionEntity(id=306, merchantName=BARGELDEINZAHLUNG, rawPurpose=Karte · Urspr. 150,00 € · 100,00 € aus Bargeld abgezogen, amountCents=5000, type=INCOME, yearMonth=2026-05, dayOfMonth=6, dateKey=20260506, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-cashPartial, isTransferReviewed=true)
+TransactionEntity(id=307, merchantName=BARGELDEINZAHLUNG, rawPurpose=100,00 € aus Bargeld abgezogen · 100,00 € aus Bargeld abgezogen, amountCents=10000, type=TRANSFER, yearMonth=2026-05, dayOfMonth=7, dateKey=20260507, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=ANNUAL, externalHash=h-cashFull, isTransferReviewed=true)
+TransactionEntity(id=308, merchantName=IKEA, rawPurpose=Möbel · Urspr. 30,00 € · 20,00 € abgetrennt, amountCents=3000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=8, dateKey=20260508, accountId=1, categoryId=14, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-split)
+TransactionEntity(id=309, merchantName=Deutsche Post, amountCents=450, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-costOfIncome, costOfIncomeTxId=303)
+TransactionEntity(id=310, merchantName=Netflix, amountCents=1299, type=EXPENSE, yearMonth=2026-05, dayOfMonth=16, dateKey=20260516, accountId=1, categoryId=15, fixedItemId=62, allocationMode=CUSTOM_RANGE, spreadStartYearMonth=2026-03, spreadMonthsCount=2, incomeAllocationScope=MONTHLY, externalHash=h-spreadKept, isCategoryManual=true)
+TransactionEntity(id=313, merchantName=Nachhilfe, amountCents=4000, type=INCOME, yearMonth=2026-05, dayOfMonth=10, dateKey=20260510, accountId=1, categoryId=12, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=ANNUAL, externalHash=h-incomeManualCat, isCategoryManual=true)
+TransactionEntity(id=314, merchantName=Zeitung, amountCents=3000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=11, dateKey=20260511, accountId=1, categoryId=14, fixedItemId=63, allocationMode=CUSTOM_RANGE, spreadStartYearMonth=2026-05, spreadMonthsCount=3, incomeAllocationScope=MONTHLY, externalHash=h-quarterly)
+-- after undo
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+SavingsGoalEntity(id=1, name=Urlaub, targetCents=100000, currentCents=5000, iconKey=savings, colorHex=#34D3C5)
+TransactionEntity(id=301, merchantName=Rewe, amountCents=2000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=3, dateKey=20260503, accountId=1, categoryId=10, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, isCategoryManual=true)
+TransactionEntity(id=302, merchantName=Versicherung, rawPurpose=manuell, amountCents=48000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=2, dateKey=20260502, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=303, merchantName=Flohmarkt, amountCents=5000, type=INCOME, yearMonth=2026-05, dayOfMonth=4, dateKey=20260504, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, savingsGoalId=1)
+TransactionEntity(id=304, merchantName=Lohn, amountCents=250000, type=INCOME, yearMonth=2026-05, dayOfMonth=28, dateKey=20260528, accountId=1, categoryId=13, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=305, merchantName=Zalando, amountCents=3000, type=REFUND, yearMonth=2026-05, dayOfMonth=5, dateKey=20260505, accountId=1, categoryId=14, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=306, merchantName=Bareinzahlung, rawPurpose=Urspr. 150,00 € · 100,00 € aus Bargeld abgezogen, amountCents=15000, type=INCOME, yearMonth=2026-05, dayOfMonth=6, dateKey=20260506, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=307, merchantName=Bareinzahlung, rawPurpose=100,00 € aus Bargeld abgezogen, amountCents=10000, type=INCOME, yearMonth=2026-05, dayOfMonth=7, dateKey=20260507, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, transferAccountId=3)
+TransactionEntity(id=308, merchantName=Ikea, rawPurpose=Urspr. 50,00 € · 20,00 € abgetrennt, amountCents=5000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=8, dateKey=20260508, accountId=1, categoryId=14, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=309, merchantName=Porto, amountCents=450, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, costOfIncomeTxId=303)
+TransactionEntity(id=310, merchantName=Netflix, amountCents=1299, type=EXPENSE, yearMonth=2026-05, dayOfMonth=15, dateKey=20260515, accountId=1, allocationMode=CUSTOM_RANGE, spreadStartYearMonth=2026-03, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=311, merchantName=Kfz-Versicherung, amountCents=48000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=1, dateKey=20260501, accountId=1, categoryId=14, fixedItemId=60, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, isAutoGeneratedFixed=true)
+TransactionEntity(id=312, merchantName=Gehalt, amountCents=250000, type=INCOME, yearMonth=2026-05, dayOfMonth=28, dateKey=20260528, accountId=1, categoryId=13, fixedItemId=61, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, isAutoGeneratedFixed=true)
+TransactionEntity(id=313, merchantName=Nachhilfe, amountCents=4000, type=INCOME, yearMonth=2026-05, dayOfMonth=10, dateKey=20260510, accountId=1, categoryId=13, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=314, merchantName=Zeitung, amountCents=3000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=11, dateKey=20260511, accountId=1, categoryId=14, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+
+## rememberRules
+result: 12 Buchungen verarbeitet · 6 bestehende aktualisiert · 1 Auto-Fixposten ersetzt | imported=12 | latest=2026-05
+-- after commit
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+MerchantRuleEntity(id=1, pattern=Spotify, displayNameOverride=Spotify, categoryId=15)
+MerchantRuleEntity(id=2, pattern=Edeka, displayNameOverride=EDEKA Center, categoryId=10)
+MerchantRuleEntity(id=3, pattern= netflix , displayNameOverride=Netflix, categoryId=15, linkedFixedItemId=62)
+MerchantRuleEntity(id=4, pattern=kino, displayNameOverride=Kino, categoryId=11, linkedFixedItemId=62)
+MerchantRuleEntity(id=5, pattern=Rewe, displayNameOverride=Rewe, categoryId=10)
+MerchantRuleEntity(id=6, pattern=Arbeitgeber, displayNameOverride=Arbeitgeber, categoryId=12)
+TransactionEntity(id=601, merchantName=REWE , amountCents=1000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=1, dateKey=20260501, accountId=1, categoryId=10, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=602, merchantName=Rewe, amountCents=1100, type=EXPENSE, yearMonth=2026-05, dayOfMonth=2, dateKey=20260502, accountId=1, categoryId=11, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, isCategoryManual=true)
+TransactionEntity(id=603, merchantName=rewe, amountCents=1200, type=INCOME, yearMonth=2026-05, dayOfMonth=3, dateKey=20260503, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=604, merchantName=Rewe, amountCents=1300, type=REFUND, yearMonth=2026-05, dayOfMonth=4, dateKey=20260504, accountId=1, categoryId=10, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=605, merchantName=Rewe, amountCents=1400, type=EXPENSE, yearMonth=2026-05, dayOfMonth=5, dateKey=20260505, accountId=1, categoryId=10, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=607, merchantName=Spotify, amountCents=999, type=EXPENSE, yearMonth=2026-05, dayOfMonth=7, dateKey=20260507, accountId=1, categoryId=15, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=608, merchantName=Arbeitgeber, amountCents=300000, type=INCOME, yearMonth=2026-05, dayOfMonth=28, dateKey=20260528, accountId=1, categoryId=12, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=ANNUAL)
+TransactionEntity(id=609, merchantName=Arbeitgeber, amountCents=300000, type=INCOME, yearMonth=2026-04, dayOfMonth=28, dateKey=20260428, accountId=1, categoryId=12, fixedItemId=61, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=610, merchantName=Rewe, amountCents=1500, type=EXPENSE, yearMonth=2026-05, dayOfMonth=8, dateKey=20260508, accountId=1, categoryId=10, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, isCategoryManual=true)
+TransactionEntity(id=611, merchantName=Kino, amountCents=1200, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=612, merchantName=Rewe, amountCents=1000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=10, dateKey=20260510, accountId=1, categoryId=10, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-rewe)
+TransactionEntity(id=613, merchantName=REWE, amountCents=2000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=11, dateKey=20260511, accountId=1, categoryId=14, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-rewe2)
+TransactionEntity(id=614, merchantName=Spotify, amountCents=999, type=EXPENSE, yearMonth=2026-05, dayOfMonth=12, dateKey=20260512, accountId=1, categoryId=15, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-spotify)
+TransactionEntity(id=615, merchantName=Edeka, amountCents=500, type=EXPENSE, yearMonth=2026-05, dayOfMonth=13, dateKey=20260513, accountId=1, categoryId=10, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-edeka)
+TransactionEntity(id=616, merchantName=Netflix, amountCents=1299, type=EXPENSE, yearMonth=2026-05, dayOfMonth=15, dateKey=20260515, accountId=1, fixedItemId=62, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-netflix)
+TransactionEntity(id=617, merchantName=Kino, amountCents=1200, type=TRANSFER, yearMonth=2026-05, dayOfMonth=16, dateKey=20260516, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-kino, isTransferReviewed=true)
+TransactionEntity(id=618, merchantName=Lidl, amountCents=800, type=EXPENSE, yearMonth=2026-05, dayOfMonth=17, dateKey=20260517, accountId=1, categoryId=10, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-manual, isCategoryManual=true)
+TransactionEntity(id=619, merchantName=Kartenzahlung, amountCents=800, type=EXPENSE, yearMonth=2026-05, dayOfMonth=18, dateKey=20260518, accountId=1, categoryId=10, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-generic)
+TransactionEntity(id=620, merchantName=Buchung (ohne Händler), amountCents=800, type=EXPENSE, yearMonth=2026-05, dayOfMonth=19, dateKey=20260519, accountId=1, categoryId=10, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-technical)
+TransactionEntity(id=621, merchantName=X, amountCents=800, type=EXPENSE, yearMonth=2026-05, dayOfMonth=20, dateKey=20260520, accountId=1, categoryId=10, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-short)
+TransactionEntity(id=622, merchantName=Unbekannt, amountCents=800, type=EXPENSE, yearMonth=2026-05, dayOfMonth=21, dateKey=20260521, accountId=1, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-noCat)
+TransactionEntity(id=623, merchantName=Arbeitgeber, amountCents=300000, type=INCOME, yearMonth=2026-05, dayOfMonth=28, dateKey=20260528, accountId=1, categoryId=12, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=ANNUAL, externalHash=h-salary)
+-- after undo
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+MerchantRuleEntity(id=1, pattern=Spotify, categoryId=14)
+MerchantRuleEntity(id=2, pattern=Edeka, displayNameOverride=EDEKA Center, categoryId=10)
+MerchantRuleEntity(id=3, pattern= netflix , displayNameOverride=Netflix, categoryId=15, linkedFixedItemId=62)
+MerchantRuleEntity(id=4, pattern=kino, displayNameOverride=Kino, categoryId=11, linkedFixedItemId=62)
+TransactionEntity(id=601, merchantName=REWE , amountCents=1000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=1, dateKey=20260501, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=602, merchantName=Rewe, amountCents=1100, type=EXPENSE, yearMonth=2026-05, dayOfMonth=2, dateKey=20260502, accountId=1, categoryId=11, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, isCategoryManual=true)
+TransactionEntity(id=603, merchantName=rewe, amountCents=1200, type=INCOME, yearMonth=2026-05, dayOfMonth=3, dateKey=20260503, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=604, merchantName=Rewe, amountCents=1300, type=REFUND, yearMonth=2026-05, dayOfMonth=4, dateKey=20260504, accountId=1, categoryId=14, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=605, merchantName=Rewe, amountCents=1400, type=EXPENSE, yearMonth=2026-05, dayOfMonth=5, dateKey=20260505, accountId=1, categoryId=10, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=606, merchantName=Rewe, amountCents=1000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=6, dateKey=20260506, accountId=1, fixedItemId=62, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, isAutoGeneratedFixed=true)
+TransactionEntity(id=607, merchantName=Spotify, amountCents=999, type=EXPENSE, yearMonth=2026-05, dayOfMonth=7, dateKey=20260507, accountId=1, categoryId=14, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=608, merchantName=Arbeitgeber, amountCents=300000, type=INCOME, yearMonth=2026-05, dayOfMonth=28, dateKey=20260528, accountId=1, categoryId=13, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=609, merchantName=Arbeitgeber, amountCents=300000, type=INCOME, yearMonth=2026-04, dayOfMonth=28, dateKey=20260428, accountId=1, categoryId=13, fixedItemId=61, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=610, merchantName=Rewe, amountCents=1500, type=EXPENSE, yearMonth=2026-05, dayOfMonth=8, dateKey=20260508, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, isCategoryManual=true)
+TransactionEntity(id=611, merchantName=Kino, amountCents=1200, type=EXPENSE, yearMonth=2026-05, dayOfMonth=9, dateKey=20260509, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+
+## rulesNotRemembered
+result: 1 Buchungen verarbeitet | imported=1 | latest=2026-05
+-- after commit
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=601, merchantName=Rewe, amountCents=1000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=1, dateKey=20260501, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
+TransactionEntity(id=602, merchantName=Rewe, amountCents=1000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=10, dateKey=20260510, accountId=1, categoryId=10, allocationMode=SINGLE_MONTH, spreadStartYearMonth=2026-05, spreadMonthsCount=1, incomeAllocationScope=MONTHLY, externalHash=h-rewe)
+-- after undo
+AccountEntity(id=1, name=Commerzbank, accountType=CHECKING, iconKey=account_balance, colorHex=#00A89D)
+fixed 60 day=1
+fixed 61 day=28
+fixed 62 day=15
+fixed 63 day=3
+TransactionEntity(id=601, merchantName=Rewe, amountCents=1000, type=EXPENSE, yearMonth=2026-05, dayOfMonth=1, dateKey=20260501, accountId=1, allocationMode=SINGLE_MONTH, spreadMonthsCount=1, incomeAllocationScope=MONTHLY)
