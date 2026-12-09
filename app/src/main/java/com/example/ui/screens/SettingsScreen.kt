@@ -5,6 +5,10 @@
 
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,6 +32,7 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -55,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.ai.AiBudgetSuggestion
 import com.example.bank.LiveCaptureBanks
 import com.example.bank.TradeRepublicNotificationService
@@ -535,6 +541,24 @@ private fun SettingsMainContent(
                     modifier = Modifier.padding(horizontal = 16.dp),
                     color = MaterialTheme.colorScheme.outlineVariant
                 )
+                val reportContext = LocalContext.current
+                SettingsNavRow(
+                    icon = Icons.Rounded.Feedback,
+                    title = "Fehler melden",
+                    subtitle = "Problem auf GitHub beschreiben – öffnet den Browser",
+                    testTag = "settings_report_bug",
+                    onClick = {
+                        runCatching {
+                            reportContext.startActivity(Intent(Intent.ACTION_VIEW, bugReportUri()))
+                        }.onFailure {
+                            Toast.makeText(reportContext, "Kein Browser gefunden: $BUG_REPORT_URL", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
                 SettingsNavRow(
                     icon = Icons.Rounded.Info,
                     title = "Hilfe, Anleitung & Datenschutz",
@@ -570,6 +594,31 @@ private fun SettingsMainContent(
 
         item { Spacer(Modifier.height(16.dp)) }
     }
+}
+
+private const val BUG_REPORT_URL = "https://github.com/ThePluffy/fintrack-app/issues/new"
+
+/** New-issue link with the template text and the technical facts a report needs; it holds no user data. */
+private fun bugReportUri(): Uri {
+    val body = """
+        **Was ist passiert?**
+
+
+        **Was hast du erwartet?**
+
+
+        **Schritte zum Nachstellen**
+        1.
+
+        ---
+        App-Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})
+        Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})
+        Gerät: ${Build.MANUFACTURER} ${Build.MODEL}
+    """.trimIndent()
+    return Uri.parse(BUG_REPORT_URL).buildUpon()
+        .appendQueryParameter("labels", "bug")
+        .appendQueryParameter("body", body)
+        .build()
 }
 
 @Composable
