@@ -57,7 +57,12 @@ object CsvLiveCaptureMatching {
         candidateMerchants: List<String>,
         candidatePurpose: String,
         /** Live bookings another row of the file names by shop: never handed out to a row without any common word. */
-        reservedForTextMatchIds: Set<Long> = emptySet()
+        reservedForTextMatchIds: Set<Long> = emptySet(),
+        /**
+         * Live bookings only this row names (by any of its texts, e.g. a generic "Kartenzahlung" subtitle). Without a
+         * shop match they are this row's first choice: their reservation must not keep them from the row itself.
+         */
+        namedOnlyByThisRowIds: Set<Long> = emptySet()
     ): TransactionEntity? {
         val candidates = existingTransactions.filter { tx ->
             tx.id !in consumedExistingIds && isLiveCaptureWindowMatch(tx, accountId, dateKey, amountCents, signedCents)
@@ -75,7 +80,9 @@ object CsvLiveCaptureMatching {
             )
             .firstOrNull()
             ?.first
-        return best ?: candidates.filter { it.id !in reservedForTextMatchIds }.singleOrNull()
+        return best
+            ?: candidates.filter { it.id in namedOnlyByThisRowIds }.singleOrNull()
+            ?: candidates.filter { it.id !in reservedForTextMatchIds }.singleOrNull()
     }
 
     /** Whether a bank row could confirm [live] at all: same account, amount, direction and date window. */

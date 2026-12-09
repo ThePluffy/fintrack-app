@@ -197,8 +197,9 @@ private class CsvImportRun(
     // Precompile merchant rule regexes once (sorted longest pattern first) so 800+ row CSVs parse in ms.
     private val compiledRules = CsvMerchantRuleMatching.compileMerchantRules(rules)
 
-    private val liveIdsNamedInFile: Set<Long> =
-        if (matchLiveCaptures && liveCaptureCandidates.isNotEmpty()) liveCapturesNamedIn(dataRows) else emptySet()
+    /** Live booking id -> record indices of the rows that name it. */
+    private val rowsNamingLiveCapture: Map<Long, Set<Int>> =
+        if (matchLiveCaptures && liveCaptureCandidates.isNotEmpty()) liveCapturesNamedIn(dataRows) else emptyMap()
 
     // ---- State that links the rows of the file
 
@@ -271,7 +272,7 @@ private class CsvImportRun(
             !texts.hasRealMerchantText && ruleMatch.rule == null
         val displayMerchant = displayMerchant(texts, kind, ruleMatch)
 
-        val duplicate = checkDuplicate(hash, texts, kind, dateKey, absCents, row.signedCents, displayMerchant)
+        val duplicate = checkDuplicate(index, hash, texts, kind, dateKey, absCents, row.signedCents, displayMerchant)
         if (duplicate.isDuplicate) dupCount++
         if (kind.isRefund && !duplicate.isDuplicate) refundCount++
 
@@ -458,6 +459,7 @@ private class CsvImportRun(
      * Each stored booking is matched to at most one row ([consumedExistingTxIds]).
      */
     private fun checkDuplicate(
+        index: Int,
         hash: String,
         texts: RowTexts,
         kind: RowKind,
@@ -488,7 +490,8 @@ private class CsvImportRun(
                 signedCents = signedCents,
                 candidateMerchants = listOf(displayMerchant, kind.merchant, texts.bestMerchantSource),
                 candidatePurpose = texts.fullRawPurpose,
-                reservedForTextMatchIds = liveIdsNamedInFile
+                reservedForTextMatchIds = rowsNamingLiveCapture.keys,
+                namedOnlyByThisRowIds = rowsNamingLiveCapture.filterValues { it == setOf(index) }.keys
             )
         } else {
             null
@@ -618,12 +621,13 @@ private class CsvImportRun(
     }
 
     /**
-     * Live bookings that some row of the file names by shop. Without this the only candidate went to whichever
+     * Live bookings that some row of the file names by shop, with the record indices of the rows naming them. Without this the only candidate went to whichever
      * row with the same amount came first in the file: Netflix took the REWE push and REWE was imported twice.
      * Deliberately looser than the row reading: pending, PayPal bookkeeping and foreign currency rows count too.
      */
-    private fun liveCapturesNamedIn(dataRows: List<List<String>>): Set<Long> = buildSet {
-        for (cols in dataRows) {
+    private fun liveCapturesNamedIn(dataRows: List<List<String>>): Map<Long, Set<Int>> {
+        val rowsByLiveId = mutableMapOf<Long, MutableSet<Int>>()
+        for ((i, cols) in dataRows.withIndex()) {
             if (cols.size <= columns.date) continue
             val date = reader.date(cols) ?: continue
             val signed = reader.amountCents(cols)?.let { reader.applySignColumn(cols, it) } ?: continue
@@ -635,8 +639,9 @@ private class CsvImportRun(
                     CsvLiveCaptureMatching.isLiveCaptureWindowMatch(it, targetAccount.id, rowDateKey, abs(signed), signed) &&
                         CsvLiveCaptureMatching.liveCaptureTextScore(it, texts, purpose) > 0
                 }
-                .forEach { add(it.id) }
+                .forEach { rowsByLiveId.getOrPut(it.id) { mutableSetOf() }.add(columns.dataStartIdx + i) }
         }
+        return rowsByLiveId
     }
 
     /**
