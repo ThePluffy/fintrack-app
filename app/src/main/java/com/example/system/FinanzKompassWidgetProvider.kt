@@ -15,7 +15,7 @@ import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.repository.FinanceRepository
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
+import com.example.domain.OverviewCalculations
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -69,7 +69,7 @@ class FinanzKompassWidgetProvider : AppWidgetProvider() {
             val todayKey = DateUtils.currentDateKey()
 
             val hideAmounts = settings.appLockEnabled && settings.hideWidgetAmountsWhenLocked
-            val overview = FinanceCalculator.computeOverviewSummary(
+            val overview = OverviewCalculations.computeOverviewSummary(
                 selectedYearMonth = currentYm,
                 financialMonthStartDay = settings.financialMonthStartDay,
                 fixedItems = repo.getFixedItemsOnce(),

@@ -8,13 +8,14 @@ import com.example.data.model.MerchantRuleEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.model.isTransferCounterpart
+import com.example.domain.AccountBalanceCalculations
 import com.example.domain.BackupSerializer
 import com.example.domain.CsvBankImporter
-import com.example.domain.FinanceCalculator
 import com.example.domain.FullBackupPayload
 import com.example.domain.IndividualTariff
 import com.example.domain.MerchantNameExtractor
 import com.example.domain.MerchantNameRefiner
+import com.example.domain.OverviewCalculations
 import com.example.domain.OwnTransferMatcher
 import com.example.domain.PayPalTransferMatcher
 import com.example.domain.TariffFinding
@@ -53,7 +54,7 @@ class NamesTransfersTariffTest {
     private val received = tx(2, 20261102, 60_000, 2, TransactionType.INCOME, purpose = brokerPurpose)
 
     private fun balances(txs: List<TransactionEntity>) =
-        FinanceCalculator.computeAccountBalances(accounts, txs, 20261231).associate { it.account.id to it.balanceCents }
+        AccountBalanceCalculations.computeAccountBalances(accounts, txs, 20261231).associate { it.account.id to it.balanceCents }
 
     // --- Merchant names ---
 
@@ -121,7 +122,7 @@ class NamesTransfersTariffTest {
         assertEquals(before, balances(txs))
         assertEquals(listOf(40_000L, 560_000L, 0L), accounts.map { balances(txs)[it.id] })
         val income = CategoryEntity(id = 1, name = "Einkommen", isIncome = true)
-        val overview = FinanceCalculator.computeOverviewSummary("2026-11", 1, emptyList(), emptyList(), listOf(income), txs, emptyList())
+        val overview = OverviewCalculations.computeOverviewSummary("2026-11", 1, emptyList(), emptyList(), listOf(income), txs, emptyList())
         assertEquals(0L, overview.totalMonthlyIncomeCents)
         assertEquals(0L, overview.unbudgetedVariableExpensesCents)
         assertTrue(OwnTransferMatcher.analyze(accounts, txs).certain.isEmpty())

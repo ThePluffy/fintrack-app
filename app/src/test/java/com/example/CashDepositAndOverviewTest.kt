@@ -19,9 +19,13 @@ import com.example.data.model.TransactionType
 import com.example.data.model.isTransferCounterpart
 import com.example.data.repository.FinanceRepository
 import com.example.data.repository.ImportCommitter
+import com.example.domain.AccountBalanceCalculations
+import com.example.domain.BudgetCalculations
 import com.example.domain.CashDepositMatcher
 import com.example.domain.CsvBankImporter
-import com.example.domain.FinanceCalculator
+import com.example.domain.MonthlyTotalCalculations
+import com.example.domain.OverviewCalculations
+import com.example.domain.TrendAndForecastCalculations
 import com.example.viewmodel.FinanzKompassViewModel
 import com.example.viewmodel.TransactionSplitSpec
 import kotlinx.coroutines.runBlocking
@@ -100,7 +104,7 @@ class CashDepositAndOverviewTest {
         )
 
         val after = applyOffsets(txs)
-        val balances = FinanceCalculator.computeAccountBalances(accounts, after).associate { it.account.id to it.balanceCents }
+        val balances = AccountBalanceCalculations.computeAccountBalances(accounts, after).associate { it.account.id to it.balanceCents }
 
         // Bargeld drops to 0 EUR; Commerzbank increases by the full 300 EUR
         assertEquals(0L, balances[cash.id])
@@ -114,9 +118,9 @@ class CashDepositAndOverviewTest {
         assertTrue(updatedDeposit.isTransferReviewed)
 
         // Nov income = 70 EUR (cash) + 100 EUR (remaining deposit) = 170 EUR (NOT 370 EUR!)
-        assertEquals(17_000L, FinanceCalculator.computeMonthlyIncomeCents("2026-11", emptyList(), after, listOf(incomeCat)))
+        assertEquals(17_000L, MonthlyTotalCalculations.computeMonthlyIncomeCents("2026-11", emptyList(), after, listOf(incomeCat)))
         // YTD income = 50 + 80 + 70 + 100 = 300 EUR (exact total real earnings, zero double counting!)
-        assertEquals(30_000L, FinanceCalculator.computeYearToDateSummary(2026, after).ongoingIncomeCents)
+        assertEquals(30_000L, TrendAndForecastCalculations.computeYearToDateSummary(2026, after).ongoingIncomeCents)
 
         // Running analyzer again is idempotent
         assertTrue(CashDepositMatcher.analyze(accounts, after).isEmpty())
@@ -131,7 +135,7 @@ class CashDepositAndOverviewTest {
         )
 
         val after = applyOffsets(txs)
-        val balances = FinanceCalculator.computeAccountBalances(accounts, after).associate { it.account.id to it.balanceCents }
+        val balances = AccountBalanceCalculations.computeAccountBalances(accounts, after).associate { it.account.id to it.balanceCents }
 
         assertEquals(0L, balances[cash.id])
         assertEquals(120_000L, balances[bank.id])
@@ -141,8 +145,8 @@ class CashDepositAndOverviewTest {
         assertEquals("h_exact", updatedDeposit.externalHash)
 
         // Deposit adds 0 EUR new income in November; total wealth unchanged at 1200 EUR
-        assertEquals(0L, FinanceCalculator.computeMonthlyIncomeCents("2026-11", emptyList(), after, listOf(incomeCat)))
-        assertEquals(20_000L, FinanceCalculator.computeYearToDateSummary(2026, after).ongoingIncomeCents)
+        assertEquals(0L, MonthlyTotalCalculations.computeMonthlyIncomeCents("2026-11", emptyList(), after, listOf(incomeCat)))
+        assertEquals(20_000L, TrendAndForecastCalculations.computeYearToDateSummary(2026, after).ongoingIncomeCents)
     }
 
     @Test
@@ -153,11 +157,11 @@ class CashDepositAndOverviewTest {
         )
 
         val after = applyOffsets(txs)
-        val balances = FinanceCalculator.computeAccountBalances(accounts, after).associate { it.account.id to it.balanceCents }
+        val balances = AccountBalanceCalculations.computeAccountBalances(accounts, after).associate { it.account.id to it.balanceCents }
 
         assertEquals(5_000L, balances[cash.id])
         assertEquals(115_000L, balances[bank.id])
-        assertEquals(0L, FinanceCalculator.computeMonthlyIncomeCents("2026-11", emptyList(), after, listOf(incomeCat)))
+        assertEquals(0L, MonthlyTotalCalculations.computeMonthlyIncomeCents("2026-11", emptyList(), after, listOf(incomeCat)))
     }
 
     @Test
@@ -172,7 +176,7 @@ class CashDepositAndOverviewTest {
         )
 
         val after = applyOffsets(txs)
-        val balances = FinanceCalculator.computeAccountBalances(accounts, after).associate { it.account.id to it.balanceCents }
+        val balances = AccountBalanceCalculations.computeAccountBalances(accounts, after).associate { it.account.id to it.balanceCents }
 
         // 75 EUR deducted on Nov 10, 40 EUR earned on Nov 15 -> Bargeld is 40 EUR
         assertEquals(4_000L, balances[cash.id])
@@ -217,7 +221,7 @@ class CashDepositAndOverviewTest {
             val undoStep = committer.offsetCashDeposits()
             assertNotNull(undoStep)
 
-            val balancesAfter = FinanceCalculator.computeAccountBalances(storedAccounts, repo.getAllTransactionsOnce())
+            val balancesAfter = AccountBalanceCalculations.computeAccountBalances(storedAccounts, repo.getAllTransactionsOnce())
                 .associate { it.account.id to it.balanceCents }
             assertEquals(0L, balancesAfter[cashId])
             assertEquals(115_000L, balancesAfter[cobaId])
@@ -240,7 +244,7 @@ class CashDepositAndOverviewTest {
 
             // Undo reverts both the cash transfer and the deposit reduction
             undoStep!!.revert()
-            val balancesUndone = FinanceCalculator.computeAccountBalances(storedAccounts, repo.getAllTransactionsOnce())
+            val balancesUndone = AccountBalanceCalculations.computeAccountBalances(storedAccounts, repo.getAllTransactionsOnce())
                 .associate { it.account.id to it.balanceCents }
             assertEquals(10_000L, balancesUndone[cashId])
             assertEquals(115_000L, balancesUndone[cobaId])
@@ -290,7 +294,7 @@ class CashDepositAndOverviewTest {
             committer.commit(parsed.items, rememberCategoriesAsRules = false)
             committer.offsetCashDeposits()
 
-            val balances = FinanceCalculator.computeAccountBalances(storedAccounts, repo.getAllTransactionsOnce())
+            val balances = AccountBalanceCalculations.computeAccountBalances(storedAccounts, repo.getAllTransactionsOnce())
                 .associate { it.account.id to it.balanceCents }
             assertEquals(0L, balances[cashId])
             assertEquals(115_000L, balances[cobaId])
@@ -330,7 +334,7 @@ class CashDepositAndOverviewTest {
             tx(6, 20261107, 3_500L, bank.id, "Sonstiges", type = TransactionType.EXPENSE, categoryId = 6L)
         )
 
-        val overview = FinanceCalculator.computeOverviewSummary(
+        val overview = OverviewCalculations.computeOverviewSummary(
             selectedYearMonth = "2026-11",
             financialMonthStartDay = 1,
             fixedItems = fixedItems,
@@ -387,13 +391,13 @@ class CashDepositAndOverviewTest {
             assertEquals(cobaId, storedTx.accountId)
             assertEquals(createdCash.id, storedTx.transferAccountId)
 
-            val balances = FinanceCalculator.computeAccountBalances(storedAccounts, listOf(storedTx), 20261130)
+            val balances = AccountBalanceCalculations.computeAccountBalances(storedAccounts, listOf(storedTx), 20261130)
                 .associate { it.account.id to it.balanceCents }
             assertEquals(92_000L, balances[cobaId])
             assertEquals(8_000L, balances[createdCash.id])
             assertEquals(100_000L, balances.values.sum())
 
-            val overview = FinanceCalculator.computeOverviewSummary(
+            val overview = OverviewCalculations.computeOverviewSummary(
                 selectedYearMonth = "2026-11",
                 financialMonthStartDay = 1,
                 fixedItems = emptyList(),
@@ -468,7 +472,7 @@ class CashDepositAndOverviewTest {
             assertEquals(2, allTxs.size)
             assertTrue(allTxs.any { it.merchantName == "Automat Bahnhof" && !it.externalHash.isNullOrBlank() })
 
-            val balances = FinanceCalculator.computeAccountBalances(storedAccounts, allTxs, 20261130)
+            val balances = AccountBalanceCalculations.computeAccountBalances(storedAccounts, allTxs, 20261130)
                 .associate { it.account.id to it.balanceCents }
             // Commerzbank: 1000 - 50 - 100 = 850 EUR; Bargeld: +150 EUR
             assertEquals(85_000L, balances[cobaId])
@@ -545,13 +549,13 @@ class CashDepositAndOverviewTest {
             assertEquals(TransactionType.TRANSFER, cashPart.type)
             assertEquals(cashId, cashPart.transferAccountId)
 
-            val balances = FinanceCalculator.computeAccountBalances(storedAccounts, afterSplit, 20261130)
+            val balances = AccountBalanceCalculations.computeAccountBalances(storedAccounts, afterSplit, 20261130)
                 .associate { it.account.id to it.balanceCents }
             assertEquals(100_000L - 7_350L, balances[cobaId])
             assertEquals(5_000L, balances[cashId])
 
             val foodBudget = BudgetEntity(id = 1L, name = "Lebensmittel", categoryId = foodCatId, limitCents = 20_000L)
-            val progress = FinanceCalculator.computeBudgetProgressList(
+            val progress = BudgetCalculations.computeBudgetProgressList(
                 budgets = listOf(foodBudget),
                 categories = repo.getCategoriesOnce(),
                 transactions = afterSplit,
@@ -626,7 +630,7 @@ class CashDepositAndOverviewTest {
             )
 
             var storedAccounts = repo.getAccountsOnce()
-            var balances = FinanceCalculator.computeAccountBalances(storedAccounts, repo.getAllTransactionsOnce(), 20261130)
+            var balances = AccountBalanceCalculations.computeAccountBalances(storedAccounts, repo.getAllTransactionsOnce(), 20261130)
                 .associate { it.account.id to it.balanceCents }
             assertEquals(10_000L, balances[cashId])
             assertEquals(115_000L, balances[cobaId])
@@ -651,7 +655,7 @@ class CashDepositAndOverviewTest {
             committer.commit(parsed1.items, rememberCategoriesAsRules = false)
             committer.offsetCashDeposits()
 
-            balances = FinanceCalculator.computeAccountBalances(storedAccounts, repo.getAllTransactionsOnce(), 20261130)
+            balances = AccountBalanceCalculations.computeAccountBalances(storedAccounts, repo.getAllTransactionsOnce(), 20261130)
                 .associate { it.account.id to it.balanceCents }
             assertEquals(10_000L, balances[cashId])
             assertEquals(115_000L, balances[cobaId])
@@ -679,7 +683,7 @@ class CashDepositAndOverviewTest {
 
             storedAccounts = repo.getAccountsOnce()
             val allAfterWayB = repo.getAllTransactionsOnce()
-            balances = FinanceCalculator.computeAccountBalances(storedAccounts, allAfterWayB, 20261130)
+            balances = AccountBalanceCalculations.computeAccountBalances(storedAccounts, allAfterWayB, 20261130)
                 .associate { it.account.id to it.balanceCents }
             assertEquals(0L, balances[cashId])
             assertEquals(131_000L, balances[cobaId])

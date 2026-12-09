@@ -11,12 +11,18 @@ import com.example.data.model.MerchantRuleEntity
 import com.example.data.model.MonthlySavingsEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
+import com.example.domain.AccountBalanceCalculations
+import com.example.domain.AnnualPoolCalculations
 import com.example.domain.BankCsvFormat
+import com.example.domain.BudgetCalculations
 import com.example.domain.CsvBankImporter
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
+import com.example.domain.FixedItemCalculations
 import com.example.domain.MerchantNameExtractor
+import com.example.domain.MonthlyTotalCalculations
+import com.example.domain.OverviewCalculations
+import com.example.domain.TrendAndForecastCalculations
 import com.example.ui.screens.TxSortMode
 import com.example.ui.screens.sortTransactions
 import org.junit.Assert.assertEquals
@@ -96,7 +102,7 @@ class BugfixRegressionTest {
     @Test
     fun `annual fixed cost is not deducted twice from the account balance`() {
         val acc = AccountEntity(id = 1, name = "Girokonto", initialBalanceCents = 100_000L)
-        val balance = FinanceCalculator.computeAccountBalances(
+        val balance = AccountBalanceCalculations.computeAccountBalances(
             listOf(acc),
             listOf(annualRealBooking, supersededPlaceholder)
         ).single().balanceCents
@@ -112,7 +118,7 @@ class BugfixRegressionTest {
             type = TransactionType.EXPENSE, yearMonth = "2026-02", dayOfMonth = 12, dateKey = 20260212,
             accountId = 1L, categoryId = 30L, fixedItemId = null
         )
-        val progress = FinanceCalculator.computeBudgetProgressList(
+        val progress = BudgetCalculations.computeBudgetProgressList(
             budgets = listOf(budget),
             categories = listOf(cat),
             transactions = listOf(annualRealBooking, supersededPlaceholder, variableExpense),
@@ -140,17 +146,17 @@ class BugfixRegressionTest {
             id = 1L, title = "DSL", amountCents = 3_000L,
             startYearMonth = "2026-03", contractEndDate = "06.2026", isContract = true, isCancelled = true
         )
-        assertFalse(FinanceCalculator.isFixedItemActiveInMonth(item, "2026-02"))
-        assertTrue(FinanceCalculator.isFixedItemActiveInMonth(item, "2026-03"))
-        assertTrue(FinanceCalculator.isFixedItemActiveInMonth(item, "2026-06"))
-        assertFalse(FinanceCalculator.isFixedItemActiveInMonth(item, "2026-07"))
+        assertFalse(FixedItemCalculations.isFixedItemActiveInMonth(item, "2026-02"))
+        assertTrue(FixedItemCalculations.isFixedItemActiveInMonth(item, "2026-03"))
+        assertTrue(FixedItemCalculations.isFixedItemActiveInMonth(item, "2026-06"))
+        assertFalse(FixedItemCalculations.isFixedItemActiveInMonth(item, "2026-07"))
         // Legacy items without start / unparsable end stay unrestricted
         val legacy = item.copy(startYearMonth = "", contractEndDate = "unbefristet")
-        assertTrue(FinanceCalculator.isFixedItemActiveInMonth(legacy, "2020-01"))
+        assertTrue(FixedItemCalculations.isFixedItemActiveInMonth(legacy, "2020-01"))
 
-        assertEquals(0L, FinanceCalculator.computeMonthlyFixedExpensesCents("2026-02", listOf(item), emptyList()))
-        assertEquals(3_000L, FinanceCalculator.computeMonthlyFixedExpensesCents("2026-04", listOf(item), emptyList()))
-        assertEquals(0L, FinanceCalculator.computeMonthlyFixedExpensesCents("2026-08", listOf(item), emptyList()))
+        assertEquals(0L, MonthlyTotalCalculations.computeMonthlyFixedExpensesCents("2026-02", listOf(item), emptyList()))
+        assertEquals(3_000L, MonthlyTotalCalculations.computeMonthlyFixedExpensesCents("2026-04", listOf(item), emptyList()))
+        assertEquals(0L, MonthlyTotalCalculations.computeMonthlyFixedExpensesCents("2026-08", listOf(item), emptyList()))
     }
 
     @Test
@@ -159,7 +165,7 @@ class BugfixRegressionTest {
         val budgets = (1L..6L).map {
             BudgetEntity(id = it, name = "Budget $it", categoryId = it, limitCents = 10_000L, period = BudgetPeriod.MONTHLY)
         }
-        val overview = FinanceCalculator.computeOverviewSummary(
+        val overview = OverviewCalculations.computeOverviewSummary(
             selectedYearMonth = "2026-03",
             financialMonthStartDay = 1,
             fixedItems = emptyList(),
@@ -189,7 +195,7 @@ class BugfixRegressionTest {
     @Test
     fun `placeholder without covering real booking still counts`() {
         val acc = AccountEntity(id = 1, name = "Girokonto", initialBalanceCents = 10_000L)
-        val balance = FinanceCalculator.computeAccountBalances(listOf(acc), listOf(supersededPlaceholder))
+        val balance = AccountBalanceCalculations.computeAccountBalances(listOf(acc), listOf(supersededPlaceholder))
             .single().balanceCents
         assertEquals(9_000L, balance)
     }
@@ -657,11 +663,11 @@ class BugfixRegressionTest {
         val allTxs = listOf(visibleExpense, hiddenExpense, hiddenIncome)
 
         // Account balance: 1000.00 - 50.00 = 950.00 (hidden -200 and +500 ignored)
-        val balances = FinanceCalculator.computeAccountBalances(listOf(acc), allTxs)
+        val balances = AccountBalanceCalculations.computeAccountBalances(listOf(acc), allTxs)
         assertEquals(95_000L, balances.single().balanceCents)
 
         // Monthly budget progress: only 50.00 spent (hidden 200.00 ignored)
-        val budgets = FinanceCalculator.computeBudgetProgressList(
+        val budgets = BudgetCalculations.computeBudgetProgressList(
             budgets = listOf(budget),
             categories = listOf(food),
             transactions = allTxs,
@@ -671,7 +677,7 @@ class BugfixRegressionTest {
         assertEquals(5_000L, budgets.single().spentCents)
 
         // Overview summary & YTD ignore hidden transactions
-        val overview = FinanceCalculator.computeOverviewSummary(
+        val overview = OverviewCalculations.computeOverviewSummary(
             selectedYearMonth = "2026-03",
             financialMonthStartDay = 1,
             fixedItems = emptyList(),
@@ -684,7 +690,7 @@ class BugfixRegressionTest {
         assertEquals(5_000L, overview.budgetSpentCents)
         assertEquals(0L, overview.unbudgetedVariableExpensesCents)
 
-        val annualPool = FinanceCalculator.computeAnnualPoolBreakdown(
+        val annualPool = AnnualPoolCalculations.computeAnnualPoolBreakdown(
             year = 2026,
             fixedItems = emptyList(),
             transactions = allTxs,
@@ -695,7 +701,7 @@ class BugfixRegressionTest {
         )
         assertEquals(0L, annualPool.annualScopedIncomeCents)
 
-        val ytd = FinanceCalculator.computeYearToDateSummary(
+        val ytd = TrendAndForecastCalculations.computeYearToDateSummary(
             year = 2026,
             transactions = allTxs
         )
@@ -846,7 +852,7 @@ class BugfixRegressionTest {
             )
         )
 
-        val progress = FinanceCalculator.computeBudgetProgressList(
+        val progress = BudgetCalculations.computeBudgetProgressList(
             budgets = listOf(shoppingBudget),
             categories = listOf(shopping, food),
             transactions = txs,
@@ -858,7 +864,7 @@ class BugfixRegressionTest {
         assertEquals(0L, progress.netSpentCents)
 
         // 1. Surplus month completed (currentYearMonth = 2026-11): 700 EUR regular surplus + 30 EUR budget credit = 730 EUR (no double count!)
-        val surplusPool = FinanceCalculator.computeAnnualPoolBreakdown(
+        val surplusPool = AnnualPoolCalculations.computeAnnualPoolBreakdown(
             year = 2026,
             fixedItems = listOf(salary, rent),
             transactions = txs,
@@ -873,7 +879,7 @@ class BugfixRegressionTest {
         assertEquals(173_000L, surplusPool.freeYearMoneyCents)
 
         // 2. If user saved all 700 EUR regular surplus in 2026-10, the 30 EUR budget credit STILL flows to yearly budget!
-        val savedPool = FinanceCalculator.computeAnnualPoolBreakdown(
+        val savedPool = AnnualPoolCalculations.computeAnnualPoolBreakdown(
             year = 2026,
             fixedItems = listOf(salary, rent),
             transactions = txs,
@@ -890,7 +896,7 @@ class BugfixRegressionTest {
         assertEquals(3_000L, savedPool.freeYearMoneyCents)
 
         // 3. Deficit month (no income in 2026-10, only expenses + negative Shopping budget): 30 EUR STILL flows to yearly budget!
-        val deficitPool = FinanceCalculator.computeAnnualPoolBreakdown(
+        val deficitPool = AnnualPoolCalculations.computeAnnualPoolBreakdown(
             year = 2026,
             fixedItems = emptyList(),
             transactions = txs,
@@ -904,7 +910,7 @@ class BugfixRegressionTest {
         assertEquals(3_000L, deficitPool.freeYearMoneyCents)
 
         // 4. While the month is still in progress (currentYearMonth == 2026-10), credit is not yet finalized
-        val inProgressPool = FinanceCalculator.computeAnnualPoolBreakdown(
+        val inProgressPool = AnnualPoolCalculations.computeAnnualPoolBreakdown(
             year = 2026,
             fixedItems = emptyList(),
             transactions = txs,
@@ -1053,7 +1059,7 @@ class BugfixRegressionTest {
         )
 
         // User enters real current balance 2.150,00 € for Commerzbank (which has +849,70 € delta)
-        val newInitial = FinanceCalculator.initialBalanceForTargetBalance(
+        val newInitial = AccountBalanceCalculations.initialBalanceForTargetBalance(
             accountId = 1L,
             targetCurrentBalanceCents = 215_000L,
             transactions = existingTxs,
@@ -1062,7 +1068,7 @@ class BugfixRegressionTest {
         assertEquals(215_000L - (200_000L - 85_030L - 30_000L), newInitial)
 
         val updatedChecking = checking.copy(initialBalanceCents = newInitial)
-        val balancesNow = FinanceCalculator.computeAccountBalances(listOf(updatedChecking, savings), existingTxs, todayKey)
+        val balancesNow = AccountBalanceCalculations.computeAccountBalances(listOf(updatedChecking, savings), existingTxs, todayKey)
             .associate { it.account.id to it.balanceCents }
         assertEquals(215_000L, balancesNow[1L])
         assertEquals(30_000L, balancesNow[2L])
@@ -1072,12 +1078,12 @@ class BugfixRegressionTest {
             id = 6L, merchantName = "REWE", amountCents = 4_250L,
             type = TransactionType.EXPENSE, yearMonth = "2026-11", dayOfMonth = 24, dateKey = 20261124, accountId = 1L
         )
-        val balancesAfter = FinanceCalculator.computeAccountBalances(listOf(updatedChecking, savings), existingTxs + nextBooking, todayKey)
+        val balancesAfter = AccountBalanceCalculations.computeAccountBalances(listOf(updatedChecking, savings), existingTxs + nextBooking, todayKey)
             .associate { it.account.id to it.balanceCents }
         assertEquals(210_750L, balancesAfter[1L])
 
         // Negative target balance (Dispo: -350,50 €) also works accurately
-        val negInitial = FinanceCalculator.initialBalanceForTargetBalance(
+        val negInitial = AccountBalanceCalculations.initialBalanceForTargetBalance(
             accountId = 1L,
             targetCurrentBalanceCents = -35_050L,
             transactions = existingTxs,
@@ -1086,7 +1092,7 @@ class BugfixRegressionTest {
         val negChecking = checking.copy(initialBalanceCents = negInitial)
         assertEquals(
             -35_050L,
-            FinanceCalculator.computeAccountBalances(listOf(negChecking), existingTxs, todayKey).single().balanceCents
+            AccountBalanceCalculations.computeAccountBalances(listOf(negChecking), existingTxs, todayKey).single().balanceCents
         )
     }
 
@@ -1139,7 +1145,7 @@ class BugfixRegressionTest {
             )
         )
 
-        val overview = FinanceCalculator.computeOverviewSummary(
+        val overview = OverviewCalculations.computeOverviewSummary(
             selectedYearMonth = "2026-11",
             financialMonthStartDay = 1,
             fixedItems = emptyList(),
@@ -1153,7 +1159,7 @@ class BugfixRegressionTest {
         assertEquals(5_500L, overview.unbudgetedExcessRefundCents)
         assertEquals(5_500L, overview.availableCents)
 
-        val pool = FinanceCalculator.computeAnnualPoolBreakdown(
+        val pool = AnnualPoolCalculations.computeAnnualPoolBreakdown(
             year = 2026,
             fixedItems = emptyList(),
             transactions = txs,
@@ -1196,7 +1202,7 @@ class BugfixRegressionTest {
             )
         )
 
-        val pool = FinanceCalculator.computeAnnualPoolBreakdown(
+        val pool = AnnualPoolCalculations.computeAnnualPoolBreakdown(
             year = 2026,
             fixedItems = listOf(salary, rent),
             transactions = txs,
@@ -1225,7 +1231,7 @@ class BugfixRegressionTest {
             id = 1L, year = 2026, targetYearMonth = "2026-12", budgetId = 5L, amountCents = 5_000L
         )
 
-        val forecast = FinanceCalculator.computeNextMonthForecast(
+        val forecast = TrendAndForecastCalculations.computeNextMonthForecast(
             selectedYearMonth = "2026-11",
             fixedItems = listOf(salary),
             budgets = listOf(foodBudget),
@@ -1288,7 +1294,7 @@ class BugfixRegressionTest {
                 accountId = wallet.id, transferAccountId = savings.id
             )
         )
-        val wealthBefore = FinanceCalculator.computeAccountBalances(listOf(checking, wallet, savings), txsBefore, 20261124)
+        val wealthBefore = AccountBalanceCalculations.computeAccountBalances(listOf(checking, wallet, savings), txsBefore, 20261124)
             .sumOf { it.balanceCents }
 
         // Simulate merging wallet (2L) into checking (1L) using the same transformation as deleteAccount
@@ -1312,7 +1318,7 @@ class BugfixRegressionTest {
         assertEquals(checking.id, remappedThirdParty.accountId)
         assertEquals(savings.id, remappedThirdParty.transferAccountId)
 
-        val wealthAfter = FinanceCalculator.computeAccountBalances(listOf(mergedChecking, savings), txsAfter, 20261124)
+        val wealthAfter = AccountBalanceCalculations.computeAccountBalances(listOf(mergedChecking, savings), txsAfter, 20261124)
             .sumOf { it.balanceCents }
         assertEquals(wealthBefore, wealthAfter)
     }

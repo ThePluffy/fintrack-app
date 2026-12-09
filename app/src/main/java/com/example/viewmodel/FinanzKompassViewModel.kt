@@ -31,17 +31,24 @@ import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.prefs.UserSettings
 import com.example.data.repository.FinanceRepository
 import com.example.data.repository.ImportCommitter
+import com.example.domain.AccountBalanceCalculations
+import com.example.domain.AnnualPoolCalculations
+import com.example.domain.BookingImpactCalculations
+import com.example.domain.BudgetCalculations
 import com.example.domain.ContractDeadlines
 import com.example.domain.CsvBankImporter
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
+import com.example.domain.FixedItemCalculations
 import com.example.domain.IouMatcher
 import com.example.domain.MerchantNameRefiner
+import com.example.domain.OverviewCalculations
 import com.example.domain.OwnTransferMatcher
 import com.example.domain.PayPalTransferMatcher
+import com.example.domain.PlannerCalculations
 import com.example.domain.PlannerItem
 import com.example.domain.PlannerProjection
 import com.example.domain.PlannerResult
+import com.example.domain.TrendAndForecastCalculations
 import com.example.system.AppErrorLogger
 import com.example.system.BudgetAlerts
 import com.example.system.ErrorLogEntry
@@ -173,11 +180,11 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     override val _plannerHorizonMonths = MutableStateFlow(12)
     val plannerHorizonMonths: StateFlow<Int> = _plannerHorizonMonths.asStateFlow()
 
-    override val _plannerResult = MutableStateFlow(FinanceCalculator.computePlannerResult(emptyList()))
+    override val _plannerResult = MutableStateFlow(PlannerCalculations.computePlannerResult(emptyList()))
     val plannerResult: StateFlow<PlannerResult> = _plannerResult.asStateFlow()
 
     override val _plannerProjection = MutableStateFlow(
-        FinanceCalculator.computePlannerProjection(DateUtils.currentYearMonth(), 0L, emptyList())
+        PlannerCalculations.computePlannerProjection(DateUtils.currentYearMonth(), 0L, emptyList())
     )
     val plannerProjection: StateFlow<PlannerProjection> = _plannerProjection.asStateFlow()
 
@@ -250,7 +257,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         val visibleTransactions = sec.transactions.filter { !it.isHidden }
         val hiddenTransactions = sec.transactions.filter { it.isHidden }
 
-        val availableMonths = FinanceCalculator.computeAvailableYearMonths(visibleTransactions)
+        val availableMonths = BookingImpactCalculations.computeAvailableYearMonths(visibleTransactions)
         val activeYm = if (meta.selectedYearMonth in availableMonths) {
             meta.selectedYearMonth
         } else {
@@ -262,7 +269,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             (meta.todayDateKey / 100) % 100
         )
 
-        val accountBalances = FinanceCalculator.computeAccountBalances(
+        val accountBalances = AccountBalanceCalculations.computeAccountBalances(
             core.accounts,
             visibleTransactions,
             todayKey = meta.todayDateKey
@@ -277,7 +284,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         else sec.transactions.map { if (it.id in pendingPayPalIds) it.copy(isHidden = true) else it }
         val calcVisible = if (pendingPayPalIds.isEmpty()) visibleTransactions else calcTransactions.filter { !it.isHidden }
 
-        val allBudgetProgress = FinanceCalculator.computeBudgetProgressList(
+        val allBudgetProgress = BudgetCalculations.computeBudgetProgressList(
             budgets = core.budgets,
             categories = core.categories,
             transactions = calcVisible,
@@ -287,11 +294,11 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         )
         val monthlyBudgets = allBudgetProgress.filter { it.budget.period == BudgetPeriod.MONTHLY }
         val annualBudgets = allBudgetProgress.filter { it.budget.period == BudgetPeriod.ANNUAL }
-        val monthlyOverdrawn = FinanceCalculator.computeOverdrawnTotalCents(monthlyBudgets)
-        val annualOverdrawn = FinanceCalculator.computeOverdrawnTotalCents(annualBudgets)
+        val monthlyOverdrawn = BudgetCalculations.computeOverdrawnTotalCents(monthlyBudgets)
+        val annualOverdrawn = BudgetCalculations.computeOverdrawnTotalCents(annualBudgets)
         val overdrawnTotal = monthlyOverdrawn + annualOverdrawn
 
-        val annualPool = FinanceCalculator.computeAnnualPoolBreakdown(
+        val annualPool = AnnualPoolCalculations.computeAnnualPoolBreakdown(
             year = activeYear,
             fixedItems = core.fixedItems,
             transactions = calcTransactions,
@@ -303,11 +310,11 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             iouShares = sec.iouShares
         )
         val freeYearMoney = annualPool.freeYearMoneyCents
-        val totalSavedYear = FinanceCalculator.computeTotalSavedInYearCents(activeYear, sec.savings, calcVisible)
+        val totalSavedYear = AnnualPoolCalculations.computeTotalSavedInYearCents(activeYear, sec.savings, calcVisible)
         val currentMonthSaving = sec.savings.firstOrNull { it.yearMonth == activeYm }
 
         // Including hidden bookings (the calculator skips them): a removed auto-booking means "not due this month"
-        val overview = FinanceCalculator.computeOverviewSummary(
+        val overview = OverviewCalculations.computeOverviewSummary(
             selectedYearMonth = activeYm,
             financialMonthStartDay = meta.settings.financialMonthStartDay,
             fixedItems = core.fixedItems,
@@ -318,7 +325,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             todayDateKey = meta.todayDateKey,
             iouShares = sec.iouShares
         )
-        val plannedFreeMoney = FinanceCalculator.computePlannedFreeMoneySummary(
+        val plannedFreeMoney = OverviewCalculations.computePlannedFreeMoneySummary(
             selectedYearMonth = activeYm,
             fixedItems = core.fixedItems,
             overview = overview,
@@ -329,21 +336,21 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         // Auto-generated Fixposten placeholders that are already covered by a real booking (e.g. an annual
         // insurance spread over 12 months) are ignored in every calculation – so they must not show up as a
         // second booking for the same cost in the month list either.
-        val coverageKeys = FinanceCalculator.realFixedCoverageKeys(visibleTransactions)
-        val refundShares = FinanceCalculator.buildRefundShares(visibleTransactions)
+        val coverageKeys = FixedItemCalculations.realFixedCoverageKeys(visibleTransactions)
+        val refundShares = BookingImpactCalculations.buildRefundShares(visibleTransactions)
         val txForMonth = visibleTransactions.filter { tx ->
-            !FinanceCalculator.isSupersededAutoPlaceholder(tx, coverageKeys) && (
+            !FixedItemCalculations.isSupersededAutoPlaceholder(tx, coverageKeys) && (
             tx.yearMonth == activeYm ||
                 (tx.type == TransactionType.EXPENSE &&
                     tx.allocationMode != ExpenseAllocationMode.SINGLE_MONTH &&
-                    FinanceCalculator.expenseImpactForMonth(tx, activeYm) > 0L) ||
+                    BookingImpactCalculations.expenseImpactForMonth(tx, activeYm) > 0L) ||
                 (tx.type == TransactionType.REFUND &&
-                    activeYm in FinanceCalculator.refundEffectMonths(tx, FinanceCalculator.refundShareOf(tx, refundShares))) ||
-                (tx.type == TransactionType.INCOME && FinanceCalculator.incomeImpactForMonth(tx, activeYm) > 0L)
+                    activeYm in BookingImpactCalculations.refundEffectMonths(tx, BookingImpactCalculations.refundShareOf(tx, refundShares))) ||
+                (tx.type == TransactionType.INCOME && BookingImpactCalculations.incomeImpactForMonth(tx, activeYm) > 0L)
             )
         }
 
-        val trends = FinanceCalculator.computeTrends(
+        val trends = TrendAndForecastCalculations.computeTrends(
             selectedYearMonth = activeYm,
             fixedItems = core.fixedItems,
             transactions = calcTransactions,
@@ -351,10 +358,10 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             budgets = core.budgets,
             iouShares = sec.iouShares
         )
-        val nextForecast = FinanceCalculator.computeNextMonthForecast(
+        val nextForecast = TrendAndForecastCalculations.computeNextMonthForecast(
             activeYm, core.fixedItems, core.budgets, calcTransactions, core.categories, core.allocations, sec.iouShares
         )
-        val ytd = FinanceCalculator.computeYearToDateSummary(activeYear, calcVisible, sec.iouShares)
+        val ytd = TrendAndForecastCalculations.computeYearToDateSummary(activeYear, calcVisible, sec.iouShares)
         val openIouItems = IouMatcher.buildOpenIouItems(sec.iouShares, visibleTransactions)
         val deadlineWarnings = if (meta.settings.contractDeadlineAlertsEnabled) {
             ContractDeadlines.computeActiveWarnings(

@@ -8,7 +8,7 @@ import com.example.data.prefs.UserSettings
 import com.example.data.repository.syncSavingsGoalsForChanges
 import com.example.domain.CsvBankImporter
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
+import com.example.domain.PlannerCalculations
 import com.example.system.AppErrorLogger
 import com.example.system.TariffCheckJobService
 import kotlinx.coroutines.CancellationException
@@ -230,9 +230,9 @@ interface DataMaintenanceActions : ViewModelCore, TransactionHelpers, CsvImportA
                     _balanceTakeover.value = null
                     _plannerItems.value = emptyList()
                     _baselinePlannerItems.value = emptyList()
-                    _plannerResult.value = FinanceCalculator.computePlannerResult(emptyList())
+                    _plannerResult.value = PlannerCalculations.computePlannerResult(emptyList())
                     _plannerProjection.value =
-                        FinanceCalculator.computePlannerProjection(DateUtils.currentYearMonth(), 0L, emptyList())
+                        PlannerCalculations.computePlannerProjection(DateUtils.currentYearMonth(), 0L, emptyList())
                     _selectedYearMonth.value = DateUtils.currentYearMonth()
                     // Last, so that no undo step pushed meanwhile could write old data back
                     _undoStack.value = emptyList()

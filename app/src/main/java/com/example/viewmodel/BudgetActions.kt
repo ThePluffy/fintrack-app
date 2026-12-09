@@ -7,9 +7,10 @@ import com.example.data.model.CategoryEntity
 import com.example.data.model.IncomeAllocationScope
 import com.example.data.model.MonthlySavingsEntity
 import com.example.data.model.SavingsGoalEntity
+import com.example.domain.BookingImpactCalculations
+import com.example.domain.BudgetCalculations
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -340,18 +341,18 @@ interface BudgetActions : ViewModelCore {
                 appendLine("Freies Jahresgeld: ${CurrencyUtils.formatEuro(state.freeYearMoneyCents)}")
                 appendLine("Bestehende Monatsbudgets: ${state.monthlyBudgets.joinToString { "${it.budget.name} (Kategorie: ${it.category?.name ?: it.budget.name}, Limit: ${CurrencyUtils.formatEuro(it.effectiveLimitCents)}, verbraucht ${it.percentInt}%)" }.ifBlank { "keine" }}")
                 appendLine("Bestehende Jahresbudgets: ${state.annualBudgets.joinToString { "${it.budget.name} (Kategorie: ${it.category?.name ?: it.budget.name}, Limit: ${CurrencyUtils.formatEuro(it.effectiveLimitCents)})" }.ifBlank { "keine" }}")
-                val refundShares = FinanceCalculator.buildRefundShares(state.allTransactions)
+                val refundShares = BookingImpactCalculations.buildRefundShares(state.allTransactions)
                 val topSpending = state.transactionsForMonth
                     .filter { it.fixedItemId == null }
                     .groupBy { tx -> state.categories.firstOrNull { it.id == tx.categoryId }?.name ?: "Sonstiges" }
                     .mapValues { (_, list) ->
                         // Only this month's share of spread costs, minus refunds that belong to this month
-                        list.sumOf { FinanceCalculator.expenseImpactForMonth(it, state.selectedYearMonth) } -
+                        list.sumOf { BookingImpactCalculations.expenseImpactForMonth(it, state.selectedYearMonth) } -
                             list.sumOf {
-                                FinanceCalculator.refundImpactForMonth(
+                                BookingImpactCalculations.refundImpactForMonth(
                                     it,
                                     state.selectedYearMonth,
-                                    FinanceCalculator.refundShareOf(it, refundShares)
+                                    BookingImpactCalculations.refundShareOf(it, refundShares)
                                 )
                             }
                     }
@@ -374,7 +375,7 @@ interface BudgetActions : ViewModelCore {
             }
             result.onSuccess { list ->
                 val allExistingBudgets = (state.monthlyBudgets + state.annualBudgets).map { it.budget }
-                val validList = FinanceCalculator.filterValidBudgetSuggestions(
+                val validList = BudgetCalculations.filterValidBudgetSuggestions(
                     suggestions = list,
                     categories = state.categories,
                     existingBudgets = allExistingBudgets,

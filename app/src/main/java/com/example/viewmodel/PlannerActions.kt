@@ -2,7 +2,8 @@ package com.example.viewmodel
 
 import com.example.data.model.FixedItemEntity
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
+import com.example.domain.FixedItemCalculations
+import com.example.domain.PlannerCalculations
 import com.example.domain.PlannerItem
 
 /**
@@ -19,7 +20,7 @@ interface PlannerActions : ViewModelCore {
         // ended ones are left out
         val activeYm = DateUtils.currentYearMonth()
         fun relevant(f: FixedItemEntity): Boolean =
-            FinanceCalculator.isFixedItemActiveInMonth(f, activeYm) ||
+            FixedItemCalculations.isFixedItemActiveInMonth(f, activeYm) ||
                 (f.isActive && f.startYearMonth.isNotBlank() && f.startYearMonth > activeYm)
         state.fixedIncomeItems.filter { relevant(it) }.forEach { f ->
             items.add(
@@ -30,7 +31,7 @@ interface PlannerActions : ViewModelCore {
                     divisor = 1,
                     isIncome = true,
                     startYearMonth = f.startYearMonth,
-                    endYearMonth = FinanceCalculator.effectiveEndYearMonth(f).orEmpty()
+                    endYearMonth = FixedItemCalculations.effectiveEndYearMonth(f).orEmpty()
                 )
             )
         }
@@ -43,7 +44,7 @@ interface PlannerActions : ViewModelCore {
                     divisor = 1,
                     isIncome = false,
                     startYearMonth = f.startYearMonth,
-                    endYearMonth = FinanceCalculator.effectiveEndYearMonth(f).orEmpty()
+                    endYearMonth = FixedItemCalculations.effectiveEndYearMonth(f).orEmpty()
                 )
             )
         }
@@ -94,10 +95,10 @@ interface PlannerActions : ViewModelCore {
         baseline: List<PlannerItem>,
         horizonMonths: Int
     ) {
-        _plannerResult.value = FinanceCalculator.computePlannerResult(simulated, DateUtils.currentYearMonth())
+        _plannerResult.value = PlannerCalculations.computePlannerResult(simulated, DateUtils.currentYearMonth())
         val currentState = uiState.value
         // Today's wealth is the start: the projection begins in the current month, not in the month shown
-        _plannerProjection.value = FinanceCalculator.computePlannerProjection(
+        _plannerProjection.value = PlannerCalculations.computePlannerProjection(
             startYearMonth = DateUtils.currentYearMonth(),
             startingWealthCents = currentState.totalWealthCents,
             simulatedItems = simulated,

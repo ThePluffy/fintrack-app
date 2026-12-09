@@ -9,15 +9,16 @@ import com.example.data.model.FixedItemType
 import com.example.data.model.IouShareEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
+import com.example.domain.MonthlyTotalCalculations.CategoryPeriodNet
 import kotlin.math.roundToLong
 
 private const val MAX_INDIVIDUAL_BUDGET_SEGMENTS = 4
 
 /**
  * The overview of a month: income, fixed costs, budgets and free money with the bar segments, the daily
- * allowance and the planned free money. Layer 8 of [FinanceCalculator].
+ * allowance and the planned free money. Builds on [MonthlyTotalCalculations] and [BudgetCalculations].
  */
-sealed class OverviewCalculations : AnnualPoolCalculations() {
+object OverviewCalculations {
 
     fun computePlannedFreeMoneySummary(
         selectedYearMonth: String,
@@ -27,15 +28,15 @@ sealed class OverviewCalculations : AnnualPoolCalculations() {
         allocations: List<BudgetAllocationEntity> = emptyList()
     ): PlannedFreeMoneySummary {
         val plannedIncome = fixedItems
-            .filter { it.type == FixedItemType.INCOME && isFixedItemActiveInMonth(it, selectedYearMonth) }
+            .filter { it.type == FixedItemType.INCOME && FixedItemCalculations.isFixedItemActiveInMonth(it, selectedYearMonth) }
             .sumOf { it.monthlyEquivalentCents() }
         val plannedFixed = fixedItems
-            .filter { it.type == FixedItemType.EXPENSE && isFixedItemActiveInMonth(it, selectedYearMonth) }
+            .filter { it.type == FixedItemType.EXPENSE && FixedItemCalculations.isFixedItemActiveInMonth(it, selectedYearMonth) }
             .sumOf { it.monthlyEquivalentCents() }
         val monthlyBudgets = budgets.filter { it.period == BudgetPeriod.MONTHLY }
         val plannedMonthlyBudgets = monthlyBudgets.sumOf { it.limitCents }
         val extraAllocatedMonthly = allocations
-            .filter { alloc -> monthlyBudgets.any { allocationAppliesTo(alloc, it, selectedYearMonth) } }
+            .filter { alloc -> monthlyBudgets.any { BudgetCalculations.allocationAppliesTo(alloc, it, selectedYearMonth) } }
             .sumOf { it.amountCents }
         return PlannedFreeMoneySummary(
             plannedFixedIncomeCents = plannedIncome,
@@ -64,11 +65,11 @@ sealed class OverviewCalculations : AnnualPoolCalculations() {
             financialMonthStartDay,
             todayDateKey
         )
-        val (frontedByExp, repaidByInc) = buildExclusionMaps(iouShares, transactions)
-        val totalIncome = computeMonthlyIncomeCents(selectedYearMonth, fixedItems, transactions, categories, budgets, iouShares)
-        val fixedExp = computeMonthlyFixedExpensesCents(selectedYearMonth, fixedItems, transactions)
+        val (frontedByExp, repaidByInc) = IouAndLinkedCostCalculations.buildExclusionMaps(iouShares, transactions)
+        val totalIncome = MonthlyTotalCalculations.computeMonthlyIncomeCents(selectedYearMonth, fixedItems, transactions, categories, budgets, iouShares)
+        val fixedExp = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents(selectedYearMonth, fixedItems, transactions)
 
-        val monthlyProgress = computeBudgetProgressList(
+        val monthlyProgress = BudgetCalculations.computeBudgetProgressList(
             budgets = budgets.filter { it.period == BudgetPeriod.MONTHLY },
             categories = categories,
             transactions = transactions,
@@ -77,12 +78,12 @@ sealed class OverviewCalculations : AnnualPoolCalculations() {
             iouShares = iouShares
         )
         val budgetedCategoryIds = monthlyProgress.map { it.budget.categoryId }.toSet()
-        val annualCatIds = annualScopedCategoryIds(categories, budgets)
+        val annualCatIds = MonthlyTotalCalculations.annualScopedCategoryIds(categories, budgets)
 
         // Budgets only count variable bookings (Fixposten are already part of fixedExp)
         val budgetSpent = monthlyProgress.sumOf { it.netSpentCents }
 
-        val monthlyNets = computeMonthlyVariableCategoryNets(selectedYearMonth, transactions, categories, budgets, iouShares)
+        val monthlyNets = MonthlyTotalCalculations.computeMonthlyVariableCategoryNets(selectedYearMonth, transactions, categories, budgets, iouShares)
         val unbudgetedNets = monthlyNets.filterKeys { it == null || it !in budgetedCategoryIds }.values
         val unbudgetedCategoryIds = unbudgetedNets
             .filter { it.netExpenseCents > 0L || it.excessRefundCents > 0L }
@@ -102,7 +103,7 @@ sealed class OverviewCalculations : AnnualPoolCalculations() {
         val annualMonthRefByCat = mutableMapOf<Long, Long>()
         val annualMonthIncByCat = mutableMapOf<Long, Long>()
         val annualMonthCats = mutableSetOf<Long>()
-        val refundShares = buildRefundShares(transactions)
+        val refundShares = BookingImpactCalculations.buildRefundShares(transactions)
         for (tx in transactions) {
             if (tx.isHidden) continue
             if (tx.fixedItemId != null) continue
@@ -110,22 +111,22 @@ sealed class OverviewCalculations : AnnualPoolCalculations() {
             if (catId !in annualCatIds) continue
             when (tx.type) {
                 TransactionType.EXPENSE -> {
-                    val impact = expenseImpactForMonth(tx, selectedYearMonth, frontedByExp[tx.id] ?: 0L)
+                    val impact = BookingImpactCalculations.expenseImpactForMonth(tx, selectedYearMonth, frontedByExp[tx.id] ?: 0L)
                     if (impact > 0L) {
                         annualMonthCats.add(catId)
                         annualMonthExpByCat[catId] = (annualMonthExpByCat[catId] ?: 0L) + impact
                     }
                 }
                 TransactionType.REFUND -> {
-                    val impact = refundImpactForMonth(tx, selectedYearMonth, refundShareOf(tx, refundShares))
+                    val impact = BookingImpactCalculations.refundImpactForMonth(tx, selectedYearMonth, BookingImpactCalculations.refundShareOf(tx, refundShares))
                     if (impact > 0L) {
                         annualMonthCats.add(catId)
                         annualMonthRefByCat[catId] = (annualMonthRefByCat[catId] ?: 0L) + impact
                     }
                 }
                 TransactionType.INCOME -> {
-                    val ownInc = incomeImpactForMonth(tx, selectedYearMonth, repaidByInc[tx.id] ?: 0L)
-                    if (!isAssignedToSavingsGoal(tx) && ownInc > 0L) {
+                    val ownInc = BookingImpactCalculations.incomeImpactForMonth(tx, selectedYearMonth, repaidByInc[tx.id] ?: 0L)
+                    if (!BookingImpactCalculations.isAssignedToSavingsGoal(tx) && ownInc > 0L) {
                         annualMonthCats.add(catId)
                         annualMonthIncByCat[catId] = (annualMonthIncByCat[catId] ?: 0L) + ownInc
                     }
@@ -282,10 +283,10 @@ sealed class OverviewCalculations : AnnualPoolCalculations() {
         fun signed(item: FixedItemEntity): Long =
             if (item.type == FixedItemType.INCOME) item.monthlyEquivalentCents() else -item.monthlyEquivalentCents()
         return if (today < start) {
-            -fixedItems.filter { isFixedItemActiveInMonth(it, todayYm) && it.dayOfMonth >= start }.sumOf(::signed)
+            -fixedItems.filter { FixedItemCalculations.isFixedItemActiveInMonth(it, todayYm) && it.dayOfMonth >= start }.sumOf(::signed)
         } else {
             val nextYm = DateUtils.addMonths(todayYm, 1)
-            fixedItems.filter { isFixedItemActiveInMonth(it, nextYm) && it.dayOfMonth < start }.sumOf(::signed)
+            fixedItems.filter { FixedItemCalculations.isFixedItemActiveInMonth(it, nextYm) && it.dayOfMonth < start }.sumOf(::signed)
         }
     }
 }

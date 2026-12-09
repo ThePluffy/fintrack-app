@@ -3,7 +3,7 @@ package com.example.viewmodel
 import com.example.bank.BankSyncManager
 import com.example.bank.SyncTrigger
 import com.example.data.model.BalanceAnchorSource
-import com.example.domain.FinanceCalculator
+import com.example.domain.AccountBalanceCalculations
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -45,7 +45,7 @@ interface BalanceTakeoverActions : ViewModelCore, TransferActions, BankConnectio
         val accounts = repository.getAccountsOnce().sortedBy { it.sortOrder }
         val transactions = repository.getAllTransactionsOnce()
         val today = _todayDateKey.value
-        val balances = FinanceCalculator.computeAccountBalances(accounts, transactions, today).associateBy { it.account.id }
+        val balances = AccountBalanceCalculations.computeAccountBalances(accounts, transactions, today).associateBy { it.account.id }
         val linked = bankStore.load().connections.flatMap { it.accounts }
         return accounts.map { acc ->
             val bank = linked.firstOrNull { it.localAccountId == acc.id && it.balanceCents != null }
@@ -59,7 +59,7 @@ interface BalanceTakeoverActions : ViewModelCore, TransferActions, BankConnectio
             if (cents == null) {
                 BalanceTakeoverRow(account = acc, appBalanceCents = appBalance, source = "")
             } else {
-                val since = FinanceCalculator.bookingsSinceAnchor(acc.id, dateKey, millis, source, transactions, today)
+                val since = AccountBalanceCalculations.bookingsSinceAnchor(acc.id, dateKey, millis, source, transactions, today)
                 BalanceTakeoverRow(
                     account = acc,
                     appBalanceCents = appBalance,

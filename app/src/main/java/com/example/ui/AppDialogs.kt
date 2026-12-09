@@ -15,8 +15,8 @@ import com.example.data.model.InsuranceCheckEntity
 import com.example.data.model.InsuranceStatus
 import com.example.data.model.SavingsGoalEntity
 import com.example.data.model.TransactionEntity
+import com.example.domain.BudgetCalculations
 import com.example.domain.CashDepositMatcher
-import com.example.domain.FinanceCalculator
 import com.example.domain.IouMatcher
 import com.example.domain.OpenIouItem
 import com.example.ui.sheets.AccountEditDialog
@@ -31,9 +31,9 @@ import com.example.ui.sheets.IouSplitDialog
 import com.example.ui.sheets.MonthEndSavingsDialog
 import com.example.ui.sheets.SavingsGoalEditDialog
 import com.example.ui.sheets.TransactionEditDialog
-import com.example.viewmodel.FinanzKompassViewModel
 import com.example.viewmodel.AiAuxiliaryState
 import com.example.viewmodel.FinanzKompassUiState
+import com.example.viewmodel.FinanzKompassViewModel
 
 /**
  * Booking form for a new or an edited booking (also prefilled from a receipt scan or as refund of an expense).
@@ -217,7 +217,7 @@ internal fun BudgetDialogs(
         } else null
         val targetBudgetForAllocations = editingBudget ?: existingForSuggestion
         val activeBudgetAllocations = targetBudgetForAllocations?.let { b ->
-            state.budgetAllocations.filter { FinanceCalculator.allocationAppliesTo(it, b, state.selectedYearMonth) }
+            state.budgetAllocations.filter { BudgetCalculations.allocationAppliesTo(it, b, state.selectedYearMonth) }
         }.orEmpty()
         BudgetEditDialog(
             existing = editingBudget,

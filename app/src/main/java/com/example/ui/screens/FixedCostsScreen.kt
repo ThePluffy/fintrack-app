@@ -41,7 +41,8 @@ import com.example.data.model.FixedItemType
 import com.example.domain.BarSegment
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
+import com.example.domain.FixedItemCalculations
+import com.example.domain.MonthlyTotalCalculations
 import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.FinanceCard
 import com.example.ui.components.MonthSelectorBar
@@ -71,16 +72,16 @@ fun FixedCostsScreen(
     val activeYm = state.selectedYearMonth
     val allTxWithHidden = state.allTransactions + state.hiddenTransactions
     val monthlyIncome = state.fixedIncomeItems
-        .filter { FinanceCalculator.isFixedItemActiveInMonth(it, activeYm) }
+        .filter { FixedItemCalculations.isFixedItemActiveInMonth(it, activeYm) }
         .sumOf { it.monthlyEquivalentCents() }
     val monthlyExpense = state.fixedExpenseItems
-        .filter { FinanceCalculator.isFixedItemActiveInMonth(it, activeYm) }
+        .filter { FixedItemCalculations.isFixedItemActiveInMonth(it, activeYm) }
         .sumOf { it.monthlyEquivalentCents() }
     // Real payments can differ from the plan (e.g. an expensive inspection or bonus salary) – this is what Overview counts
-    val actualIncome = FinanceCalculator.computeMonthlyFixedIncomeCents(
+    val actualIncome = MonthlyTotalCalculations.computeMonthlyFixedIncomeCents(
         activeYm, state.fixedIncomeItems, allTxWithHidden
     )
-    val actualExpense = FinanceCalculator.computeMonthlyFixedExpensesCents(
+    val actualExpense = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents(
         activeYm, state.fixedExpenseItems, allTxWithHidden
     )
     val monthlyFree = (monthlyIncome - monthlyExpense).coerceAtLeast(0L)
@@ -337,7 +338,7 @@ private fun FixedItemCard(
                         append(" · ab ${DateUtils.formatYearMonthForInput(item.startYearMonth)}")
                     }
                     if (item.contractEndDate.isNotBlank()) {
-                        val endYm = FinanceCalculator.contractEndYearMonth(item)
+                        val endYm = FixedItemCalculations.contractEndYearMonth(item)
                         if (endYm != null && endYm < activeYm && item.isContract && !item.isCancelled) {
                             append(" · Laufzeit ${item.contractEndDate} vorbei, läuft ohne Kündigung weiter")
                         } else if (endYm != null && endYm < activeYm) {

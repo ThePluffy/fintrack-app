@@ -12,10 +12,15 @@ import com.example.data.model.FixedItemType
 import com.example.data.model.IncomeAllocationScope
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
+import com.example.domain.AccountBalanceCalculations
+import com.example.domain.AnnualPoolCalculations
+import com.example.domain.BookingImpactCalculations
+import com.example.domain.BudgetCalculations
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
 import com.example.domain.IndividualTariff
+import com.example.domain.OverviewCalculations
 import com.example.domain.OwnTransferMatcher
+import com.example.domain.TrendAndForecastCalculations
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -72,12 +77,12 @@ class AuditFixesDTest {
         val outgoing = tx(2, savings.id, 20261203, 100_00, TransactionType.TRANSFER, createdAt = 110_000, transferAccountId = giro.id)
         val all = listOf(incoming, outgoing)
 
-        val balances = FinanceCalculator.computeAccountBalances(listOf(savings, giro), all, 20261210)
+        val balances = AccountBalanceCalculations.computeAccountBalances(listOf(savings, giro), all, 20261210)
             .associate { it.account.id to it.balanceCents }
         assertEquals(1_000_00L, balances[giro.id])
         assertEquals(400_00L, balances[savings.id])
 
-        val since = FinanceCalculator.bookingsSinceAnchor(giro.id, 20261205, 100_000, BalanceAnchorSource.CSV, all, 20261210)
+        val since = AccountBalanceCalculations.bookingsSinceAnchor(giro.id, 20261205, 100_000, BalanceAnchorSource.CSV, all, 20261210)
         assertEquals(0, since.count)
         assertEquals(0L, since.sumCents)
     }
@@ -93,11 +98,11 @@ class AuditFixesDTest {
         val payout = tx(1, broker.id, 20261206, 100_00, TransactionType.TRANSFER, createdAt = 90_000, transferAccountId = giro.id)
         val credit = tx(2, giro.id, 20261207, 100_00, TransactionType.TRANSFER, createdAt = 120_000)
         fun giroBalance(txs: List<TransactionEntity>) =
-            FinanceCalculator.computeAccountBalances(listOf(giro, broker), txs, 20261210).first { it.account.id == giro.id }.balanceCents
+            AccountBalanceCalculations.computeAccountBalances(listOf(giro, broker), txs, 20261210).first { it.account.id == giro.id }.balanceCents
 
         assertEquals("credit not there yet: old rule", 1_000_00L, giroBalance(listOf(payout)))
         assertEquals(1_100_00L, giroBalance(listOf(payout, credit)))
-        val since = FinanceCalculator.bookingsSinceAnchor(giro.id, 20261206, 100_000, BalanceAnchorSource.MANUAL, listOf(payout, credit), 20261210)
+        val since = AccountBalanceCalculations.bookingsSinceAnchor(giro.id, 20261206, 100_000, BalanceAnchorSource.MANUAL, listOf(payout, credit), 20261210)
         assertEquals(1, since.count)
         assertEquals(100_00L, since.sumCents)
     }
@@ -113,7 +118,7 @@ class AuditFixesDTest {
         val inNew = tx(2, giro.id, 20261206, 50_00, TransactionType.TRANSFER, createdAt = 130_000)
         val outOld = tx(3, savings.id, 20261203, 50_00, TransactionType.TRANSFER, createdAt = 110_000, transferAccountId = giro.id)
         val outNew = tx(4, savings.id, 20261206, 50_00, TransactionType.TRANSFER, createdAt = 120_000, transferAccountId = giro.id)
-        val balance = FinanceCalculator.computeAccountBalances(listOf(savings, giro), listOf(inOld, inNew, outOld, outNew), 20261210)
+        val balance = AccountBalanceCalculations.computeAccountBalances(listOf(savings, giro), listOf(inOld, inNew, outOld, outNew), 20261210)
             .first { it.account.id == giro.id }.balanceCents
         assertEquals(1_050_00L, balance)
     }
@@ -129,9 +134,9 @@ class AuditFixesDTest {
         val sold = tx(2, 1, 20260312, 100_00, TransactionType.INCOME, categoryId = 5)
         fun check(scope: String, expectedNetSpent: Long, expectedPoolIncome: Long) {
             val txs = listOf(bought, sold.copy(incomeAllocationScope = scope))
-            val progress = FinanceCalculator.computeBudgetProgressList(listOf(budget), listOf(electronics), txs, emptyList(), "2026-03").single()
+            val progress = BudgetCalculations.computeBudgetProgressList(listOf(budget), listOf(electronics), txs, emptyList(), "2026-03").single()
             assertEquals(scope, expectedNetSpent, progress.netSpentCents)
-            val pool = FinanceCalculator.computeAnnualPoolBreakdown(
+            val pool = AnnualPoolCalculations.computeAnnualPoolBreakdown(
                 2026, listOf(salary), txs, emptyList(), emptyList(), listOf(electronics), listOf(budget), "2026-03"
             )
             assertEquals(scope, expectedPoolIncome, pool.annualScopedIncomeCents)
@@ -155,22 +160,22 @@ class AuditFixesDTest {
             Triple(500_00L, ExpenseAllocationMode.ANNUAL_SPREAD, 12)
         )) {
             val expense = spread(cents, mode, count)
-            assertEquals("$cents/$count", cents, months.sumOf { FinanceCalculator.expenseImpactForMonth(expense, it) })
-            assertEquals("$cents/$count", FinanceCalculator.expenseImpactForYear(expense, 2026), months.sumOf { FinanceCalculator.expenseImpactForMonth(expense, it) })
+            assertEquals("$cents/$count", cents, months.sumOf { BookingImpactCalculations.expenseImpactForMonth(expense, it) })
+            assertEquals("$cents/$count", BookingImpactCalculations.expenseImpactForYear(expense, 2026), months.sumOf { BookingImpactCalculations.expenseImpactForMonth(expense, it) })
         }
         // 33,34 + 33,33 + 33,33: never more than a cent apart
         val third = spread(100_00, ExpenseAllocationMode.CUSTOM_RANGE, 3)
-        assertEquals(listOf(33_34L, 33_33L, 33_33L), months.take(3).map { FinanceCalculator.expenseImpactForMonth(third, it) })
+        assertEquals(listOf(33_34L, 33_33L, 33_33L), months.take(3).map { BookingImpactCalculations.expenseImpactForMonth(third, it) })
 
         val acrossYears = spread(500_00, ExpenseAllocationMode.ANNUAL_SPREAD, 12, start = "2026-11")
-        assertEquals(500_00L, FinanceCalculator.expenseImpactForYear(acrossYears, 2026) + FinanceCalculator.expenseImpactForYear(acrossYears, 2027))
+        assertEquals(500_00L, BookingImpactCalculations.expenseImpactForYear(acrossYears, 2026) + BookingImpactCalculations.expenseImpactForYear(acrossYears, 2027))
 
         val backPay = spread(100_00, ExpenseAllocationMode.CUSTOM_RANGE, 3, type = TransactionType.INCOME)
-        assertEquals(100_00L, months.sumOf { FinanceCalculator.incomeImpactForMonth(backPay, it) })
+        assertEquals(100_00L, months.sumOf { BookingImpactCalculations.incomeImpactForMonth(backPay, it) })
 
         val refund = tx(2, 1, 20260120, 10_00, TransactionType.REFUND)
-        val share = FinanceCalculator.RefundShare(10_00, 0, spread(100_00, ExpenseAllocationMode.CUSTOM_RANGE, 6))
-        assertEquals(10_00L, months.sumOf { FinanceCalculator.refundImpactForMonth(refund, it, share) })
+        val share = BookingImpactCalculations.RefundShare(10_00, 0, spread(100_00, ExpenseAllocationMode.CUSTOM_RANGE, 6))
+        assertEquals(10_00L, months.sumOf { BookingImpactCalculations.refundImpactForMonth(refund, it, share) })
     }
 
     // --- N2: daily amount of a future month ---
@@ -178,13 +183,13 @@ class AuditFixesDTest {
     @Test
     fun `daily amount of a future month divides by its days`() {
         val salary = FixedItemEntity(id = 1, title = "Gehalt", type = FixedItemType.INCOME, amountCents = 3_200_00)
-        val january = FinanceCalculator.computeOverviewSummary(
+        val january = OverviewCalculations.computeOverviewSummary(
             "2027-01", 1, listOf(salary), emptyList(), emptyList(), emptyList(), emptyList(), todayDateKey = 20261207
         )
         assertEquals(31, january.remainingDays)
         assertEquals(10_323L, january.dailyAvailableCents) // 3.200 € / 31
         // The current month still counts today
-        val december = FinanceCalculator.computeOverviewSummary(
+        val december = OverviewCalculations.computeOverviewSummary(
             "2026-12", 1, listOf(salary), emptyList(), emptyList(), emptyList(), emptyList(), todayDateKey = 20261207
         )
         assertEquals(24, december.remainingDays)
@@ -246,7 +251,7 @@ class AuditFixesDTest {
         val budget = BudgetEntity(id = 1, name = "Lebensmittel", categoryId = 5, limitCents = 200_00)
         val alloc = BudgetAllocationEntity(id = 1, year = 2026, targetYearMonth = "", budgetId = 1, amountCents = 100_00, createdAt = millisOf(2026, 3, 15))
         fun limit(ym: String, a: BudgetAllocationEntity = alloc) =
-            FinanceCalculator.computeBudgetProgressList(listOf(budget), listOf(food), emptyList(), listOf(a), ym).single().effectiveLimitCents
+            BudgetCalculations.computeBudgetProgressList(listOf(budget), listOf(food), emptyList(), listOf(a), ym).single().effectiveLimitCents
 
         assertEquals(300_00L, limit("2026-03"))
         assertEquals(200_00L, limit("2026-04"))
@@ -256,13 +261,13 @@ class AuditFixesDTest {
         assertEquals(200_00L, limit("2026-03", madeLastYear))
         // Explicit target month and annual budgets as before
         assertEquals(300_00L, limit("2026-06", alloc.copy(targetYearMonth = "2026-06")))
-        assertTrue(FinanceCalculator.allocationAppliesTo(alloc, budget.copy(period = BudgetPeriod.ANNUAL), "2026-09"))
+        assertTrue(BudgetCalculations.allocationAppliesTo(alloc, budget.copy(period = BudgetPeriod.ANNUAL), "2026-09"))
 
-        val overview = FinanceCalculator.computeOverviewSummary("2026-04", 1, emptyList(), listOf(budget), listOf(food), emptyList(), listOf(alloc), 20260410)
-        val planned = FinanceCalculator.computePlannedFreeMoneySummary("2026-04", emptyList(), overview, listOf(budget), listOf(alloc))
+        val overview = OverviewCalculations.computeOverviewSummary("2026-04", 1, emptyList(), listOf(budget), listOf(food), emptyList(), listOf(alloc), 20260410)
+        val planned = OverviewCalculations.computePlannedFreeMoneySummary("2026-04", emptyList(), overview, listOf(budget), listOf(alloc))
         assertEquals(0L, planned.extraAllocatedMonthlyCents)
-        val march = FinanceCalculator.computeNextMonthForecast("2026-02", emptyList(), listOf(budget), allocations = listOf(alloc))
-        val april = FinanceCalculator.computeNextMonthForecast("2026-03", emptyList(), listOf(budget), allocations = listOf(alloc))
+        val march = TrendAndForecastCalculations.computeNextMonthForecast("2026-02", emptyList(), listOf(budget), allocations = listOf(alloc))
+        val april = TrendAndForecastCalculations.computeNextMonthForecast("2026-03", emptyList(), listOf(budget), allocations = listOf(alloc))
         assertEquals(300_00L, march.expectedBudgetsCents)
         assertEquals(200_00L, april.expectedBudgetsCents)
     }

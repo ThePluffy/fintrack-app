@@ -14,11 +14,16 @@ import kotlin.math.min
 
 /**
  * Totals of one month: fixed income and fixed costs per Fixposten (real bookings replace the plan) and the net
- * variable income/expense per category. Layer 5 of [FinanceCalculator].
+ * variable income/expense per category. Uses [BookingImpactCalculations], [FixedItemCalculations] and
+ * [IouAndLinkedCostCalculations].
  */
-sealed class MonthlyTotalCalculations : AccountBalanceCalculations() {
+object MonthlyTotalCalculations {
 
-    protected data class CategoryPeriodNet(
+    /**
+     * Net amounts of one category over a period (month or year): refunds offset the expenses first, then variable
+     * income of the same category offsets what is left (not for bookings without category).
+     */
+    internal data class CategoryPeriodNet(
         val categoryId: Long?,
         val grossExpenseCents: Long,
         val refundCents: Long,
@@ -37,7 +42,7 @@ sealed class MonthlyTotalCalculations : AccountBalanceCalculations() {
      * Categories whose variable bookings belong to the annual pool rather than the monthly budget
      * (either marked as ANNUAL on the category itself or linked to an ANNUAL budget without a MONTHLY budget).
      */
-    protected fun annualScopedCategoryIds(
+    internal fun annualScopedCategoryIds(
         categories: List<CategoryEntity>,
         budgets: List<BudgetEntity> = emptyList()
     ): Set<Long> {
@@ -62,7 +67,7 @@ sealed class MonthlyTotalCalculations : AccountBalanceCalculations() {
      * each other (e.g. +50 EUR sale and -5.49 EUR shipping -> +44.51 EUR net income, 0 EUR expense)
      * without double counting.
      */
-    protected fun computeMonthlyVariableCategoryNets(
+    internal fun computeMonthlyVariableCategoryNets(
         yearMonth: String,
         transactions: List<TransactionEntity>,
         categories: List<CategoryEntity>,
@@ -70,12 +75,12 @@ sealed class MonthlyTotalCalculations : AccountBalanceCalculations() {
         iouShares: List<IouShareEntity> = emptyList()
     ): Map<Long?, CategoryPeriodNet> {
         val annualCatIds = annualScopedCategoryIds(categories, budgets)
-        val (frontedByExp, repaidByInc) = buildExclusionMaps(iouShares, transactions)
+        val (frontedByExp, repaidByInc) = IouAndLinkedCostCalculations.buildExclusionMaps(iouShares, transactions)
         val expByCat = mutableMapOf<Long?, Long>()
         val refByCat = mutableMapOf<Long?, Long>()
         val incByCat = mutableMapOf<Long?, Long>()
         val keys = mutableSetOf<Long?>()
-        val refundShares = buildRefundShares(transactions)
+        val refundShares = BookingImpactCalculations.buildRefundShares(transactions)
 
         for (tx in transactions) {
             if (tx.isHidden) continue
@@ -84,7 +89,8 @@ sealed class MonthlyTotalCalculations : AccountBalanceCalculations() {
             if (tx.type == TransactionType.REFUND) {
                 // What was refunded beyond the linked expense is plain variable income of the month –
                 // kept without category so it isn't netted against the category's expenses again
-                val excess = refundExcessForMonth(tx, yearMonth, refundShareOf(tx, refundShares))
+                val share = BookingImpactCalculations.refundShareOf(tx, refundShares)
+                val excess = BookingImpactCalculations.refundExcessForMonth(tx, yearMonth, share)
                 if (excess > 0L) {
                     keys.add(null)
                     incByCat[null] = (incByCat[null] ?: 0L) + excess
@@ -94,23 +100,24 @@ sealed class MonthlyTotalCalculations : AccountBalanceCalculations() {
 
             when (tx.type) {
                 TransactionType.EXPENSE -> {
-                    val impact = expenseImpactForMonth(tx, yearMonth, frontedByExp[tx.id] ?: 0L)
+                    val impact = BookingImpactCalculations.expenseImpactForMonth(tx, yearMonth, frontedByExp[tx.id] ?: 0L)
                     if (impact > 0L) {
                         keys.add(catId)
                         expByCat[catId] = (expByCat[catId] ?: 0L) + impact
                     }
                 }
                 TransactionType.REFUND -> {
-                    val impact = refundImpactForMonth(tx, yearMonth, refundShareOf(tx, refundShares))
+                    val share = BookingImpactCalculations.refundShareOf(tx, refundShares)
+                    val impact = BookingImpactCalculations.refundImpactForMonth(tx, yearMonth, share)
                     if (impact > 0L) {
                         keys.add(catId)
                         refByCat[catId] = (refByCat[catId] ?: 0L) + impact
                     }
                 }
                 TransactionType.INCOME -> {
-                    val ownInc = incomeImpactForMonth(tx, yearMonth, repaidByInc[tx.id] ?: 0L)
+                    val ownInc = BookingImpactCalculations.incomeImpactForMonth(tx, yearMonth, repaidByInc[tx.id] ?: 0L)
                     if (tx.incomeAllocationScope != IncomeAllocationScope.ANNUAL &&
-                        !isAssignedToSavingsGoal(tx) &&
+                        !BookingImpactCalculations.isAssignedToSavingsGoal(tx) &&
                         ownInc > 0L
                     ) {
                         keys.add(catId)
@@ -150,7 +157,9 @@ sealed class MonthlyTotalCalculations : AccountBalanceCalculations() {
         fixedItems: List<FixedItemEntity>,
         transactions: List<TransactionEntity>
     ): Long {
-        val activeFixedIncomes = fixedItems.filter { it.type == FixedItemType.INCOME && isFixedItemActiveInMonth(it, yearMonth) }
+        val activeFixedIncomes = fixedItems.filter {
+            it.type == FixedItemType.INCOME && FixedItemCalculations.isFixedItemActiveInMonth(it, yearMonth)
+        }
         val activeIds = activeFixedIncomes.map { it.id }.toSet()
 
         val linkedIncomes = transactions.filter {
@@ -164,9 +173,11 @@ sealed class MonthlyTotalCalculations : AccountBalanceCalculations() {
             val monthsCovered = BillingInterval.monthsCovered(fixed.interval)
             val (autoTxs, realTxs) = linkedByFixedId[fixed.id].orEmpty().partition { it.isAutoGeneratedFixed }
             // A back payment spread over several months is the real payment of each of those months
-            val (spreadTxs, regularTxs) = realTxs.partition { incomeSpread(it) != null }
-            val spreadInMonth = spreadTxs.sumOf { incomeImpactForMonth(it, yearMonth) }
-            val hasSpreadInMonth = spreadTxs.any { tx -> incomeSpread(tx)?.let { yearMonth in spreadMonths(it) } == true }
+            val (spreadTxs, regularTxs) = realTxs.partition { BookingImpactCalculations.incomeSpread(it) != null }
+            val spreadInMonth = spreadTxs.sumOf { BookingImpactCalculations.incomeImpactForMonth(it, yearMonth) }
+            val hasSpreadInMonth = spreadTxs.any { tx ->
+                BookingImpactCalculations.incomeSpread(tx)?.let { yearMonth in BookingImpactCalculations.spreadMonths(it) } == true
+            }
             val coveringTxs = regularTxs.filter { DateUtils.monthsBetween(it.yearMonth, yearMonth) in 0 until monthsCovered }
             val autoInMonth = autoTxs.filter { it.yearMonth == yearMonth }
             resolvedFixedIncome += when {
@@ -179,7 +190,7 @@ sealed class MonthlyTotalCalculations : AccountBalanceCalculations() {
         }
         val orphanRealLinkedIncome = linkedIncomes
             .filter { !it.isAutoGeneratedFixed && it.fixedItemId !in activeIds }
-            .sumOf { incomeImpactForMonth(it, yearMonth) }
+            .sumOf { BookingImpactCalculations.incomeImpactForMonth(it, yearMonth) }
 
         return resolvedFixedIncome + orphanRealLinkedIncome
     }
@@ -219,13 +230,15 @@ sealed class MonthlyTotalCalculations : AccountBalanceCalculations() {
         fixedItems: List<FixedItemEntity>,
         transactions: List<TransactionEntity>
     ): Map<Long?, Long> {
-        val activeFixedExpenses = fixedItems.filter { it.type == FixedItemType.EXPENSE && isFixedItemActiveInMonth(it, yearMonth) }
+        val activeFixedExpenses = fixedItems.filter {
+            it.type == FixedItemType.EXPENSE && FixedItemCalculations.isFixedItemActiveInMonth(it, yearMonth)
+        }
         val activeIds = activeFixedExpenses.map { it.id }.toSet()
 
         val linkedExpensesWithImpact = transactions
             .filter { !it.isHidden && it.type == TransactionType.EXPENSE && it.fixedItemId != null }
             .mapNotNull { tx ->
-                val impact = expenseImpactForMonth(tx, yearMonth)
+                val impact = BookingImpactCalculations.expenseImpactForMonth(tx, yearMonth)
                 if (impact > 0L) tx to impact else null
             }
         val linkedByFixedId = linkedExpensesWithImpact.groupBy { it.first.fixedItemId!! }

@@ -3,21 +3,30 @@ package com.example.domain
 import com.example.data.model.IouShareEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
-import com.example.domain.FinanceCalculator.LinkedCostMaps
 import kotlin.math.min
 
 /**
  * Money in a booking that is not the user's own: shares fronted for others (IOUs) and costs paid out of an
- * income ("Versand für Verkauf"). Bottom layer of [FinanceCalculator], see there for how the layers fit together.
+ * income ("Versand für Verkauf"). Uses no other calculation object.
  */
-sealed class IouAndLinkedCostCalculations {
+object IouAndLinkedCostCalculations {
+
+    /**
+     * Costs linked to an income ("Versand für Verkauf", [TransactionEntity.costOfIncomeTxId]):
+     * - [coveredByExpense]: cents of each cost expense paid out of its income (no longer own spending)
+     * - [costByIncome]: cents deducted from each income, which then counts net (also towards its savings goal)
+     */
+    data class LinkedCostMaps(
+        val coveredByExpense: Map<Long, Long>,
+        val costByIncome: Map<Long, Long>
+    )
 
     /**
      * Builds lookup maps for fronted IOU shares:
      * - first: total fronted cents per expenseTransactionId (always excluded from own expenses/budgets)
      * - second: total repaid cents per incoming settledByTransactionId (excluded from own income)
      */
-    fun buildIouShareMaps(iouShares: List<IouShareEntity>): Pair<Map<Long, Long>, Map<Long, Long>> {
+    private fun buildIouShareMaps(iouShares: List<IouShareEntity>): Pair<Map<Long, Long>, Map<Long, Long>> {
         if (iouShares.isEmpty()) return emptyMap<Long, Long>() to emptyMap()
         val frontedByExp = mutableMapOf<Long, Long>()
         val repaidByInc = mutableMapOf<Long, Long>()
@@ -33,7 +42,7 @@ sealed class IouAndLinkedCostCalculations {
     }
 
     /** Whether [tx] can carry costs: a visible variable income. */
-    fun canCarryCosts(tx: TransactionEntity): Boolean =
+    private fun canCarryCosts(tx: TransactionEntity): Boolean =
         !tx.isHidden && tx.type == TransactionType.INCOME && tx.fixedItemId == null
 
     /** Whether [tx] can be linked as a cost of an income: a visible variable expense. */

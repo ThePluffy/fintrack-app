@@ -15,10 +15,10 @@ import com.example.data.model.TransactionType
 import com.example.data.model.isTransferCounterpart
 import com.example.data.repository.FinanceRepository
 import com.example.data.repository.ImportCommitter
+import com.example.domain.AccountBalanceCalculations
 import com.example.domain.BackupSerializer
 import com.example.domain.CsvBankImporter
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
 import com.example.domain.FullBackupPayload
 import com.example.domain.PayPalTransferMatcher
 import kotlinx.coroutines.runBlocking
@@ -239,7 +239,7 @@ class BalanceAnchorTest {
         val all = listOf(topUpBank, topUpPaypal, payoutPaypal, payoutBank, friend)
         val accounts = listOf(bank, paypal)
 
-        val before = FinanceCalculator.computeAccountBalances(accounts, all, 20261210).associate { it.account.id to it.balanceCents }
+        val before = AccountBalanceCalculations.computeAccountBalances(accounts, all, 20261210).associate { it.account.id to it.balanceCents }
         assertEquals("top-up counted twice before", 1_000 + 1_000 + 2_100 - 2_504L, before[paypal.id])
 
         val movements = PayPalTransferMatcher.findBankMovements(accounts, all)
@@ -253,7 +253,7 @@ class BalanceAnchorTest {
         assertTrue(after.single { it.id == 2L }.isTransferCounterpart)
         assertTrue(after.single { it.id == 4L }.isTransferCounterpart)
 
-        val balances = FinanceCalculator.computeAccountBalances(accounts, after, 20261210).associate { it.account.id to it.balanceCents }
+        val balances = AccountBalanceCalculations.computeAccountBalances(accounts, after, 20261210).associate { it.account.id to it.balanceCents }
         assertEquals(1_000 + 2_100 - 2_504L, balances[paypal.id])
         assertEquals(-1_000 + 2_504L, balances[bank.id])
         assertTrue("nothing left to match", PayPalTransferMatcher.findBankMovements(accounts, after).isEmpty())
@@ -278,10 +278,10 @@ class BalanceAnchorTest {
         val incomingKnownBefore = tx(5, bank, 20261207, 11_00, type = TransactionType.TRANSFER, transferAccountId = tr.id, createdAt = 2_000)
         val all = listOf(old, pushSameDayLater, oldImportedLater, incomingTransfer, incomingKnownBefore)
 
-        val balance = FinanceCalculator.computeAccountBalances(listOf(account, bank), all, 20261210).first { it.account.id == tr.id }
+        val balance = AccountBalanceCalculations.computeAccountBalances(listOf(account, bank), all, 20261210).first { it.account.id == tr.id }
         assertEquals(100_00 - 3_00 + 20_00L, balance.balanceCents)
 
-        val since = FinanceCalculator.bookingsSinceAnchor(tr.id, 20261206, anchorMillis, BalanceAnchorSource.MANUAL, all, 20261210)
+        val since = AccountBalanceCalculations.bookingsSinceAnchor(tr.id, 20261206, anchorMillis, BalanceAnchorSource.MANUAL, all, 20261210)
         assertEquals(2, since.count)
         assertEquals(-3_00 + 20_00L, since.sumCents)
     }
@@ -298,7 +298,7 @@ class BalanceAnchorTest {
         val bookedWithFutureDate = tx(1, bank, 20261207, 25_12, type = TransactionType.TRANSFER, transferAccountId = paypal.id, createdAt = 90_000)
         val beforeRead = tx(2, bank, 20261203, 10_00, createdAt = 95_000)
         val afterRead = tx(3, bank, 20261206, 4_00, createdAt = 110_000)
-        val balance = FinanceCalculator.computeAccountBalances(
+        val balance = AccountBalanceCalculations.computeAccountBalances(
             listOf(account, paypal), listOf(bookedWithFutureDate, beforeRead, afterRead), 20261206
         ).single { it.account.id == bank.id }
         assertEquals(707_21L - 4_00L, balance.balanceCents)
@@ -314,7 +314,7 @@ class BalanceAnchorTest {
         )
         val inStatement = tx(1, paypal, 20261205, 4_00, createdAt = 90_000)
         val afterStatement = tx(2, paypal, 20261206, 2_50, createdAt = 95_000)
-        val balance = FinanceCalculator.computeAccountBalances(listOf(account), listOf(inStatement, afterStatement), 20261210).single()
+        val balance = AccountBalanceCalculations.computeAccountBalances(listOf(account), listOf(inStatement, afterStatement), 20261210).single()
         assertEquals(-2_50L, balance.balanceCents)
     }
 
@@ -408,7 +408,7 @@ class BalanceAnchorTest {
     fun `typed balance in the account dialog formula stays independent of later imports`() {
         val account = bank.copy(balanceAnchorCents = 500_00, balanceAnchorDateKey = 20261206, balanceAnchorMillis = 10_000L, balanceAnchorSource = BalanceAnchorSource.MANUAL)
         val backfilled = tx(1, bank, 20260115, 80_00, createdAt = 20_000L)
-        val balance = FinanceCalculator.computeAccountBalances(listOf(account), listOf(backfilled), 20261210).single()
+        val balance = AccountBalanceCalculations.computeAccountBalances(listOf(account), listOf(backfilled), 20261210).single()
         assertEquals(500_00L, balance.balanceCents)
         assertNotNull(account.balanceAnchorCents)
     }

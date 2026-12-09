@@ -229,9 +229,9 @@ object CashDepositMatcher {
 
         val accountById = accounts.associateBy { it.id }
         val visibleTransactions = transactions.filter { !it.isHidden }
-        val coverageKeys = FinanceCalculator.realFixedCoverageKeys(visibleTransactions)
+        val coverageKeys = FixedItemCalculations.realFixedCoverageKeys(visibleTransactions)
         val balanceTransactions = visibleTransactions.filter {
-            !it.isProratedFixedShare && !FinanceCalculator.isSupersededAutoPlaceholder(it, coverageKeys)
+            !it.isProratedFixedShare && !FixedItemCalculations.isSupersededAutoPlaceholder(it, coverageKeys)
         }
 
         val candidates = visibleTransactions

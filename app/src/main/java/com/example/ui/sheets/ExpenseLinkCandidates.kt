@@ -8,8 +8,8 @@ import com.example.data.model.ExpenseAllocationMode
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
 import com.example.domain.ImportPreviewItem
+import com.example.domain.IouAndLinkedCostCalculations
 import kotlin.math.abs
 
 /**
@@ -173,7 +173,7 @@ fun buildIncomeCostCandidates(
 ): List<ExpenseLinkCandidate> {
     val eligible = existingTransactions
         .filter {
-            FinanceCalculator.canBeIncomeCost(it) &&
+            IouAndLinkedCostCalculations.canBeIncomeCost(it) &&
                 it.id !in linkedIds &&
                 (it.costOfIncomeTxId == null || it.costOfIncomeTxId == incomeTxId) &&
                 it.amountCents <= remainingCents

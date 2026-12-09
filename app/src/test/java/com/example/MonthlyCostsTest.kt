@@ -14,9 +14,11 @@ import com.example.data.model.TransactionType
 import com.example.data.model.autoFixedPurpose
 import com.example.domain.BackupSerializer
 import com.example.domain.CsvBankImporter
-import com.example.domain.FinanceCalculator
 import com.example.domain.FullBackupPayload
+import com.example.domain.MonthlyTotalCalculations
+import com.example.domain.OverviewCalculations
 import com.example.domain.PayPalTransferMatcher
+import com.example.domain.TrendAndForecastCalculations
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -52,23 +54,23 @@ class MonthlyCostsTest {
     )
 
     private fun overview(ym: String, items: List<FixedItemEntity>, txs: List<TransactionEntity>) =
-        FinanceCalculator.computeOverviewSummary(ym, 1, items, emptyList(), listOf(mobility), txs, emptyList())
+        OverviewCalculations.computeOverviewSummary(ym, 1, items, emptyList(), listOf(mobility), txs, emptyList())
 
     // --- Forecast ---
 
     @Test
     fun `forecast uses the known payment like the overview of that month will`() {
         val items = listOf(inspection, phone)
-        val forecast = FinanceCalculator.computeNextMonthForecast("2026-11", items, emptyList(), listOf(inspectionPayment))
+        val forecast = TrendAndForecastCalculations.computeNextMonthForecast("2026-11", items, emptyList(), listOf(inspectionPayment))
         assertEquals(4_965L + 499L, forecast.expectedFixedExpensesCents)
         assertEquals(overview("2026-12", items, listOf(inspectionPayment)).fixedExpensesCents, forecast.expectedFixedExpensesCents)
 
         // Without a payment (or after its 12 months) the plan counts
         val planned = 2_017L + 499L
-        assertEquals(planned, FinanceCalculator.computeNextMonthForecast("2026-11", items, emptyList()).expectedFixedExpensesCents)
+        assertEquals(planned, TrendAndForecastCalculations.computeNextMonthForecast("2026-11", items, emptyList()).expectedFixedExpensesCents)
         assertEquals(
             planned,
-            FinanceCalculator.computeNextMonthForecast("2027-08", items, emptyList(), listOf(inspectionPayment)).expectedFixedExpensesCents
+            TrendAndForecastCalculations.computeNextMonthForecast("2027-08", items, emptyList(), listOf(inspectionPayment)).expectedFixedExpensesCents
         )
     }
 
@@ -77,13 +79,13 @@ class MonthlyCostsTest {
         val laptop = tx(2, 20261005, 120_000).copy(
             allocationMode = ExpenseAllocationMode.CUSTOM_RANGE, spreadStartYearMonth = "2026-10", spreadMonthsCount = 12
         )
-        val forecast = FinanceCalculator.computeNextMonthForecast("2026-11", emptyList(), emptyList(), listOf(laptop), listOf(mobility))
+        val forecast = TrendAndForecastCalculations.computeNextMonthForecast("2026-11", emptyList(), emptyList(), listOf(laptop), listOf(mobility))
         assertEquals(10_000L, forecast.expectedSpreadCents)
         assertEquals(-10_000L, forecast.expectedFreeCents)
 
         // In a budgeted category the share is part of the budget
         val budget = BudgetEntity(id = 1, name = "Mobilität", categoryId = 5, limitCents = 15_000)
-        val budgeted = FinanceCalculator.computeNextMonthForecast(
+        val budgeted = TrendAndForecastCalculations.computeNextMonthForecast(
             "2026-11", emptyList(), listOf(budget), listOf(laptop), listOf(mobility)
         )
         assertEquals(0L, budgeted.expectedSpreadCents)
@@ -92,7 +94,7 @@ class MonthlyCostsTest {
 
         assertEquals(
             0L,
-            FinanceCalculator.computeNextMonthForecast("2026-11", emptyList(), emptyList(), listOf(laptop.copy(isHidden = true))).expectedSpreadCents
+            TrendAndForecastCalculations.computeNextMonthForecast("2026-11", emptyList(), emptyList(), listOf(laptop.copy(isHidden = true))).expectedSpreadCents
         )
     }
 
@@ -103,7 +105,7 @@ class MonthlyCostsTest {
         val auto = tx(3, 20261128, 499, fixedId = 12, auto = true, purpose = autoFixedPurpose(BillingInterval.MONTHLY))
         val removed = auto.copy(isHidden = true)
         fun fixed(ym: String, vararg txs: TransactionEntity) =
-            FinanceCalculator.computeMonthlyFixedExpensesCents(ym, listOf(phone), txs.toList())
+            MonthlyTotalCalculations.computeMonthlyFixedExpensesCents(ym, listOf(phone), txs.toList())
 
         assertEquals(499L, fixed("2026-11", auto))
         assertEquals(0L, fixed("2026-11", removed))
@@ -118,8 +120,8 @@ class MonthlyCostsTest {
     fun `removed auto income is not counted as planned income any more`() {
         val salary = FixedItemEntity(id = 3, title = "Kindergeld", type = FixedItemType.INCOME, amountCents = 25_900)
         val auto = tx(5, 20261101, 25_900, TransactionType.INCOME, fixedId = 3, auto = true)
-        assertEquals(25_900L, FinanceCalculator.computeMonthlyIncomeCents("2026-11", listOf(salary), listOf(auto)))
-        assertEquals(0L, FinanceCalculator.computeMonthlyIncomeCents("2026-11", listOf(salary), listOf(auto.copy(isHidden = true))))
+        assertEquals(25_900L, MonthlyTotalCalculations.computeMonthlyIncomeCents("2026-11", listOf(salary), listOf(auto)))
+        assertEquals(0L, MonthlyTotalCalculations.computeMonthlyIncomeCents("2026-11", listOf(salary), listOf(auto.copy(isHidden = true))))
     }
 
     // --- Non-monthly incomes ---
@@ -131,7 +133,7 @@ class MonthlyCostsTest {
         )
         val payment = tx(6, 20260115, 33_000, TransactionType.INCOME, fixedId = 7)
         val share = tx(7, 20260201, 10_000, TransactionType.INCOME, fixedId = 7, auto = true, purpose = autoFixedPurpose(BillingInterval.QUARTERLY))
-        fun income(ym: String) = FinanceCalculator.computeMonthlyIncomeCents(ym, listOf(bonus), listOf(payment, share))
+        fun income(ym: String) = MonthlyTotalCalculations.computeMonthlyIncomeCents(ym, listOf(bonus), listOf(payment, share))
 
         assertEquals(33_000L, listOf("2026-01", "2026-02", "2026-03").sumOf { income(it) })
         assertEquals(10_000L, income("2026-04"))

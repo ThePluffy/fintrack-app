@@ -11,12 +11,13 @@ import com.example.data.model.IouShareEntity
 import com.example.data.model.MonthlySavingsEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
+import com.example.domain.MonthlyTotalCalculations.CategoryPeriodNet
 
 /**
  * The annual pool ("Freies Geld dieses Jahr") and its breakdown, plus the total saved in a year.
- * Layer 7 of [FinanceCalculator].
+ * Builds on the month totals of [MonthlyTotalCalculations].
  */
-sealed class AnnualPoolCalculations : BudgetCalculations() {
+object AnnualPoolCalculations {
 
     /**
      * Computes "Freies Geld dieses Jahr" and its transparent annual breakdown:
@@ -38,9 +39,9 @@ sealed class AnnualPoolCalculations : BudgetCalculations() {
         iouShares: List<IouShareEntity> = emptyList()
     ): AnnualPoolBreakdown {
         val visibleTransactions = transactions.filter { !it.isHidden }
-        val (frontedByExp, repaidByInc) = buildExclusionMaps(iouShares, transactions)
-        val refundShares = buildRefundShares(visibleTransactions)
-        val annualCatIds = annualScopedCategoryIds(categories, budgets)
+        val (frontedByExp, repaidByInc) = IouAndLinkedCostCalculations.buildExclusionMaps(iouShares, transactions)
+        val refundShares = BookingImpactCalculations.buildRefundShares(visibleTransactions)
+        val annualCatIds = MonthlyTotalCalculations.annualScopedCategoryIds(categories, budgets)
         val monthlyBudgetCatIds = budgets
             .filter { it.period == BudgetPeriod.MONTHLY }
             .map { it.categoryId }
@@ -62,16 +63,16 @@ sealed class AnnualPoolCalculations : BudgetCalculations() {
         val activeMonthsInYear = mutableSetOf<String>()
         if (maxAccrualYm != null) {
             fun addIfEligible(ym: String) {
-                if (ym.matches(ymRegex) && DateUtils.yearOf(ym) == year && ym <= maxAccrualYm) {
+                if (ym.matches(BookingImpactCalculations.ymRegex) && DateUtils.yearOf(ym) == year && ym <= maxAccrualYm) {
                     activeMonthsInYear.add(ym)
                 }
             }
             for (tx in visibleTransactions) {
                 addIfEligible(tx.yearMonth)
                 if (tx.type == TransactionType.REFUND) {
-                    refundEffectMonths(tx, refundShareOf(tx, refundShares)).forEach(::addIfEligible)
+                    BookingImpactCalculations.refundEffectMonths(tx, BookingImpactCalculations.refundShareOf(tx, refundShares)).forEach(::addIfEligible)
                 }
-                incomeSpread(tx)?.let { spread -> spreadMonths(spread).forEach(::addIfEligible) }
+                BookingImpactCalculations.incomeSpread(tx)?.let { spread -> BookingImpactCalculations.spreadMonths(spread).forEach(::addIfEligible) }
                 if (tx.type == TransactionType.EXPENSE &&
                     tx.allocationMode != ExpenseAllocationMode.SINGLE_MONTH &&
                     (tx.categoryId == null || tx.categoryId !in annualCatIds)
@@ -100,9 +101,9 @@ sealed class AnnualPoolCalculations : BudgetCalculations() {
         var accumulatedSurplus = 0L
         var negativeBudgetCredits = 0L
         for (ym in activeMonthsInYear) {
-            val income = computeMonthlyIncomeCents(ym, fixedItems, transactions, categories, budgets, iouShares)
-            val fixedExp = computeMonthlyFixedExpensesCents(ym, fixedItems, transactions)
-            val monthlyNets = computeMonthlyVariableCategoryNets(ym, visibleTransactions, categories, budgets, iouShares)
+            val income = MonthlyTotalCalculations.computeMonthlyIncomeCents(ym, fixedItems, transactions, categories, budgets, iouShares)
+            val fixedExp = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents(ym, fixedItems, transactions)
+            val monthlyNets = MonthlyTotalCalculations.computeMonthlyVariableCategoryNets(ym, visibleTransactions, categories, budgets, iouShares)
             val varNetExp = monthlyNets.values.sumOf { it.netExpenseCents }
             val excessRefunds = monthlyNets.values.sumOf { it.excessRefundCents }
             val saved = savingsByMonth[ym]?.savedCents ?: 0L
@@ -142,32 +143,32 @@ sealed class AnnualPoolCalculations : BudgetCalculations() {
             if (catId != null && catId in annualCatIds) {
                 when (tx.type) {
                     TransactionType.EXPENSE -> {
-                        val impact = expenseImpactForYear(tx, year, frontedByExp[tx.id] ?: 0L)
+                        val impact = BookingImpactCalculations.expenseImpactForYear(tx, year, frontedByExp[tx.id] ?: 0L)
                         if (impact > 0L) {
                             annualActiveCats.add(catId)
                             annualExpByCat[catId] = (annualExpByCat[catId] ?: 0L) + impact
                         }
                     }
                     TransactionType.REFUND -> {
-                        val impact = refundImpactForYear(tx, year, refundShareOf(tx, refundShares))
+                        val impact = BookingImpactCalculations.refundImpactForYear(tx, year, BookingImpactCalculations.refundShareOf(tx, refundShares))
                         if (impact > 0L) {
                             annualActiveCats.add(catId)
                             annualRefByCat[catId] = (annualRefByCat[catId] ?: 0L) + impact
                         }
                     }
                     TransactionType.INCOME -> {
-                        val ownInc = incomeImpactForYear(tx, year, repaidByInc[tx.id] ?: 0L)
-                        if (!isAssignedToSavingsGoal(tx) && ownInc > 0L) {
+                        val ownInc = BookingImpactCalculations.incomeImpactForYear(tx, year, repaidByInc[tx.id] ?: 0L)
+                        if (!BookingImpactCalculations.isAssignedToSavingsGoal(tx) && ownInc > 0L) {
                             annualActiveCats.add(catId)
                             annualIncByCat[catId] = (annualIncByCat[catId] ?: 0L) + ownInc
                         }
                     }
                 }
             } else if (tx.type == TransactionType.INCOME &&
-                !isAssignedToSavingsGoal(tx) &&
+                !BookingImpactCalculations.isAssignedToSavingsGoal(tx) &&
                 tx.incomeAllocationScope == IncomeAllocationScope.ANNUAL
             ) {
-                adHocAnnualIncome += incomeImpactForYear(tx, year, repaidByInc[tx.id] ?: 0L)
+                adHocAnnualIncome += BookingImpactCalculations.incomeImpactForYear(tx, year, repaidByInc[tx.id] ?: 0L)
             }
         }
 
@@ -245,15 +246,15 @@ sealed class AnnualPoolCalculations : BudgetCalculations() {
         val fromMonthly = monthlySavings
             .filter { DateUtils.yearOf(it.yearMonth) == year }
             .sumOf { it.savedCents }
-        val costByIncome = buildLinkedCostMaps(transactions).costByIncome
+        val costByIncome = IouAndLinkedCostCalculations.buildLinkedCostMaps(transactions).costByIncome
         val fromGoalIncomes = transactions
             .filter {
                 !it.isHidden &&
-                    isAssignedToSavingsGoal(it) &&
+                    BookingImpactCalculations.isAssignedToSavingsGoal(it) &&
                     DateUtils.yearOf(it.yearMonth) == year &&
                     it.amountCents > 0L
             }
-            .sumOf { netGoalCreditCents(it, costByIncome) }
+            .sumOf { IouAndLinkedCostCalculations.netGoalCreditCents(it, costByIncome) }
         return fromMonthly + fromGoalIncomes
     }
 }

@@ -43,9 +43,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.model.isTransferCounterpart
+import com.example.domain.BookingImpactCalculations
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
-import com.example.domain.FinanceCalculator
 import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.FinanceCard
 import com.example.ui.theme.LocalFinanceColors
@@ -67,7 +67,7 @@ internal fun TransactionRowCard(
     linkedFixedTitle: String?,
     linkedExpense: TransactionEntity?,
     refundedTotalCents: Long,
-    refundShare: FinanceCalculator.RefundShare? = null,
+    refundShare: BookingImpactCalculations.RefundShare? = null,
     openIouCents: Long = 0L,
     totalIouCents: Long = 0L,
     settledIouNames: String? = null,
@@ -191,7 +191,7 @@ internal fun TransactionRowCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                val refundSpread = refundShare?.spreadExpense?.let(FinanceCalculator::allocationSpread)
+                val refundSpread = refundShare?.spreadExpense?.let(BookingImpactCalculations::allocationSpread)
                 if (isRefund && refundSpread != null) {
                     Text(
                         text = "Verteilt wie die Ausgabe über ${refundSpread.second} Monate (ab ${DateUtils.formatMonthYearGerman(refundSpread.first)})",
@@ -227,7 +227,7 @@ internal fun TransactionRowCard(
                         color = ext.positive
                     )
                 }
-                val incomeSpread = FinanceCalculator.incomeSpread(tx)
+                val incomeSpread = BookingImpactCalculations.incomeSpread(tx)
                 if (incomeSpread != null) {
                     val lastYm = DateUtils.addMonths(incomeSpread.first, incomeSpread.second - 1)
                     Text(

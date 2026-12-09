@@ -12,9 +12,9 @@ import com.example.data.model.TransactionType
 
 /**
  * Budgets and categories: budget progress, reallocations (Umlegungen), category order by usage and the filter for
- * AI budget suggestions. Layer 6 of [FinanceCalculator].
+ * AI budget suggestions. Uses [BookingImpactCalculations] and [IouAndLinkedCostCalculations].
  */
-sealed class BudgetCalculations : MonthlyTotalCalculations() {
+object BudgetCalculations {
 
     /**
      * Sorts categories within each group (Ausgaben / Einnahmen) by transaction usage count descending,
@@ -75,8 +75,8 @@ sealed class BudgetCalculations : MonthlyTotalCalculations() {
         iouShares: List<IouShareEntity> = emptyList()
     ): List<BudgetProgress> {
         val visibleTransactions = transactions.filter { !it.isHidden }
-        val (frontedByExp, repaidByInc) = buildExclusionMaps(iouShares, visibleTransactions)
-        val refundShares = buildRefundShares(visibleTransactions)
+        val (frontedByExp, repaidByInc) = IouAndLinkedCostCalculations.buildExclusionMaps(iouShares, visibleTransactions)
+        val refundShares = BookingImpactCalculations.buildRefundShares(visibleTransactions)
         val catMap = categories.associateBy { it.id }
         val selectedYear = DateUtils.yearOf(selectedYearMonth)
 
@@ -94,23 +94,25 @@ sealed class BudgetCalculations : MonthlyTotalCalculations() {
 
                 if (budget.period == BudgetPeriod.MONTHLY) {
                     if (tx.type == TransactionType.EXPENSE) {
-                        spent += expenseImpactForMonth(tx, selectedYearMonth, frontedByExp[tx.id] ?: 0L)
+                        spent += BookingImpactCalculations.expenseImpactForMonth(tx, selectedYearMonth, frontedByExp[tx.id] ?: 0L)
                     } else if (tx.type == TransactionType.REFUND) {
-                        refunded += refundImpactForMonth(tx, selectedYearMonth, refundShareOf(tx, refundShares))
-                    } else if (tx.type == TransactionType.INCOME && !isAssignedToSavingsGoal(tx) &&
+                        val share = BookingImpactCalculations.refundShareOf(tx, refundShares)
+                        refunded += BookingImpactCalculations.refundImpactForMonth(tx, selectedYearMonth, share)
+                    } else if (tx.type == TransactionType.INCOME && !BookingImpactCalculations.isAssignedToSavingsGoal(tx) &&
                         tx.incomeAllocationScope != IncomeAllocationScope.ANNUAL
                     ) {
                         // Income assigned to the annual budget goes to the annual pool, not into this month's budget
-                        refunded += incomeImpactForMonth(tx, selectedYearMonth, repaidByInc[tx.id] ?: 0L)
+                        refunded += BookingImpactCalculations.incomeImpactForMonth(tx, selectedYearMonth, repaidByInc[tx.id] ?: 0L)
                     }
                 } else {
                     // Annual budget aggregates the full selected year (including cross-year spread slices)
                     if (tx.type == TransactionType.EXPENSE) {
-                        spent += expenseImpactForYear(tx, selectedYear, frontedByExp[tx.id] ?: 0L)
+                        spent += BookingImpactCalculations.expenseImpactForYear(tx, selectedYear, frontedByExp[tx.id] ?: 0L)
                     } else if (tx.type == TransactionType.REFUND) {
-                        refunded += refundImpactForYear(tx, selectedYear, refundShareOf(tx, refundShares))
-                    } else if (tx.type == TransactionType.INCOME && !isAssignedToSavingsGoal(tx)) {
-                        refunded += incomeImpactForYear(tx, selectedYear, repaidByInc[tx.id] ?: 0L)
+                        val share = BookingImpactCalculations.refundShareOf(tx, refundShares)
+                        refunded += BookingImpactCalculations.refundImpactForYear(tx, selectedYear, share)
+                    } else if (tx.type == TransactionType.INCOME && !BookingImpactCalculations.isAssignedToSavingsGoal(tx)) {
+                        refunded += BookingImpactCalculations.incomeImpactForYear(tx, selectedYear, repaidByInc[tx.id] ?: 0L)
                     }
                 }
             }

@@ -109,7 +109,7 @@ object IndividualTariff {
     }
 
     fun isCheckable(item: FixedItemEntity, yearMonth: String): Boolean =
-        item.type == FixedItemType.EXPENSE && FinanceCalculator.isFixedItemActiveInMonth(item, yearMonth) &&
+        item.type == FixedItemType.EXPENSE && FixedItemCalculations.isFixedItemActiveInMonth(item, yearMonth) &&
             kindOf(item) != Kind.NOT_COMPARABLE
 
     /** The user's own "cheapest tariff for me" counts for a year, then prices are worth another look. */
