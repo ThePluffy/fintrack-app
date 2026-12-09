@@ -4,11 +4,19 @@ import com.example.data.model.AccountEntity
 import com.example.data.model.BalanceAnchorSource
 import com.example.data.model.TransactionType
 import com.example.domain.FinanceCalculator
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Accounts of [FinanzKompassViewModel]: save and delete (moving or removing their bookings and bank links).
  */
-interface AccountActions : ViewModelCore, BankConnectionActions {
+class AccountActions(
+    private val core: ViewModelCore,
+    private val bankStatus: BankStatus,
+    private val uiState: StateFlow<FinanzKompassUiState>
+) {
+    private val repository = core.repository
+    private val preferences = core.preferences
+    private val bankSync = core.bankSync
 
     fun saveAccount(
         existing: AccountEntity?,
@@ -17,13 +25,9 @@ interface AccountActions : ViewModelCore, BankConnectionActions {
         targetCurrentBalanceCents: Long?,
         iconKey: String,
         colorHex: String,
-        /**
-         * The typed balance of a new account is its real balance of today (setup wizard): Fixposten placeholders due
-         * up to today, e.g. salary and rent on the 1st, are already part of it and don't shift it again.
-         */
-        anchorNewBalance: Boolean = false
+        anchorNewBalance: Boolean
     ) {
-        launchIo {
+        core.launchIo {
             val base = existing ?: AccountEntity(
                 name = name.trim(),
                 initialBalanceCents = targetCurrentBalanceCents ?: 0L,
@@ -34,7 +38,7 @@ interface AccountActions : ViewModelCore, BankConnectionActions {
             val anchored = if (targetCurrentBalanceCents != null && (existing != null || anchorNewBalance)) {
                 base.copy(
                     balanceAnchorCents = targetCurrentBalanceCents,
-                    balanceAnchorDateKey = _todayDateKey.value,
+                    balanceAnchorDateKey = core.todayDateKey.value,
                     balanceAnchorMillis = System.currentTimeMillis(),
                     balanceAnchorSource = BalanceAnchorSource.MANUAL
                 )
@@ -48,7 +52,7 @@ interface AccountActions : ViewModelCore, BankConnectionActions {
                 colorHex = colorHex
             )
             val id = repository.upsertAccount(entity)
-            pushUndo(if (existing == null) "Konto „${entity.name}“ erstellt" else "Konto „${entity.name}“ geändert") {
+            core.pushUndo(if (existing == null) "Konto „${entity.name}“ erstellt" else "Konto „${entity.name}“ geändert") {
                 if (existing == null) repository.deleteAccount(entity.copy(id = id))
                 else repository.upsertAccount(existing)
             }
@@ -60,11 +64,11 @@ interface AccountActions : ViewModelCore, BankConnectionActions {
      * (incl. its starting balance, so the total wealth stays the same) – otherwise deletion is refused,
      * because orphaned bookings would vanish from balances but still count in budgets.
      */
-    fun deleteAccount(account: AccountEntity, moveBookingsToAccountId: Long? = null) {
-        launchIo {
+    fun deleteAccount(account: AccountEntity, moveBookingsToAccountId: Long?) {
+        core.launchIo {
             val allAccounts = repository.getAccountsOnce()
             if (allAccounts.size <= 1) {
-                emitMessage("Das letzte Konto kann nicht gelöscht werden.")
+                core.emitMessage("Das letzte Konto kann nicht gelöscht werden.")
                 return@launchIo
             }
             val targetAccount = moveBookingsToAccountId
@@ -74,7 +78,7 @@ interface AccountActions : ViewModelCore, BankConnectionActions {
                 it.accountId == account.id || it.transferAccountId == account.id
             }
             if (linkedTxs.isNotEmpty() && targetAccount == null) {
-                emitMessage("„${account.name}“ hat noch ${linkedTxs.size} Buchung${if (linkedTxs.size == 1) "" else "en"} – bitte ein Zielkonto zum Umbuchen wählen.")
+                core.emitMessage("„${account.name}“ hat noch ${linkedTxs.size} Buchung${if (linkedTxs.size == 1) "" else "en"} – bitte ein Zielkonto zum Umbuchen wählen.")
                 return@launchIo
             }
 
@@ -85,7 +89,7 @@ interface AccountActions : ViewModelCore, BankConnectionActions {
                 FinanceCalculator.computeAccountBalances(
                     listOf(account, targetAccount),
                     repository.getAllTransactionsOnce(),
-                    _todayDateKey.value
+                    core.todayDateKey.value
                 ).sumOf { it.balanceCents }
             } else {
                 null
@@ -129,7 +133,7 @@ interface AccountActions : ViewModelCore, BankConnectionActions {
                 repository.upsertAccount(
                     targetAccount.copy(
                         balanceAnchorCents = mergedBalanceAnchor,
-                        balanceAnchorDateKey = _todayDateKey.value,
+                        balanceAnchorDateKey = core.todayDateKey.value,
                         balanceAnchorMillis = System.currentTimeMillis(),
                         balanceAnchorSource = BalanceAnchorSource.MANUAL
                     )
@@ -144,7 +148,7 @@ interface AccountActions : ViewModelCore, BankConnectionActions {
             linkedFixed.forEach { repository.upsertFixedItem(it.copy(accountId = targetAccount?.id)) }
             // 4. Update PSD2 bank connection mapping & Trade Republic account mapping if linked to this local account
             val bankSnapshot = bankSync.onLocalAccountDeleted(account.id, targetAccount?.id)
-            if (bankSnapshot != null) refreshBankState()
+            if (bankSnapshot != null) bankStatus.refresh()
             val currentSettings = preferences.getSettingsOnce()
             val prevTrAccId = currentSettings.tradeRepublicAccountId
             val prevTrRefId = currentSettings.tradeRepublicReferenceAccountId
@@ -172,7 +176,7 @@ interface AccountActions : ViewModelCore, BankConnectionActions {
             } else {
                 "Konto „${account.name}“ gelöscht"
             }
-            pushUndo(label) {
+            core.pushUndo(label) {
                 repository.upsertAccount(account)
                 targetSnapshot?.let { repository.upsertAccount(it) }
                 linkedTxs.forEach { repository.upsertTransaction(it) }
@@ -182,7 +186,7 @@ interface AccountActions : ViewModelCore, BankConnectionActions {
                 if (prevLiveBankAccounts.containsValue(account.id)) preferences.setLiveCaptureBankAccounts(prevLiveBankAccounts)
                 if (bankSnapshot != null) {
                     bankSync.restoreStateSnapshot(bankSnapshot)
-                    refreshBankState()
+                    bankStatus.refresh()
                 }
             }
         }

@@ -15,7 +15,9 @@ import kotlinx.coroutines.withContext
  * Categories of [FinanzKompassViewModel]: save (keeping budgets and bookings in sync), order and delete
  * with reassignment.
  */
-interface CategoryActions : ViewModelCore {
+class CategoryActions(private val core: ViewModelCore) {
+
+    private val repository = core.repository
 
     // --- Categories, Accounts, Merchant Rules, Insurance & Life Profile ---
 
@@ -25,10 +27,10 @@ interface CategoryActions : ViewModelCore {
         iconKey: String,
         colorHex: String,
         isIncome: Boolean,
-        budgetPeriod: String = existing?.budgetPeriod ?: BudgetPeriod.MONTHLY,
-        onSaved: ((Long) -> Unit)? = null
+        budgetPeriod: String,
+        onSaved: ((Long) -> Unit)?
     ) {
-        launchIo {
+        core.launchIo {
             val normalizedPeriod = if (budgetPeriod == BudgetPeriod.ANNUAL) BudgetPeriod.ANNUAL else BudgetPeriod.MONTHLY
             val allExisting = repository.getCategoriesOnce()
             val resolvedSortOrder = if (existing != null && existing.isIncome == isIncome) {
@@ -150,7 +152,7 @@ interface CategoryActions : ViewModelCore {
                 }
             }
 
-            pushUndo(label) {
+            core.pushUndo(label) {
                 if (existing == null) {
                     repository.deleteCategory(entity.copy(id = id))
                 } else {
@@ -165,7 +167,7 @@ interface CategoryActions : ViewModelCore {
 
     fun moveCategoryOrder(category: CategoryEntity, direction: Int) {
         if (direction == 0) return
-        launchIo {
+        core.launchIo {
             val sameGroup = repository.getCategoriesOnce()
                 .filter { it.isIncome == category.isIncome }
                 .sortedWith(compareBy<CategoryEntity> { it.sortOrder }.thenBy { it.name.lowercase() })
@@ -181,39 +183,39 @@ interface CategoryActions : ViewModelCore {
             val normalized = reordered.mapIndexed { idx, cat -> cat.copy(sortOrder = idx) }
             repository.upsertCategories(normalized)
 
-            pushUndo("Reihenfolge von „${category.name}“ geändert") {
+            core.pushUndo("Reihenfolge von „${category.name}“ geändert") {
                 repository.upsertCategories(snapshot)
             }
         }
     }
 
     fun sortCategoriesByUsage() {
-        launchIo {
+        core.launchIo {
             val currentCategories = repository.getCategoriesOnce()
             if (currentCategories.size <= 1) return@launchIo
             val transactions = repository.getAllTransactionsOnce()
             val sorted = FinanceCalculator.sortCategoriesByUsage(currentCategories, transactions)
             if (sorted == currentCategories) {
-                emitMessage("Kategorien sind bereits nach Häufigkeit sortiert.")
+                core.emitMessage("Kategorien sind bereits nach Häufigkeit sortiert.")
                 return@launchIo
             }
             repository.upsertCategories(sorted)
-            pushUndo("Kategorien nach Häufigkeit sortiert") {
+            core.pushUndo("Kategorien nach Häufigkeit sortiert") {
                 repository.upsertCategories(currentCategories)
             }
         }
     }
 
     fun deleteCategoryAndReassign(category: CategoryEntity, targetCategoryId: Long) {
-        launchIo {
+        core.launchIo {
             val allCategories = repository.getCategoriesOnce()
             if (allCategories.size <= 1) {
-                emitMessage("Die letzte Kategorie kann nicht gelöscht werden.")
+                core.emitMessage("Die letzte Kategorie kann nicht gelöscht werden.")
                 return@launchIo
             }
             val targetCategory = allCategories.firstOrNull { it.id == targetCategoryId && it.id != category.id }
             if (targetCategory == null) {
-                emitMessage("Bitte wähle eine gültige Ziel-Kategorie aus.")
+                core.emitMessage("Bitte wähle eine gültige Ziel-Kategorie aus.")
                 return@launchIo
             }
 
@@ -236,7 +238,7 @@ interface CategoryActions : ViewModelCore {
                     append(" → „${targetCategory.name}“")
                 }
             }
-            pushUndo(label) {
+            core.pushUndo(label) {
                 repository.upsertCategory(category)
                 affectedTxs.forEach { repository.upsertTransaction(it) }
                 affectedFixed.forEach { repository.upsertFixedItem(it) }

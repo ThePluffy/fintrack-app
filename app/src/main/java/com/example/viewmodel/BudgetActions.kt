@@ -13,12 +13,18 @@ import com.example.domain.FinanceCalculator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Budgets, free-year-money allocations, monthly savings, savings goals and the AI budget suggestions
  * of [FinanzKompassViewModel].
  */
-interface BudgetActions : ViewModelCore {
+class BudgetActions(
+    private val core: ViewModelCore,
+    private val uiState: StateFlow<FinanzKompassUiState>
+) {
+    private val repository = core.repository
+    private val aiService = core.aiService
 
     // --- Budgets, Partial Free-Year-Money Allocation, Monthly Savings, Savings Goals ---
 
@@ -31,7 +37,7 @@ interface BudgetActions : ViewModelCore {
         iconKey: String,
         colorHex: String
     ) {
-        launchIo {
+        core.launchIo {
             val trimmedName = name.trim()
             if (trimmedName.isBlank()) return@launchIo
             val normalizedPeriod = if (period == BudgetPeriod.ANNUAL) BudgetPeriod.ANNUAL else BudgetPeriod.MONTHLY
@@ -73,7 +79,7 @@ interface BudgetActions : ViewModelCore {
                 it.id != existing?.id && it.categoryId == resolvedCategoryId && it.period == normalizedPeriod
             }
             if (existing != null && conflicting != null) {
-                emitMessage("Für diese Kategorie gibt es bereits das Budget „${conflicting.name}“ – bitte dort anpassen.")
+                core.emitMessage("Für diese Kategorie gibt es bereits das Budget „${conflicting.name}“ – bitte dort anpassen.")
                 return@launchIo
             }
             val baseBudget = existing ?: conflicting
@@ -114,7 +120,7 @@ interface BudgetActions : ViewModelCore {
                     append(" · Kategorie auf $periodLabel umgestellt")
                 }
             }
-            pushUndo(label) {
+            core.pushUndo(label) {
                 if (baseBudget == null) repository.deleteBudget(entity.copy(id = savedId))
                 else repository.upsertBudget(baseBudget)
                 previousCategorySnapshot?.let { repository.upsertCategory(it) }
@@ -134,7 +140,7 @@ interface BudgetActions : ViewModelCore {
         newIncreaseLimitCents: Long,
         period: String
     ) {
-        launchIo {
+        core.launchIo {
             val allBudgets = repository.getBudgetsOnce()
             val currentReduce = allBudgets.firstOrNull { it.id == reduceBudget.id } ?: return@launchIo
             if (currentReduce.categoryId == increaseCategoryId && currentReduce.period == period) return@launchIo
@@ -165,7 +171,7 @@ interface BudgetActions : ViewModelCore {
                 repository.upsertCategory(targetCat.copy(budgetPeriod = period))
             }
 
-            pushUndo("Umschichtung: „${updatedReduce.name}“ gesenkt & „${targetEntity.name}“ erhöht") {
+            core.pushUndo("Umschichtung: „${updatedReduce.name}“ gesenkt & „${targetEntity.name}“ erhöht") {
                 repository.upsertBudget(currentReduce)
                 if (existingTarget == null) {
                     repository.deleteBudget(targetEntity.copy(id = savedTargetId))
@@ -178,21 +184,21 @@ interface BudgetActions : ViewModelCore {
     }
 
     fun deleteBudget(budget: BudgetEntity) {
-        launchIo {
+        core.launchIo {
             // Allocations of a deleted budget would otherwise keep reducing "Freies Geld dieses Jahr" invisibly
             val linkedAllocations = repository.getBudgetAllocationsOnce().filter { it.budgetId == budget.id }
             linkedAllocations.forEach { repository.deleteBudgetAllocation(it) }
             repository.deleteBudget(budget)
-            pushUndo("Budget „${budget.name}“ gelöscht") {
+            core.pushUndo("Budget „${budget.name}“ gelöscht") {
                 repository.upsertBudget(budget)
                 linkedAllocations.forEach { repository.upsertBudgetAllocation(it) }
             }
         }
     }
 
-    fun allocateFreeYearMoneyToBudget(budget: BudgetEntity, partAmountCents: Long, note: String = "") {
+    fun allocateFreeYearMoneyToBudget(budget: BudgetEntity, partAmountCents: Long, note: String) {
         if (partAmountCents <= 0L) return
-        launchIo {
+        core.launchIo {
             val ym = uiState.value.selectedYearMonth
             val year = DateUtils.yearOf(ym)
             val allocation = BudgetAllocationEntity(
@@ -203,24 +209,24 @@ interface BudgetActions : ViewModelCore {
                 note = note.trim()
             )
             val id = repository.upsertBudgetAllocation(allocation)
-            pushUndo("${CurrencyUtils.formatEuro(partAmountCents)} auf „${budget.name}“ umgelegt") {
+            core.pushUndo("${CurrencyUtils.formatEuro(partAmountCents)} auf „${budget.name}“ umgelegt") {
                 repository.deleteBudgetAllocation(allocation.copy(id = id))
             }
         }
     }
 
     fun removeBudgetAllocation(allocation: BudgetAllocationEntity) {
-        launchIo {
+        core.launchIo {
             val budgetName = repository.getBudgetsOnce().firstOrNull { it.id == allocation.budgetId }?.name ?: "Budget"
             repository.deleteBudgetAllocation(allocation)
-            pushUndo("Umlage (${CurrencyUtils.formatEuro(allocation.amountCents)}) von „$budgetName“ entfernt") {
+            core.pushUndo("Umlage (${CurrencyUtils.formatEuro(allocation.amountCents)}) von „$budgetName“ entfernt") {
                 repository.upsertBudgetAllocation(allocation)
             }
         }
     }
 
-    fun saveMonthlySavingsDecision(yearMonth: String, savedCents: Long, targetGoalId: Long? = null) {
-        launchIo {
+    fun saveMonthlySavingsDecision(yearMonth: String, savedCents: Long, targetGoalId: Long?) {
+        core.launchIo {
             val prev = repository.getMonthlySavingsOnce().firstOrNull { it.yearMonth == yearMonth }
             val safeCents = savedCents.coerceAtLeast(0L)
             if (safeCents == 0L) {
@@ -259,7 +265,7 @@ interface BudgetActions : ViewModelCore {
             } else {
                 "Ersparnis (${CurrencyUtils.formatEuro(safeCents)}) für ${DateUtils.formatMonthYearGerman(yearMonth)} gespeichert"
             }
-            pushUndo(undoLabel) {
+            core.pushUndo(undoLabel) {
                 if (prev == null) repository.deleteMonthlySavings(yearMonth)
                 else repository.upsertMonthlySavings(prev)
                 goalSnapshots.forEach { repository.upsertSavingsGoal(it) }
@@ -268,7 +274,7 @@ interface BudgetActions : ViewModelCore {
     }
 
     fun saveSavingsGoal(existing: SavingsGoalEntity?, name: String, targetCents: Long, currentCents: Long, iconKey: String, colorHex: String) {
-        launchIo {
+        core.launchIo {
             val entity = SavingsGoalEntity(
                 id = existing?.id ?: 0L,
                 name = name.trim(),
@@ -278,7 +284,7 @@ interface BudgetActions : ViewModelCore {
                 colorHex = colorHex
             )
             val id = repository.upsertSavingsGoal(entity)
-            pushUndo(if (existing == null) "Sparziel „${entity.name}“ angelegt" else "Sparziel aktualisiert") {
+            core.pushUndo(if (existing == null) "Sparziel „${entity.name}“ angelegt" else "Sparziel aktualisiert") {
                 if (existing == null) repository.deleteSavingsGoal(entity.copy(id = id))
                 else repository.upsertSavingsGoal(existing)
             }
@@ -286,7 +292,7 @@ interface BudgetActions : ViewModelCore {
     }
 
     fun deleteSavingsGoal(goal: SavingsGoalEntity) {
-        launchIo {
+        core.launchIo {
             val linkedTxs = repository.getAllTransactionsOnce().filter { it.savingsGoalId == goal.id }
             val linkedMonthlySavings = repository.getMonthlySavingsOnce().filter { it.targetGoalId == goal.id }
             val catMap = repository.getCategoriesOnce().associateBy { it.id }
@@ -311,7 +317,7 @@ interface BudgetActions : ViewModelCore {
                 repository.upsertMonthlySavings(ms.copy(targetGoalId = null))
             }
             repository.deleteSavingsGoal(goal)
-            pushUndo("Sparziel „${goal.name}“ gelöscht") {
+            core.pushUndo("Sparziel „${goal.name}“ gelöscht") {
                 repository.upsertSavingsGoal(goal)
                 linkedTxs.forEach { repository.upsertTransaction(it) }
                 linkedMonthlySavings.forEach { repository.upsertMonthlySavings(it) }
@@ -322,8 +328,8 @@ interface BudgetActions : ViewModelCore {
     // --- Budget Suggestions (in Settings, editable before saving) ---
 
     fun loadBudgetSuggestions() {
-        viewModelScope.launch {
-            _aiState.value = _aiState.value.copy(
+        core.scope.launch {
+            core.aiState.value = core.aiState.value.copy(
                 isLoadingBudgetSuggestions = true,
                 budgetSuggestionsError = null
             )
@@ -382,15 +388,15 @@ interface BudgetActions : ViewModelCore {
                     monthlyFixedExpensesCents = state.overview.fixedExpensesCents,
                     freeYearMoneyCents = state.freeYearMoneyCents
                 )
-                _aiState.value = _aiState.value.copy(
+                core.aiState.value = core.aiState.value.copy(
                     isLoadingBudgetSuggestions = false,
                     budgetSuggestions = validList
                 )
                 if (validList.isEmpty()) {
-                    emitMessage("Aktuell sind keine Budget-Anpassungen erforderlich.")
+                    core.emitMessage("Aktuell sind keine Budget-Anpassungen erforderlich.")
                 }
             }.onFailure { err ->
-                _aiState.value = _aiState.value.copy(
+                core.aiState.value = core.aiState.value.copy(
                     isLoadingBudgetSuggestions = false,
                     budgetSuggestionsError = err.localizedMessage ?: "Vorschläge konnten nicht geladen werden."
                 )

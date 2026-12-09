@@ -8,13 +8,20 @@ import com.example.domain.CsvBankImporter
 import com.example.domain.MerchantNameExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * AI help in the booking dialog of [FinanzKompassViewModel]: merchant categorization and receipt scan.
  */
-interface AiAssistActions : ViewModelCore {
+class AiAssistActions(private val core: ViewModelCore) {
+
+    private val repository = core.repository
+    private val aiService = core.aiService
+
+    /** Merchant lookup started from the booking dialog; cancelled when the dialog closes or a new lookup starts. */
+    private var merchantAiJob: Job? = null
 
     fun resolveCategoryMatch(suggestedName: String, categories: List<CategoryEntity>): CategoryEntity? {
         val needle = suggestedName.trim().lowercase()
@@ -41,8 +48,8 @@ interface AiAssistActions : ViewModelCore {
         if (merchantInput.isBlank() && rawPurpose.isBlank()) return
         // Only one lookup at a time: a late answer for an earlier booking must not land in the dialog of the next one
         merchantAiJob?.cancel()
-        merchantAiJob = viewModelScope.launch {
-            _aiState.value = _aiState.value.copy(
+        merchantAiJob = core.scope.launch {
+            core.aiState.value = core.aiState.value.copy(
                 isCategorizingMerchant = true,
                 merchantAiError = null,
                 merchantAiSuggestion = null
@@ -57,7 +64,7 @@ interface AiAssistActions : ViewModelCore {
             )
             if (matchedRule != null) {
                 val cat = categories.firstOrNull { it.id == matchedRule.categoryId }
-                _aiState.value = _aiState.value.copy(
+                core.aiState.value = core.aiState.value.copy(
                     isCategorizingMerchant = false,
                     merchantAiSuggestion = AiCategorySuggestion(
                         cleanMerchantName = matchedRule.displayNameOverride.ifBlank { merchantInput },
@@ -85,7 +92,7 @@ interface AiAssistActions : ViewModelCore {
             result.onSuccess { suggestion ->
                 val matchedCat = resolveCategoryMatch(suggestion.suggestedCategoryName, categories)
                     ?: MerchantNameExtractor.guessCategoryName(merchantInput, rawPurpose)?.let { resolveCategoryMatch(it, categories) }
-                _aiState.value = _aiState.value.copy(
+                core.aiState.value = core.aiState.value.copy(
                     isCategorizingMerchant = false,
                     merchantAiSuggestion = suggestion.copy(
                         suggestedCategoryName = matchedCat?.name ?: suggestion.suggestedCategoryName,
@@ -103,7 +110,7 @@ interface AiAssistActions : ViewModelCore {
                 } else {
                     err.localizedMessage ?: "KI-Erkennung fehlgeschlagen."
                 }
-                _aiState.value = _aiState.value.copy(
+                core.aiState.value = core.aiState.value.copy(
                     isCategorizingMerchant = false,
                     merchantAiError = friendlyErr,
                     merchantAiSuggestion = matchedCat?.let { cat ->
@@ -122,17 +129,22 @@ interface AiAssistActions : ViewModelCore {
         }
     }
 
+    /** Stops a running merchant lookup without touching the dialog state (app reset). */
+    fun cancelMerchantLookupJob() {
+        merchantAiJob?.cancel()
+    }
+
     fun clearMerchantAiSuggestion() {
         merchantAiJob?.cancel()
         merchantAiJob = null
-        _aiState.value = _aiState.value.copy(
+        core.aiState.value = core.aiState.value.copy(
             merchantAiSuggestion = null, merchantAiError = null, isCategorizingMerchant = false
         )
     }
 
     fun scanReceiptBitmap(bitmap: Bitmap) {
-        viewModelScope.launch {
-            _aiState.value = _aiState.value.copy(
+        core.scope.launch {
+            core.aiState.value = core.aiState.value.copy(
                 isScanningReceipt = true,
                 receiptError = null,
                 scannedReceipt = null
@@ -142,12 +154,12 @@ interface AiAssistActions : ViewModelCore {
                 aiService.scanReceipt(bitmap, categories.map { it.name })
             }
             result.onSuccess { scanned ->
-                _aiState.value = _aiState.value.copy(
+                core.aiState.value = core.aiState.value.copy(
                     isScanningReceipt = false,
                     scannedReceipt = scanned
                 )
             }.onFailure { err ->
-                _aiState.value = _aiState.value.copy(
+                core.aiState.value = core.aiState.value.copy(
                     isScanningReceipt = false,
                     receiptError = err.localizedMessage ?: "Beleg konnte nicht analysiert werden."
                 )
@@ -156,6 +168,6 @@ interface AiAssistActions : ViewModelCore {
     }
 
     fun clearScannedReceipt() {
-        _aiState.value = _aiState.value.copy(scannedReceipt = null, receiptError = null)
+        core.aiState.value = core.aiState.value.copy(scannedReceipt = null, receiptError = null)
     }
 }

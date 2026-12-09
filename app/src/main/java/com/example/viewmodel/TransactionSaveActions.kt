@@ -26,7 +26,14 @@ import kotlinx.coroutines.flow.update
  * Saving a booking from the booking dialog ([saveTransaction] / [saveTransactionNow]) with smart refund, merchant
  * rule, Fixposten, split and transfer handling. Part of [FinanzKompassViewModel].
  */
-interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferActions, TransactionActions {
+class TransactionSaveActions(
+    private val core: ViewModelCore,
+    private val transactionHelpers: TransactionHelpers,
+    private val transferActions: TransferActions,
+    private val transactionActions: TransactionActions
+) {
+    private val repository = core.repository
+    private val importCommitter = core.importCommitter
 
     // --- Transactions CRUD + Smart Refund / Rule / Fixed-Cost Handling ---
 
@@ -45,25 +52,25 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
         incomeAllocationScope: String,
         fixedItemId: Long?,
         rememberMerchantRule: Boolean,
-        fixedItemAdjustmentCents: Long? = null, // If non-null, updates linked FixedItem amount
-        createNewFixedItemTitle: String? = null, // If non-null, creates new annual Fixposten and links it
-        linkedRefundTxId: Long? = existing?.linkedRefundTxId,
-        refundTargetYearMonth: String? = existing?.refundTargetYearMonth,
-        applyFixedRuleToAll: Boolean = false,
-        spreadStartYearMonth: String? = null, // First month of a spread cost, null = month of the booking
-        savingsGoalId: Long? = existing?.savingsGoalId,
-        transferAccountId: Long? = existing?.transferAccountId,
-        isManualCashDeposit: Boolean = existing?.let(CashDepositMatcher::hasManualCashDepositMarker) ?: false,
-        splitSpec: TransactionSplitSpec? = null,
-        linkedCostExpenseIds: List<Long>? = null // Costs of an income ("Versand"); null keeps the current ones
+        fixedItemAdjustmentCents: Long?,
+        createNewFixedItemTitle: String?,
+        linkedRefundTxId: Long?,
+        refundTargetYearMonth: String?,
+        applyFixedRuleToAll: Boolean,
+        spreadStartYearMonth: String?,
+        savingsGoalId: Long?,
+        transferAccountId: Long?,
+        isManualCashDeposit: Boolean,
+        splitSpec: TransactionSplitSpec?,
+        linkedCostExpenseIds: List<Long>?
     ) {
-        launchIo {
+        core.launchIo {
             // The form may be older than the booking (a sync or the duplicate check changed it meanwhile): the edits
             // are applied to its current state, and a booking deleted meanwhile is not brought back
             val all = repository.getAllTransactionsOnce()
             val fresh = existing?.let { old -> all.firstOrNull { it.id == old.id } }
             if (existing != null && fresh == null) {
-                emitMessage("Die Buchung wurde inzwischen gelöscht – nichts gespeichert.")
+                core.emitMessage("Die Buchung wurde inzwischen gelöscht – nichts gespeichert.")
                 return@launchIo
             }
             val linkHint = fresh?.let { old ->
@@ -97,7 +104,7 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
                 splitSpec = splitSpec,
                 linkedCostExpenseIds = linkedCostExpenseIds
             )
-            linkHint?.let { emitMessage(it) }
+            linkHint?.let { core.emitMessage(it) }
         }
     }
 
@@ -128,22 +135,22 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
         incomeAllocationScope: String,
         fixedItemId: Long?,
         rememberMerchantRule: Boolean,
-        fixedItemAdjustmentCents: Long? = null,
-        createNewFixedItemTitle: String? = null,
-        linkedRefundTxId: Long? = existing?.linkedRefundTxId,
-        refundTargetYearMonth: String? = existing?.refundTargetYearMonth,
-        applyFixedRuleToAll: Boolean = false,
-        spreadStartYearMonth: String? = null,
-        savingsGoalId: Long? = existing?.savingsGoalId,
-        transferAccountId: Long? = existing?.transferAccountId,
-        isManualCashDeposit: Boolean = existing?.let(CashDepositMatcher::hasManualCashDepositMarker) ?: false,
-        splitSpec: TransactionSplitSpec? = null,
-        linkedCostExpenseIds: List<Long>? = null // Costs of an income ("Versand"); null keeps the current ones
+        fixedItemAdjustmentCents: Long?,
+        createNewFixedItemTitle: String?,
+        linkedRefundTxId: Long?,
+        refundTargetYearMonth: String?,
+        applyFixedRuleToAll: Boolean,
+        spreadStartYearMonth: String?,
+        savingsGoalId: Long?,
+        transferAccountId: Long?,
+        isManualCashDeposit: Boolean,
+        splitSpec: TransactionSplitSpec?,
+        linkedCostExpenseIds: List<Long>?
     ) {
         // All writes of one save (booking, split part, rule, fixed item, placeholders) land together or not at all
         repository.atomically {
             val createdAccountsForUndo = mutableListOf<AccountEntity>()
-            val resolvedAccountId = ensureAccountId(accountId, createdAccountsForUndo)
+            val resolvedAccountId = transactionHelpers.ensureAccountId(accountId, createdAccountsForUndo)
             val trimmedMerchant = merchantInput.trim()
             val safeDay = dayOfMonth.coerceIn(1, DateUtils.daysInMonth(yearMonth))
             val dateKey = DateUtils.makeDateKey(yearMonth, safeDay)
@@ -182,7 +189,7 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
                     val adjustedFixed = targetFixed.copy(amountCents = fixedItemAdjustmentCents)
                     repository.upsertFixedItem(adjustedFixed)
                     // Otherwise e.g. the November auto-booking keeps the old amount after adjusting it via October
-                    syncedPlaceholdersForUndo = syncAutoPlaceholders(adjustedFixed, exceptTxId = existing?.id)
+                    syncedPlaceholdersForUndo = transactionHelpers.syncAutoPlaceholders(adjustedFixed, exceptTxId = existing?.id)
                 }
             }
 
@@ -263,7 +270,7 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
                 val rawTargetId = transferAccountId
                     ?: existing?.transferAccountId
                     ?: PayPalTransferMatcher.findPayPalAccount(repository.getAccountsOnce())?.id
-                val ensuredTargetId = rawTargetId?.let { ensureAccountId(it, createdAccountsForUndo) }
+                val ensuredTargetId = rawTargetId?.let { transactionHelpers.ensureAccountId(it, createdAccountsForUndo) }
                 resolvedTransferAccountId = ensuredTargetId?.takeIf { it != resolvedAccountId }
                 if (resolvedTransferAccountId == null) resolvedType = TransactionType.EXPENSE
             }
@@ -296,7 +303,7 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
             // A monthly share stays a share when e.g. only its category changes; another amount is the real payment
             val isShare = existing != null && existing.isProratedFixedShare
             val keepsShare = isShare && effectiveMainAmountCents == existing.amountCents && resolvedFixedId == existing.fixedItemId
-            val (finalAllocMode, finalSpreadCount) = resolveAllocationForFixedItem(
+            val (finalAllocMode, finalSpreadCount) = transactionHelpers.resolveAllocationForFixedItem(
                 fixed = linkedFixedEntity.takeIf { !keepsShare },
                 requestedMode = allocationMode,
                 requestedSpreadCount = spreadMonthsCount
@@ -410,7 +417,7 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
                 val allCategoriesById = repository.getCategoriesOnce().associateBy { it.id }
                 val splitEntity = if (validSplit.splitType == TransactionType.TRANSFER) {
                     val otherAccId = validSplit.splitTransferTargetAccountId
-                        ?.let { ensureAccountId(it, createdAccountsForUndo) }
+                        ?.let { transactionHelpers.ensureAccountId(it, createdAccountsForUndo) }
                         ?.takeIf { it != resolvedAccountId }
                     val updatedAccs = repository.getAccountsOnce().associateBy { it.id }
                     val isIncomingMain = resolvedType == TransactionType.INCOME || resolvedType == TransactionType.REFUND
@@ -469,11 +476,11 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
             // Costs linked to the income (only a variable income keeps them)
             val costLinkChanges = when {
                 resolvedType == TransactionType.INCOME && resolvedFixedId == null ->
-                    linkedCostExpenseIds?.let { relinkIncomeCosts(savedId, it.toSet()) }.orEmpty()
-                existing?.type == TransactionType.INCOME -> relinkIncomeCosts(savedId, emptySet())
+                    linkedCostExpenseIds?.let { transactionHelpers.relinkIncomeCosts(savedId, it.toSet()) }.orEmpty()
+                existing?.type == TransactionType.INCOME -> transactionHelpers.relinkIncomeCosts(savedId, emptySet())
                 else -> emptyList()
             }
-            val goalSnapshotsForUndo = syncSavingsGoalsForChanges(
+            val goalSnapshotsForUndo = transactionHelpers.syncSavingsGoalsForChanges(
                 listOf(existing to txToSave.copy(id = savedId)) + costLinkChanges
             )
             // Still the same side of the same transfer (only amount, date or the paying account changed): the other side
@@ -487,14 +494,14 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
                 }
             val releasedPartnerForUndo = if (keepsTransferRole) {
                 existing?.takeIf { it.amountCents != effectiveMainAmountCents }
-                    ?.let { resizeTransferPartner(it, effectiveMainAmountCents) }
+                    ?.let { transferActions.resizeTransferPartner(it, effectiveMainAmountCents) }
             } else {
                 existing
                     ?.takeIf {
                         it.type != resolvedType || it.transferAccountId != resolvedTransferAccountId ||
                             it.accountId != resolvedAccountId || it.amountCents != effectiveMainAmountCents
                     }
-                    ?.let { releaseTransferPartner(it) }
+                    ?.let { transferActions.releaseTransferPartner(it) }
             }
 
             val deletedAutoPlaceholders = mutableListOf<TransactionEntity>()
@@ -508,7 +515,7 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
 
             if (resolvedFixedId != null && !txToSave.isAutoGeneratedFixed) {
                 // Remove duplicate auto-generated placeholder for this Fixposten in this month
-                removeAutoPlaceholdersForFixed(
+                transactionHelpers.removeAutoPlaceholdersForFixed(
                     fixedItemId = resolvedFixedId,
                     yearMonth = yearMonth,
                     txType = resolvedType,
@@ -552,7 +559,7 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
                         }
                         if (other.fixedItemId != resolvedFixedId || other.categoryId != nextCategoryId) {
                             retroFixedUpdatedSnapshots.add(other)
-                            val (otherMode, otherCount) = resolveAllocationForFixedItem(
+                            val (otherMode, otherCount) = transactionHelpers.resolveAllocationForFixedItem(
                                 fixed = linkedFixedEntity,
                                 requestedMode = other.allocationMode,
                                 requestedSpreadCount = other.spreadMonthsCount
@@ -568,7 +575,7 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
                             )
                             affectedBudgetMonths.add(other.yearMonth)
                         }
-                        removeAutoPlaceholdersForFixed(
+                        transactionHelpers.removeAutoPlaceholdersForFixed(
                             fixedItemId = resolvedFixedId,
                             yearMonth = other.yearMonth,
                             txType = other.type,
@@ -578,7 +585,7 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
                 }
 
                 // Automatically update Fixposten's planned dayOfMonth from the chronologically latest real booking
-                updatedDayOfMonth = syncFixedItemDayOfMonth(resolvedFixedId, fixedSnapshotsForUndo)
+                updatedDayOfMonth = transactionHelpers.syncFixedItemDayOfMonth(resolvedFixedId, fixedSnapshotsForUndo)
             }
 
             // Only update the merchant rule and retroactively sync other bookings when the user
@@ -615,7 +622,7 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
                         other.id !in alreadyFixedIds &&
                         !other.isAutoGeneratedFixed &&
                         !(other.isCategoryManual && other.categoryId != null) &&
-                        isCompatibleTypeForCategorySync(resolvedType, other.type) &&
+                        transactionHelpers.isCompatibleTypeForCategorySync(resolvedType, other.type) &&
                         other.merchantName.trim().lowercase() == merchantKey &&
                         other.categoryId != targetCatId
                 }
@@ -643,13 +650,13 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
             // Refunds linked to an expense whose category changed move along with it
             val movedRefundSnapshots = mutableListOf<TransactionEntity>()
             if (existing != null && existing.type == TransactionType.EXPENSE && resolvedType == TransactionType.EXPENSE) {
-                movedRefundSnapshots += moveLinkedRefundsWithExpense(existing, resolvedCategoryId)
+                movedRefundSnapshots += transactionActions.moveLinkedRefundsWithExpense(existing, resolvedCategoryId)
             }
             val retroUpdated = retroFixedUpdatedSnapshots + retroCategoryUpdatedSnapshots
             if (retroUpdated.isNotEmpty()) {
                 val currentById = repository.getAllTransactionsOnce().associateBy { it.id }
                 retroUpdated.forEach { before ->
-                    movedRefundSnapshots += moveLinkedRefundsWithExpense(before, currentById[before.id]?.categoryId)
+                    movedRefundSnapshots += transactionActions.moveLinkedRefundsWithExpense(before, currentById[before.id]?.categoryId)
                 }
             }
             movedRefundSnapshots.forEach { affectedBudgetMonths.add(FinanceCalculator.effectiveRefundYearMonth(it)) }
@@ -658,7 +665,7 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
             if (isIncomeBackPay && resolvedFixedId != null) {
                 FinanceCalculator.incomeSpread(txToSave)?.let { spread ->
                     FinanceCalculator.spreadMonths(spread).forEach { ym ->
-                        removeAutoPlaceholdersForFixed(
+                        transactionHelpers.removeAutoPlaceholdersForFixed(
                             fixedItemId = resolvedFixedId,
                             yearMonth = ym,
                             txType = TransactionType.INCOME,
@@ -672,7 +679,7 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
             // If an existing booking was unlinked from a previous Fixposten, re-sync that old Fixposten's day
             val previousFixedId = existing?.fixedItemId
             if (previousFixedId != null && previousFixedId != resolvedFixedId) {
-                syncFixedItemDayOfMonth(previousFixedId, fixedSnapshotsForUndo)
+                transactionHelpers.syncFixedItemDayOfMonth(previousFixedId, fixedSnapshotsForUndo)
             }
 
             val label = buildString {
@@ -691,11 +698,11 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
                 }
                 if (movedRefundSnapshots.isNotEmpty()) {
                     append(" · Kategorie")
-                    append(linkedRefundsSuffix(movedRefundSnapshots.size).replaceFirst(" und", ""))
+                    append(transactionActions.linkedRefundsSuffix(movedRefundSnapshots.size).replaceFirst(" und", ""))
                     append(" angepasst")
                 }
             }
-            pushUndo(label) {
+            core.pushUndo(label) {
                 movedRefundSnapshots.forEach { repository.upsertTransaction(it) }
                 costLinkChanges.forEach { (previous, _) -> repository.upsertTransaction(previous) }
                 createdSplitTxId?.let { repository.deleteTransactionById(it) }
@@ -724,10 +731,10 @@ interface TransactionSaveActions : ViewModelCore, TransactionHelpers, TransferAc
             if ((resolvedType == TransactionType.INCOME && resolvedSavingsGoalId == null) ||
                 validSplit?.splitType == TransactionType.INCOME
             ) {
-                importCommitter.offsetCashDeposits()?.let { pushUndo(it.label, it.revert) }
+                importCommitter.offsetCashDeposits()?.let { core.pushUndo(it.label, it.revert) }
             }
 
-            affectedBudgetMonths.forEach { ym -> checkAndNotifyBudgets(ym) }
+            affectedBudgetMonths.forEach { ym -> core.checkAndNotifyBudgets(ym) }
         }
     }
 }

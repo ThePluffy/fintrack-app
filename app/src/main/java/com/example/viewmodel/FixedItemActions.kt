@@ -10,12 +10,19 @@ import com.example.domain.CsvBankImporter
 import com.example.domain.DateUtils
 import com.example.domain.FinanceCalculator
 import com.example.domain.IndividualTariff
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Fixposten (fixed income / expenses and contracts) of [FinanzKompassViewModel]: save, delete, tariff and
  * contract decisions, and linking bookings that existed before the Fixposten.
  */
-interface FixedItemActions : ViewModelCore, TransactionHelpers {
+class FixedItemActions(
+    private val core: ViewModelCore,
+    private val transactionHelpers: TransactionHelpers,
+    private val uiState: StateFlow<FinanzKompassUiState>
+) {
+    private val repository = core.repository
+    private val preferences = core.preferences
 
     // --- Fixed Items (Income & Expense / Contracts) ---
 
@@ -31,14 +38,14 @@ interface FixedItemActions : ViewModelCore, TransactionHelpers {
         isContract: Boolean,
         providerName: String,
         cancellationNoticeDays: Int,
-        cancellationNoticeMonths: Int = 0,
+        cancellationNoticeMonths: Int,
         contractEndDate: String,
-        startYearMonthInput: String = "",
-        tariffDetails: String = existing?.tariffDetails.orEmpty(),
-        switchDisadvantages: String = existing?.switchDisadvantages.orEmpty(),
-        isBestTariff: Boolean = existing?.let { IndividualTariff.isConfirmedBest(it) } ?: false
+        startYearMonthInput: String,
+        tariffDetails: String,
+        switchDisadvantages: String,
+        isBestTariff: Boolean
     ) {
-        launchIo {
+        core.launchIo {
             // "Gültig ab": blank = no restriction (the dialog pre-fills new items with the current month)
             val resolvedStartYm = when {
                 startYearMonthInput.isBlank() -> ""
@@ -91,12 +98,12 @@ interface FixedItemActions : ViewModelCore, TransactionHelpers {
                         deletedPlaceholderSnapshots.add(placeholder)
                         repository.deleteTransaction(placeholder)
                     }
-                updatedPlaceholderSnapshots.addAll(syncAutoPlaceholders(entity))
+                updatedPlaceholderSnapshots.addAll(transactionHelpers.syncAutoPlaceholders(entity))
             }
 
             val newlyLinked = if (existing == null) linkExistingBookings(entity.copy(id = savedId)) else emptyList()
             repository.ensureAutoFixedTransactionsForMonth(uiState.value.selectedYearMonth)
-            pushUndo(if (existing == null) "Fixposten „${entity.title}“ erstellt${linkedSuffix(newlyLinked.size)}" else "Fixposten „${entity.title}“ geändert") {
+            core.pushUndo(if (existing == null) "Fixposten „${entity.title}“ erstellt${linkedSuffix(newlyLinked.size)}" else "Fixposten „${entity.title}“ geändert") {
                 if (existing == null) {
                     newlyLinked.forEach { repository.upsertTransaction(it) }
                     repository.deleteFixedItemWithAutoPlaceholders(entity.copy(id = savedId))
@@ -111,7 +118,7 @@ interface FixedItemActions : ViewModelCore, TransactionHelpers {
 
     /** "Mein Tarif ist besser": keeps the contract out of the tariff check for a year and remembers why. */
     fun confirmBestTariff(fixedItemId: Long, reason: String) {
-        launchIo {
+        core.launchIo {
             val item = repository.getFixedItemsOnce().firstOrNull { it.id == fixedItemId } ?: return@launchIo
             val reasonText = reason.trim()
             val updated = item.copy(
@@ -123,19 +130,19 @@ interface FixedItemActions : ViewModelCore, TransactionHelpers {
             )
             repository.upsertFixedItem(updated)
             clearTariffHints(updated)
-            pushUndo("„${item.title}“ als günstigster Tarif gemerkt") { repository.upsertFixedItem(item) }
+            core.pushUndo("„${item.title}“ als günstigster Tarif gemerkt") { repository.upsertFixedItem(item) }
         }
     }
 
     /** Marks a contract as already cancelled so Kündigungswecker stops warning for this term. */
     fun markContractCancelled(fixedItemId: Long) {
-        launchIo {
+        core.launchIo {
             val item = repository.getFixedItemsOnce().firstOrNull { it.id == fixedItemId } ?: return@launchIo
             if (item.isCancelled) return@launchIo
             val updated = item.copy(isCancelled = true)
             repository.upsertFixedItem(updated)
             preferences.clearContractDeadlineKeysFor(fixedItemId)
-            pushUndo("„${item.title}“ als gekündigt markiert") {
+            core.pushUndo("„${item.title}“ als gekündigt markiert") {
                 repository.upsertFixedItem(item)
             }
         }
@@ -143,14 +150,14 @@ interface FixedItemActions : ViewModelCore, TransactionHelpers {
 
     /** Advances a contract's end date to the next cycle when the user decides to keep/renew it. */
     fun extendContractNextCycle(fixedItemId: Long) {
-        launchIo {
+        core.launchIo {
             val item = repository.getFixedItemsOnce().firstOrNull { it.id == fixedItemId } ?: return@launchIo
-            val nextEndDate = ContractDeadlines.advanceContractEndDate(item, _todayDateKey.value)
+            val nextEndDate = ContractDeadlines.advanceContractEndDate(item, core.todayDateKey.value)
             val updated = item.copy(contractEndDate = nextEndDate, isCancelled = false)
             repository.upsertFixedItem(updated)
             preferences.clearContractDeadlineKeysFor(fixedItemId)
             repository.ensureAutoFixedTransactionsForMonth(uiState.value.selectedYearMonth)
-            pushUndo("„${item.title}“ behalten · Laufzeit bis $nextEndDate") {
+            core.pushUndo("„${item.title}“ behalten · Laufzeit bis $nextEndDate") {
                 repository.upsertFixedItem(item)
             }
         }
@@ -171,7 +178,7 @@ interface FixedItemActions : ViewModelCore, TransactionHelpers {
             (if (item.switchDisadvantages.isBlank()) "" else " ${item.switchDisadvantages.trim().replace("\n", " ")}")
 
     fun deleteFixedItem(item: FixedItemEntity) {
-        launchIo {
+        core.launchIo {
             val allTx = repository.getAllTransactionsOnce()
             val autoPlaceholders = allTx.filter { it.isAutoGeneratedFixed && it.fixedItemId == item.id }
             val realLinkedTxs = allTx.filter { !it.isAutoGeneratedFixed && it.fixedItemId == item.id }
@@ -182,7 +189,7 @@ interface FixedItemActions : ViewModelCore, TransactionHelpers {
             linkedRules.forEach { repository.upsertMerchantRule(it.copy(linkedFixedItemId = null)) }
             repository.deleteFixedItem(item)
 
-            pushUndo("Fixposten „${item.title}“ gelöscht") {
+            core.pushUndo("Fixposten „${item.title}“ gelöscht") {
                 repository.upsertFixedItem(item)
                 autoPlaceholders.forEach { repository.upsertTransaction(it) }
                 realLinkedTxs.forEach { repository.upsertTransaction(it) }
@@ -195,7 +202,7 @@ interface FixedItemActions : ViewModelCore, TransactionHelpers {
     suspend fun linkExistingBookings(fixed: FixedItemEntity): List<TransactionEntity> {
         val matches = CsvBankImporter.findBookingsForNewFixedItem(fixed, repository.getAllTransactionsOnce())
         matches.forEach { tx ->
-            val (mode, count) = resolveAllocationForFixedItem(
+            val (mode, count) = transactionHelpers.resolveAllocationForFixedItem(
                 fixed, tx.allocationMode, tx.spreadMonthsCount
             )
             repository.upsertTransaction(

@@ -15,18 +15,30 @@ import com.example.domain.IndividualTariff
 import com.example.system.NotificationHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Insurance checks, life profile and tariff alerts, the AI contract upload and the contract / insurance check
  * of [FinanzKompassViewModel].
  */
-interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions {
+class ContractActions(
+    private val core: ViewModelCore,
+    private val transactionHelpers: TransactionHelpers,
+    private val fixedItemActions: FixedItemActions,
+    private val uiState: StateFlow<FinanzKompassUiState>
+) {
+    private val repository = core.repository
+    private val preferences = core.preferences
+    private val aiService = core.aiService
+
+    private var contractCheckJob: Job? = null
 
     fun linkInsuranceToFixedItem(insurance: InsuranceCheckEntity, fixedItemId: Long) {
-        launchIo {
+        core.launchIo {
             val prev = insurance
             repository.upsertInsuranceCheck(
                 insurance.copy(
@@ -34,14 +46,14 @@ interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions 
                     status = InsuranceStatus.COVERED
                 )
             )
-            pushUndo("„${insurance.insuranceType}“ mit Fixposten gekoppelt") {
+            core.pushUndo("„${insurance.insuranceType}“ mit Fixposten gekoppelt") {
                 repository.upsertInsuranceCheck(prev)
             }
         }
     }
 
     fun adoptInsuranceAsFixedItem(insurance: InsuranceCheckEntity, amountCents: Long, interval: String, provider: String) {
-        launchIo {
+        core.launchIo {
             val insCategory = repository.getCategoriesOnce().firstOrNull { it.name.contains("Versicherung", true) }
             val defaultAcc = repository.getAccountsOnce().firstOrNull()
             val fixed = FixedItemEntity(
@@ -64,9 +76,9 @@ interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions 
                     status = InsuranceStatus.COVERED
                 )
             )
-            val newlyLinked = linkExistingBookings(fixed.copy(id = fixedId))
+            val newlyLinked = fixedItemActions.linkExistingBookings(fixed.copy(id = fixedId))
             repository.ensureAutoFixedTransactionsForMonth(uiState.value.selectedYearMonth)
-            pushUndo("„${insurance.insuranceType}“ als Fixposten übernommen${linkedSuffix(newlyLinked.size)}") {
+            core.pushUndo("„${insurance.insuranceType}“ als Fixposten übernommen${fixedItemActions.linkedSuffix(newlyLinked.size)}") {
                 repository.upsertInsuranceCheck(prev)
                 newlyLinked.forEach { repository.upsertTransaction(it) }
                 repository.deleteFixedItemWithAutoPlaceholders(fixed.copy(id = fixedId))
@@ -75,24 +87,24 @@ interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions 
     }
 
     fun updateInsuranceStatus(insurance: InsuranceCheckEntity, newStatus: String) {
-        launchIo {
+        core.launchIo {
             val prev = insurance
             repository.upsertInsuranceCheck(insurance.copy(status = newStatus))
-            pushUndo("Status für „${insurance.insuranceType}“ geändert") {
+            core.pushUndo("Status für „${insurance.insuranceType}“ geändert") {
                 repository.upsertInsuranceCheck(prev)
             }
         }
     }
 
     fun saveLifeProfile(profile: UserLifeProfileEntity) {
-        launchIo {
+        core.launchIo {
             repository.upsertLifeProfile(profile.copy(id = 1))
-            emitMessage("Lebenssituations-Profil gespeichert")
+            core.emitMessage("Lebenssituations-Profil gespeichert")
         }
     }
 
     fun dismissTariffAlert(alertId: Long) {
-        launchIo {
+        core.launchIo {
             repository.dismissTariffAlert(alertId)
         }
     }
@@ -100,8 +112,8 @@ interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions 
     // --- Contract Upload & Tariff / Life-Situation Insurance Check ---
 
     fun analyzeUploadedContract(fileBytes: ByteArray, mimeType: String, fileName: String) {
-        viewModelScope.launch {
-            _aiState.value = _aiState.value.copy(
+        core.scope.launch {
+            core.aiState.value = core.aiState.value.copy(
                 isAnalyzingContract = true,
                 contractUploadError = null,
                 uploadedContractAnalysis = null
@@ -118,22 +130,22 @@ interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions 
                 )
             }
             result.onSuccess { analysis ->
-                _aiState.value = _aiState.value.copy(
+                core.aiState.value = core.aiState.value.copy(
                     isAnalyzingContract = false,
                     uploadedContractAnalysis = analysis
                 )
             }.onFailure { err ->
-                _aiState.value = _aiState.value.copy(
+                core.aiState.value = core.aiState.value.copy(
                     isAnalyzingContract = false,
                     contractUploadError = err.localizedMessage ?: "Vertrag konnte nicht ausgewertet werden."
                 )
-                emitMessage(err.localizedMessage ?: "Vertrag konnte nicht ausgewertet werden.")
+                core.emitMessage(err.localizedMessage ?: "Vertrag konnte nicht ausgewertet werden.")
             }
         }
     }
 
     fun clearUploadedContractAnalysis() {
-        _aiState.value = _aiState.value.copy(
+        core.aiState.value = core.aiState.value.copy(
             uploadedContractAnalysis = null,
             contractUploadError = null
         )
@@ -151,14 +163,14 @@ interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions 
         isContract: Boolean,
         providerName: String,
         cancellationNoticeDays: Int,
-        cancellationNoticeMonths: Int = 0,
+        cancellationNoticeMonths: Int,
         contractEndDate: String,
-        startYearMonthInput: String = "",
-        tariffDetails: String = analysis.individualDetails,
-        switchDisadvantages: String = analysis.switchDisadvantages,
-        isBestTariff: Boolean = false
+        startYearMonthInput: String,
+        tariffDetails: String,
+        switchDisadvantages: String,
+        isBestTariff: Boolean
     ) {
-        launchIo {
+        core.launchIo {
             val entity = FixedItemEntity(
                 startYearMonth = if (startYearMonthInput.isBlank()) "" else {
                     DateUtils.parseFlexibleYearMonth(startYearMonthInput) ?: DateUtils.currentYearMonth()
@@ -193,7 +205,7 @@ interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions 
                 return@launchIo
             }
             val savedId = repository.upsertFixedItem(entity)
-            val newlyLinked = linkExistingBookings(entity.copy(id = savedId))
+            val newlyLinked = fixedItemActions.linkExistingBookings(entity.copy(id = savedId))
             repository.ensureAutoFixedTransactionsForMonth(uiState.value.selectedYearMonth)
 
             val now = System.currentTimeMillis()
@@ -239,7 +251,7 @@ interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions 
 
             preferences.setLastInsuranceCheckMillis(now)
             clearUploadedContractAnalysis()
-            pushUndo("Vertrag „${entity.title}“ aus Dokument übernommen${linkedSuffix(newlyLinked.size)}") {
+            core.pushUndo("Vertrag „${entity.title}“ aus Dokument übernommen${fixedItemActions.linkedSuffix(newlyLinked.size)}") {
                 newlyLinked.forEach { repository.upsertTransaction(it) }
                 repository.deleteFixedItemWithAutoPlaceholders(entity.copy(id = savedId))
                 insuranceSnapshotForUndo?.let { repository.upsertInsuranceCheck(it) }
@@ -261,19 +273,24 @@ interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions 
             bestTariffConfirmedAt = maxOf(existing.bestTariffConfirmedAt, uploaded.bestTariffConfirmedAt)
         )
         repository.upsertFixedItem(updated)
-        val placeholders = syncAutoPlaceholders(updated)
-        if (IndividualTariff.isConfirmedBest(updated)) clearTariffHints(updated)
+        val placeholders = transactionHelpers.syncAutoPlaceholders(updated)
+        if (IndividualTariff.isConfirmedBest(updated)) fixedItemActions.clearTariffHints(updated)
         clearUploadedContractAnalysis()
-        pushUndo("Vertrag „${existing.title}“ mit den Daten aus dem Dokument aktualisiert") {
+        core.pushUndo("Vertrag „${existing.title}“ mit den Daten aus dem Dokument aktualisiert") {
             repository.upsertFixedItem(existing)
             placeholders.forEach { repository.upsertTransaction(it) }
         }
     }
 
+    /** Stops a running contract check without touching the dialog state (app reset). */
+    fun cancelContractCheckJob() {
+        contractCheckJob?.cancel()
+    }
+
     fun cancelContractCheck() {
         contractCheckJob?.cancel()
         contractCheckJob = null
-        _aiState.value = _aiState.value.copy(
+        core.aiState.value = core.aiState.value.copy(
             isCheckingContracts = false,
             contractCheckSummary = "Prüfung abgebrochen."
         )
@@ -281,8 +298,8 @@ interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions 
 
     fun runContractAndInsuranceCheck() {
         contractCheckJob?.cancel()
-        contractCheckJob = viewModelScope.launch {
-            _aiState.value = _aiState.value.copy(
+        contractCheckJob = core.scope.launch {
+            core.aiState.value = core.aiState.value.copy(
                 isCheckingContracts = true,
                 contractCheckError = null,
                 contractCheckSummary = null
@@ -295,11 +312,11 @@ interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions 
 
             // Abort immediately if there are no contracts / fixed expenses to check!
             if (activeContracts.isEmpty()) {
-                _aiState.value = _aiState.value.copy(
+                core.aiState.value = core.aiState.value.copy(
                     isCheckingContracts = false,
                     contractCheckSummary = null
                 )
-                emitMessage("Keine Verträge oder Fixkosten zum Prüfen vorhanden.")
+                core.emitMessage("Keine Verträge oder Fixkosten zum Prüfen vorhanden.")
                 return@launch
             }
 
@@ -333,12 +350,12 @@ interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions 
                         insurances.filter { it.aiAssessment.isNotBlank() && it.status == InsuranceStatus.COVERED && it.aiSavingsHintCents <= 0L }
                             .forEach { repository.upsertInsuranceCheck(it.copy(aiAssessment = "")) }
                     }
-                    _aiState.value = _aiState.value.copy(
+                    core.aiState.value = core.aiState.value.copy(
                         isCheckingContracts = false,
                         contractCheckSummary = null,
                         missingLifeQuestions = emptyList()
                     )
-                    emitMessage("Prüfung beendet: Alles optimal, kein Handlungsbedarf.")
+                    core.emitMessage("Prüfung beendet: Alles optimal, kein Handlungsbedarf.")
                     return@launch
                 }
 
@@ -385,7 +402,7 @@ interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions 
                     if (cheaper.isNotEmpty() && notifySettings.tariffCheckEnabled) {
                         val totalSave = cheaper.sumOf { it.monthlySavingsCents }
                         NotificationHelper.showTariffSavingsNotification(
-                            context = getApplication(),
+                            context = core.app,
                             title = "Günstigere Vertragstarife gefunden",
                             message = if (notifySettings.appLockEnabled) "Details siehst du in FinTrack."
                             else "Geschätztes Sparpotenzial: ca. ${CurrencyUtils.formatEuro(totalSave)}/Monat."
@@ -397,13 +414,13 @@ interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions 
                 } else {
                     null
                 }
-                _aiState.value = _aiState.value.copy(
+                core.aiState.value = core.aiState.value.copy(
                     isCheckingContracts = false,
                     contractCheckSummary = actionableSummary,
                     missingLifeQuestions = questions
                 )
             }.onFailure { err ->
-                _aiState.value = _aiState.value.copy(
+                core.aiState.value = core.aiState.value.copy(
                     isCheckingContracts = false,
                     contractCheckError = err.localizedMessage ?: "Tarif- & Versicherungscheck fehlgeschlagen."
                 )
@@ -412,10 +429,10 @@ interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions 
     }
 
     fun submitLifeFollowUpAnswers(answers: Map<String, String>) {
-        launchIo {
+        core.launchIo {
             val current = repository.getLifeProfileOnce()
             val merged = runCatching { JSONObject(current.extraAnswersJson) }.getOrDefault(JSONObject())
-            val questionByKey = _aiState.value.missingLifeQuestions.associateBy { it.key }
+            val questionByKey = core.aiState.value.missingLifeQuestions.associateBy { it.key }
             val contracts = repository.getFixedItemsOnce().associateBy { it.id }.toMutableMap()
             answers.filterValues { it.isNotBlank() }.forEach { (k, v) ->
                 val contract = IndividualTariff.contractIdOf(k)?.let { contracts[it] }
@@ -428,7 +445,7 @@ interface ContractActions : ViewModelCore, TransactionHelpers, FixedItemActions 
                 }
             }
             repository.upsertLifeProfile(current.copy(extraAnswersJson = merged.toString()))
-            _aiState.value = _aiState.value.copy(missingLifeQuestions = emptyList())
+            core.aiState.value = core.aiState.value.copy(missingLifeQuestions = emptyList())
             runContractAndInsuranceCheck()
         }
     }

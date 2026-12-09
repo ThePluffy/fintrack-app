@@ -1,9 +1,7 @@
 package com.example.viewmodel
 
-import android.app.Application
 import android.net.Uri
 import com.example.ai.MERCHANT_LOOKUP_TIMEOUT_MS
-import com.example.bank.BankState
 import com.example.bank.BankSyncManager
 import com.example.bank.FirstImport
 import com.example.data.model.AccountEntity
@@ -23,6 +21,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 
 /**
@@ -30,13 +30,32 @@ import kotlinx.coroutines.flow.update
  * edit the preview and commit it. The bank connection reuses this preview (see [BankConnectionActions]).
  * Also holds the CSV size limit helpers that the UI uses.
  */
-interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
+class CsvImportActions(
+    private val core: ViewModelCore,
+    private val transferActions: TransferActions,
+    private val aiAssistActions: AiAssistActions,
+    private val bankStatus: BankStatus,
+    private val uiState: StateFlow<FinanzKompassUiState>
+) {
+    private val repository = core.repository
+    private val importCommitter = core.importCommitter
+    private val preferences = core.preferences
+    private val aiService = core.aiService
+    private val bankStore = core.bankStore
 
-    /** Implemented in [BankConnectionActions]. */
-    fun restoreBankState(snapshot: BankState)
+    /** The bank's first import while it is shown in the preview; confirmed when the preview is committed. */
+    @Volatile
+    private var pendingFirstImport: FirstImport? = null
 
-    /** Implemented in [BankConnectionActions]. */
-    fun confirmFirstBankImport(first: FirstImport)
+    /** Reading and parsing of the chosen CSV file; cancelled when the preview closes or another import starts. */
+    internal var csvParseJob: Job? = null
+        private set
+
+    private var csvWebLookupJob: Job? = null
+    private val isCommittingCsvImport = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** True while [commitCsvImport] writes the preview into the database. */
+    val isCommitting: Boolean get() = isCommittingCsvImport.get()
 
     // --- CSV Import & AI Receipt Scan & AI Categorization ---
 
@@ -48,7 +67,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
     fun parseCsvFromUri(uri: Uri, targetAccountId: Long?) {
         csvWebLookupJob?.cancel()
         pendingFirstImport = null
-        _aiState.update {
+        core.aiState.update {
             it.copy(
                 isParsingCsv = true,
                 csvPreview = null,
@@ -61,7 +80,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
             )
         }
         csvParseJob?.cancel()
-        csvParseJob = launchIo {
+        csvParseJob = core.launchIo {
             try {
                 var unreadableReason: String? = null
                 val csvContent = try {
@@ -74,7 +93,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
                     val msg = unreadableReason
                         ?: "Die ausgewählte CSV-Datei konnte nicht gelesen werden. Bitte wähle die Datei erneut aus."
                     AppErrorLogger.logError("CSV-Import", msg)
-                    _aiState.update {
+                    core.aiState.update {
                         it.copy(
                             isParsingCsv = false,
                             csvPreview = CsvParseResult(
@@ -98,7 +117,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
                 if (targetAccount == null) {
                     val msg = "Kein Zielkonto vorhanden. Bitte lege zuerst ein Konto an."
                     AppErrorLogger.logError("CSV-Import", msg)
-                    _aiState.update {
+                    core.aiState.update {
                         it.copy(
                             isParsingCsv = false,
                             csvPreview = CsvParseResult(
@@ -119,7 +138,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
             } catch (e: Exception) {
                 val msg = "CSV-Import fehlgeschlagen: ${e.localizedMessage ?: "Unbekannter Fehler"}"
                 AppErrorLogger.logError("CSV-Import", "Unerwarteter Fehler beim CSV-Import (${e.javaClass.simpleName})")
-                _aiState.update {
+                core.aiState.update {
                     it.copy(
                         isParsingCsv = false,
                         csvPreview = CsvParseResult(
@@ -138,7 +157,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
     fun parseCsvText(csvContent: String, targetAccount: AccountEntity) {
         csvWebLookupJob?.cancel()
         pendingFirstImport = null
-        _aiState.update {
+        core.aiState.update {
             it.copy(
                 isParsingCsv = true,
                 csvPreview = null,
@@ -151,7 +170,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
             )
         }
         csvParseJob?.cancel()
-        csvParseJob = launchIo {
+        csvParseJob = core.launchIo {
             try {
                 val accounts = repository.getAccountsOnce()
                 parseCsvContentInternal(csvContent, targetAccount, accounts)
@@ -160,7 +179,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
             } catch (e: Exception) {
                 val msg = "CSV-Import fehlgeschlagen: ${e.localizedMessage ?: "Unbekannter Fehler"}"
                 AppErrorLogger.logError("CSV-Import", "Unerwarteter Fehler beim CSV-Parsing (${e.javaClass.simpleName})")
-                _aiState.update {
+                core.aiState.update {
                     it.copy(
                         isParsingCsv = false,
                         csvPreview = CsvParseResult(
@@ -207,7 +226,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
         }
         // Closed or replaced meanwhile (another file, bank preview): this result must not come back
         currentCoroutineContext().ensureActive()
-        _aiState.update {
+        core.aiState.update {
             it.copy(
                 isParsingCsv = false,
                 csvPreview = parsed,
@@ -228,7 +247,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
 
     private fun readCsvUriText(uri: Uri): String? {
         return runCatching {
-            val bytes = getApplication<Application>().contentResolver
+            val bytes = core.app.contentResolver
                 .openInputStream(uri)?.use { input ->
                     // A bank statement is a few hundred KB; anything far larger is not one and would exhaust memory
                     val limited = input.readNBytesCompat(MAX_CSV_BYTES + 1)
@@ -284,16 +303,16 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
         if (unknownByKey.isEmpty()) return
 
         csvWebLookupJob?.cancel()
-        csvWebLookupJob = launchIo {
+        csvWebLookupJob = core.launchIo {
             // Switched off in the settings: unknown merchants stay open for the user, nothing is sent to Google
             if (!preferences.getSettingsOnce().autoMerchantLookupEnabled) return@launchIo
             if (!aiService.isAiConfigured() || !aiService.isWebSearchAllowed()) return@launchIo
             val catNames = categories.map { it.name }
             var completed = 0
             var skipped = 0
-            // All preview mutations go through _aiState.update (atomic): this job runs on an IO thread while the
+            // All preview mutations go through core.aiState.update (atomic): this job runs on an IO thread while the
             // user edits categories on the main thread – a plain read-modify-write could drop the user's choice.
-            _aiState.update {
+            core.aiState.update {
                 it.copy(
                     isLookingUpCsvMerchants = true,
                     csvLookupCompleted = 0,
@@ -304,7 +323,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
 
             for ((merchantKey, groupItems) in unknownByKey) {
                 // Skip lookup immediately if the user already manually assigned this merchant!
-                val stillNeedsLookup = _aiState.value.csvPreview?.items?.any {
+                val stillNeedsLookup = core.aiState.value.csvPreview?.items?.any {
                     it.merchantName.trim().lowercase() == merchantKey &&
                         !it.isDuplicate &&
                         it.categoryId == null
@@ -312,7 +331,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
                 if (!stillNeedsLookup) {
                     completed++
                     val completedSoFar = completed
-                    _aiState.update { it.copy(csvLookupCompleted = completedSoFar) }
+                    core.aiState.update { it.copy(csvLookupCompleted = completedSoFar) }
                     continue
                 }
 
@@ -329,7 +348,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
 
                 val matchedCat = res.getOrNull()?.let { sug ->
                     if (!sug.needsManualInput || sug.suggestedCategoryName.isNotBlank()) {
-                        resolveCategoryMatch(sug.suggestedCategoryName, categories)
+                        aiAssistActions.resolveCategoryMatch(sug.suggestedCategoryName, categories)
                     } else null
                 }
                 val hint = res.getOrNull()?.reason.orEmpty()
@@ -340,7 +359,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
 
                 val completedSoFar = completed
                 val skippedSoFar = skipped
-                _aiState.update { st ->
+                core.aiState.update { st ->
                     val currentPreview = st.csvPreview ?: return@update st
                     val updatedItems = currentPreview.items.map { item ->
                         if (item.merchantName.trim().lowercase() == merchantKey && item.categoryId == null) {
@@ -373,21 +392,26 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
                 }
             }
 
-            _aiState.update { it.copy(isLookingUpCsvMerchants = false) }
+            core.aiState.update { it.copy(isLookingUpCsvMerchants = false) }
         }
+    }
+
+    /** Stops the merchant lookup without touching the preview (app reset). */
+    fun cancelWebLookupJob() {
+        csvWebLookupJob?.cancel()
     }
 
     fun cancelCsvWebLookup() {
         csvWebLookupJob?.cancel()
         csvWebLookupJob = null
-        _aiState.update { it.copy(isLookingUpCsvMerchants = false) }
+        core.aiState.update { it.copy(isLookingUpCsvMerchants = false) }
     }
 
     fun clearCsvPreview() {
         cancelCsvWebLookup()
         csvParseJob?.cancel()
         pendingFirstImport = null
-        _aiState.update {
+        core.aiState.update {
             it.copy(
                 isParsingCsv = false,
                 csvPreview = null,
@@ -400,9 +424,23 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
         }
     }
 
+    /** Shows the first bookings of a bank connection in the import preview (see [BankConnectionActions]). */
+    suspend fun showBankImportPreview(first: FirstImport) {
+        clearCsvPreview()
+        pendingFirstImport = first
+        core.aiState.update { it.copy(csvPreview = first.result, isBankPreview = true) }
+        startCsvUnknownMerchantWebLookup(first.result, repository.getCategoriesOnce())
+    }
+
+    private fun confirmFirstBankImport(first: FirstImport) {
+        pendingFirstImport = null
+        core.bankSync.confirmFirstImport(first)
+        bankStatus.refresh()
+    }
+
     fun updateCsvPreviewItemCategory(itemId: String, categoryId: Long?) {
         val catName = uiState.value.categories.firstOrNull { it.id == categoryId }?.name
-        _aiState.update { st ->
+        core.aiState.update { st ->
             val current = st.csvPreview ?: return@update st
             val clickedItem = current.items.firstOrNull { it.id == itemId } ?: return@update st
             val (updated, affectedCount) = CsvBankImporter.applyCategoryToMerchant(
@@ -428,15 +466,15 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
         newType: String,
         newCategoryId: Long?,
         applyToSameGroup: Boolean,
-        linkedRefundTxId: Long? = null,
-        linkedRefundPreviewItemId: String? = null,
-        refundTargetYearMonth: String? = null,
-        linkedFixedItemId: Long? = null,
-        transferAccountId: Long? = null
+        linkedRefundTxId: Long?,
+        linkedRefundPreviewItemId: String?,
+        refundTargetYearMonth: String?,
+        linkedFixedItemId: Long?,
+        transferAccountId: Long?
     ) {
         val state = uiState.value
         val allFixedItems = state.fixedIncomeItems + state.fixedExpenseItems
-        _aiState.update { st ->
+        core.aiState.update { st ->
             val current = st.csvPreview ?: return@update st
             val (updated, affectedCount) = CsvBankImporter.updatePreviewItemDetails(
                 items = current.items,
@@ -470,7 +508,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
     }
 
     fun setAllCsvPreviewItemsSelected(selected: Boolean) {
-        _aiState.update { st ->
+        core.aiState.update { st ->
             val current = st.csvPreview ?: return@update st
             val updated = current.items.map { item ->
                 if (item.isDuplicate) item else item.copy(isSelectedForImport = selected)
@@ -480,7 +518,7 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
     }
 
     fun toggleCsvPreviewItemSelected(itemId: String) {
-        _aiState.update { st ->
+        core.aiState.update { st ->
             val current = st.csvPreview ?: return@update st
             val updated = current.items.map { item ->
                 if (item.id == itemId) item.copy(isSelectedForImport = !item.isSelectedForImport) else item
@@ -492,10 +530,10 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
     fun commitCsvImport(items: List<ImportPreviewItem>, rememberCategoriesAsRules: Boolean) {
         if (!isCommittingCsvImport.compareAndSet(false, true)) return
         cancelCsvWebLookup()
-        launchIo {
+        core.launchIo {
             try {
                 val firstImport = pendingFirstImport
-                val statement = _aiState.value.csvPreview?.statementBalance?.takeIf { !_aiState.value.isBankPreview }
+                val statement = core.aiState.value.csvPreview?.statementBalance?.takeIf { !core.aiState.value.isBankPreview }
                 val result = importCommitter.commit(items, rememberCategoriesAsRules)
                 // For the undo: before the first bank import the bank state (otherwise the removed bookings count as
                 // "seen" and never come back), before taking over a statement balance the account's anchor
@@ -510,12 +548,12 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
                 if (statement != null && statementAccountId != null) adoptStatementBalance(statementAccountId, statement)
                 clearCsvPreview()
                 if (result.importedCount == 0) {
-                    emitMessage(result.label)
+                    core.emitMessage(result.label)
                     return@launchIo
                 }
-                pushUndo(result.label) {
+                core.pushUndo(result.label) {
                     result.revert()
-                    bankSnapshot?.let { restoreBankState(it) }
+                    bankSnapshot?.let { bankStatus.restore(it) }
                     accountBeforeStatement?.let { before ->
                         repository.getAccountsOnce().firstOrNull { it.id == before.id }?.let { now ->
                             repository.upsertAccount(
@@ -529,13 +567,13 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
                         }
                     }
                 }
-                markCertainTransfers()
+                transferActions.markCertainTransfers()
                 result.latestYearMonth?.let { latestYm ->
                     // Never silently pull the user back into a finished past month when importing older history.
-                    if (latestYm >= _selectedYearMonth.value) {
-                        _selectedYearMonth.value = latestYm
+                    if (latestYm >= core.selectedYearMonth.value) {
+                        core.selectedYearMonth.value = latestYm
                     }
-                    checkAndNotifyBudgets(latestYm)
+                    core.checkAndNotifyBudgets(latestYm)
                 }
             } finally {
                 isCommittingCsvImport.set(false)
@@ -556,9 +594,9 @@ interface CsvImportActions : ViewModelCore, TransferActions, AiAssistActions {
         val balance = FinanceCalculator.computeAccountBalances(
             repository.getAccountsOnce().filter { it.id == accountId },
             repository.getAllTransactionsOnce(),
-            _todayDateKey.value
+            core.todayDateKey.value
         ).firstOrNull()?.balanceCents ?: return
-        emitMessage("Kontostand ${account.name} aus der CSV übernommen: ${CurrencyUtils.formatEuro(balance)}")
+        core.emitMessage("Kontostand ${account.name} aus der CSV übernommen: ${CurrencyUtils.formatEuro(balance)}")
     }
 }
 

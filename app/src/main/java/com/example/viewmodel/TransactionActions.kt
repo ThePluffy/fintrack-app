@@ -16,7 +16,12 @@ import kotlinx.coroutines.flow.update
  * Other actions on single bookings of [FinanzKompassViewModel]: convert to refund, delete, hide / unhide
  * (moving linked refunds along) and quick category assignment.
  */
-interface TransactionActions : ViewModelCore, TransactionHelpers, TransferActions {
+class TransactionActions(
+    private val core: ViewModelCore,
+    private val transactionHelpers: TransactionHelpers,
+    private val transferActions: TransferActions
+) {
+    private val repository = core.repository
 
     fun quickConvertToRefund(
         tx: TransactionEntity,
@@ -26,10 +31,10 @@ interface TransactionActions : ViewModelCore, TransactionHelpers, TransferAction
     ) {
         // A refund counts as money in: an expense or transfer turned into one would flip its sign on the account
         if (tx.type != TransactionType.INCOME && tx.type != TransactionType.REFUND) {
-            emitMessage("Nur Eingänge können als Rückzahlung markiert werden")
+            core.emitMessage("Nur Eingänge können als Rückzahlung markiert werden")
             return
         }
-        launchIo {
+        core.launchIo {
             val normalizedTarget = refundTargetYearMonth?.takeIf { it.isNotBlank() && it != tx.yearMonth }
             val updated = tx.copy(
                 type = TransactionType.REFUND,
@@ -44,40 +49,40 @@ interface TransactionActions : ViewModelCore, TransactionHelpers, TransferAction
             )
             repository.upsertTransaction(updated)
             // A refund carries no costs: they count as own spending again
-            val costLinkChanges = relinkIncomeCosts(tx.id, emptySet())
-            val goalSnapshots = syncSavingsGoalsForChanges(listOf(tx to updated) + costLinkChanges)
+            val costLinkChanges = transactionHelpers.relinkIncomeCosts(tx.id, emptySet())
+            val goalSnapshots = transactionHelpers.syncSavingsGoalsForChanges(listOf(tx to updated) + costLinkChanges)
 
             val fixedSnapshots = mutableMapOf<Long, FixedItemEntity>()
             tx.fixedItemId?.let { oldFixedId ->
-                syncFixedItemDayOfMonth(oldFixedId, fixedSnapshots)
+                transactionHelpers.syncFixedItemDayOfMonth(oldFixedId, fixedSnapshots)
             }
 
             val monthSuffix = if (normalizedTarget != null) {
                 " (angerechnet in ${DateUtils.formatMonthYearGerman(normalizedTarget)})"
             } else ""
-            pushUndo("„${tx.merchantName}“ als Rückzahlung markiert$monthSuffix") {
+            core.pushUndo("„${tx.merchantName}“ als Rückzahlung markiert$monthSuffix") {
                 repository.upsertTransaction(tx)
                 costLinkChanges.forEach { (previous, _) -> repository.upsertTransaction(previous) }
                 fixedSnapshots.values.forEach { repository.upsertFixedItem(it) }
                 goalSnapshots.forEach { repository.upsertSavingsGoal(it) }
             }
-            checkAndNotifyBudgets(tx.yearMonth)
+            core.checkAndNotifyBudgets(tx.yearMonth)
             if (normalizedTarget != null) {
-                checkAndNotifyBudgets(normalizedTarget)
+                core.checkAndNotifyBudgets(normalizedTarget)
             }
         }
     }
 
     /** Deletes [tx] together with the parts once split off it ("Teil einer Buchung ändern / aufteilen"). */
     fun deleteTransactionWithSplitParts(tx: TransactionEntity) {
-        launchIo {
+        core.launchIo {
             repository.getAllTransactionsOnce().filter { it.splitParentTxId == tx.id }.forEach { deleteTransactionNow(it) }
             deleteTransactionNow(tx)
         }
     }
 
     fun deleteTransaction(tx: TransactionEntity) {
-        launchIo { deleteTransactionNow(tx) }
+        core.launchIo { deleteTransactionNow(tx) }
     }
 
     suspend fun deleteTransactionNow(tx: TransactionEntity) {
@@ -91,7 +96,7 @@ interface TransactionActions : ViewModelCore, TransactionHelpers, TransferAction
             val splitParts = repository.getAllTransactionsOnce().filter { it.splitParentTxId == tx.id }
             splitParts.forEach { repository.upsertTransaction(it.copy(splitParentTxId = null)) }
             // Costs of a deleted income count as own spending again
-            val costLinkChanges = relinkIncomeCosts(tx.id, emptySet())
+            val costLinkChanges = transactionHelpers.relinkIncomeCosts(tx.id, emptySet())
             val expenseIouShares = repository.getIouSharesForExpenseOnce(tx.id)
             val settledPointingShares = repository.getIouSharesOnce()
                 .filter { it.settledByTransactionId == tx.id }
@@ -109,12 +114,12 @@ interface TransactionActions : ViewModelCore, TransactionHelpers, TransferAction
             if (!wasKeptHidden && expenseIouShares.isNotEmpty()) {
                 repository.deleteIouSharesForExpense(tx.id)
             }
-            val goalSnapshots = syncSavingsGoalsForChanges(listOf(tx to null) + costLinkChanges)
-            val releasedPartner = releaseTransferPartner(tx)
+            val goalSnapshots = transactionHelpers.syncSavingsGoalsForChanges(listOf(tx to null) + costLinkChanges)
+            val releasedPartner = transferActions.releaseTransferPartner(tx)
 
             val fixedSnapshots = mutableMapOf<Long, FixedItemEntity>()
             if (tx.fixedItemId != null && !tx.isAutoGeneratedFixed) {
-                syncFixedItemDayOfMonth(tx.fixedItemId, fixedSnapshots)
+                transactionHelpers.syncFixedItemDayOfMonth(tx.fixedItemId, fixedSnapshots)
             }
 
             val label = if (wasKeptHidden) {
@@ -122,7 +127,7 @@ interface TransactionActions : ViewModelCore, TransactionHelpers, TransferAction
             } else {
                 "Buchung „${tx.merchantName}“ gelöscht"
             }
-            pushUndo(label) {
+            core.pushUndo(label) {
                 repository.upsertTransaction(tx)
                 if (!wasKeptHidden && expenseIouShares.isNotEmpty()) {
                     repository.upsertIouShares(expenseIouShares)
@@ -140,50 +145,50 @@ interface TransactionActions : ViewModelCore, TransactionHelpers, TransferAction
 
     fun hideTransaction(tx: TransactionEntity) {
         if (tx.isHidden) return
-        launchIo {
+        core.launchIo {
             val hiddenTx = tx.copy(isHidden = true)
             repository.upsertTransaction(hiddenTx)
-            val goalSnapshots = syncSavingsGoalForTransactionChange(tx, hiddenTx)
-            val releasedPartner = releaseTransferPartner(tx)
+            val goalSnapshots = transactionHelpers.syncSavingsGoalForTransactionChange(tx, hiddenTx)
+            val releasedPartner = transferActions.releaseTransferPartner(tx)
 
             val fixedSnapshots = mutableMapOf<Long, FixedItemEntity>()
             if (tx.fixedItemId != null && !tx.isAutoGeneratedFixed) {
-                syncFixedItemDayOfMonth(tx.fixedItemId, fixedSnapshots)
+                transactionHelpers.syncFixedItemDayOfMonth(tx.fixedItemId, fixedSnapshots)
             }
 
-            pushUndo("Buchung „${tx.merchantName}“ versteckt") {
+            core.pushUndo("Buchung „${tx.merchantName}“ versteckt") {
                 repository.upsertTransaction(tx)
                 releasedPartner?.let { repository.upsertTransaction(it) }
                 fixedSnapshots.values.forEach { repository.upsertFixedItem(it) }
                 goalSnapshots.forEach { repository.upsertSavingsGoal(it) }
             }
-            checkAndNotifyBudgets(tx.yearMonth)
+            core.checkAndNotifyBudgets(tx.yearMonth)
             tx.refundTargetYearMonth?.takeIf { it.isNotBlank() && it != tx.yearMonth }?.let {
-                checkAndNotifyBudgets(it)
+                core.checkAndNotifyBudgets(it)
             }
         }
     }
 
     fun unhideTransaction(tx: TransactionEntity) {
         if (!tx.isHidden) return
-        launchIo {
+        core.launchIo {
             val visibleTx = tx.copy(isHidden = false)
             repository.upsertTransaction(visibleTx)
-            val goalSnapshots = syncSavingsGoalForTransactionChange(tx, visibleTx)
+            val goalSnapshots = transactionHelpers.syncSavingsGoalForTransactionChange(tx, visibleTx)
 
             val fixedSnapshots = mutableMapOf<Long, FixedItemEntity>()
             if (tx.fixedItemId != null && !tx.isAutoGeneratedFixed) {
-                syncFixedItemDayOfMonth(tx.fixedItemId, fixedSnapshots)
+                transactionHelpers.syncFixedItemDayOfMonth(tx.fixedItemId, fixedSnapshots)
             }
 
-            pushUndo("Buchung „${tx.merchantName}“ zurückgeholt") {
+            core.pushUndo("Buchung „${tx.merchantName}“ zurückgeholt") {
                 repository.upsertTransaction(tx)
                 fixedSnapshots.values.forEach { repository.upsertFixedItem(it) }
                 goalSnapshots.forEach { repository.upsertSavingsGoal(it) }
             }
-            checkAndNotifyBudgets(tx.yearMonth)
+            core.checkAndNotifyBudgets(tx.yearMonth)
             tx.refundTargetYearMonth?.takeIf { it.isNotBlank() && it != tx.yearMonth }?.let {
-                checkAndNotifyBudgets(it)
+                core.checkAndNotifyBudgets(it)
             }
         }
     }
@@ -211,7 +216,7 @@ interface TransactionActions : ViewModelCore, TransactionHelpers, TransferAction
     }
 
     fun quickAssignTransactionCategory(tx: TransactionEntity, categoryId: Long, rememberRule: Boolean) {
-        launchIo {
+        core.launchIo {
             val targetCat = repository.getCategoriesOnce().firstOrNull { it.id == categoryId }
             val resolvedScopeFor = { booking: TransactionEntity ->
                 if (booking.type == TransactionType.INCOME &&
@@ -263,7 +268,7 @@ interface TransactionActions : ViewModelCore, TransactionHelpers, TransferAction
                     other.id != tx.id &&
                         !other.isAutoGeneratedFixed &&
                         !(other.isCategoryManual && other.categoryId != null) &&
-                        isCompatibleTypeForCategorySync(tx.type, other.type) &&
+                        transactionHelpers.isCompatibleTypeForCategorySync(tx.type, other.type) &&
                         other.merchantName.trim().lowercase() == merchantKey &&
                         other.categoryId != categoryId
                 }
@@ -287,7 +292,7 @@ interface TransactionActions : ViewModelCore, TransactionHelpers, TransferAction
             } else {
                 "„${tx.merchantName}“ → $catName"
             } + linkedRefundsSuffix(movedRefundSnapshots.size)
-            pushUndo(label) {
+            core.pushUndo(label) {
                 modifiedSnapshots.forEach { repository.upsertTransaction(it) }
                 movedRefundSnapshots.forEach { repository.upsertTransaction(it) }
                 if (prevRule != null) {
@@ -303,7 +308,7 @@ interface TransactionActions : ViewModelCore, TransactionHelpers, TransferAction
                     )
                 }
             }
-            affectedMonths.forEach { ym -> checkAndNotifyBudgets(ym) }
+            affectedMonths.forEach { ym -> core.checkAndNotifyBudgets(ym) }
         }
     }
 }

@@ -17,7 +17,10 @@ import com.example.domain.FinanceCalculator
  * Low-level helpers shared by the booking features of [FinanzKompassViewModel]: keep auto-bookings, Fixposten days,
  * savings goals and income-cost links in sync when a booking changes, and create the cash account on demand.
  */
-interface TransactionHelpers : ViewModelCore {
+class TransactionHelpers(private val core: ViewModelCore) {
+
+    private val repository = core.repository
+    private val importCommitter = core.importCommitter
 
     fun resolveAllocationForFixedItem(
         fixed: FixedItemEntity?,
