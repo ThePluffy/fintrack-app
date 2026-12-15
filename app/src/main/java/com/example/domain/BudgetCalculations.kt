@@ -77,7 +77,7 @@ object BudgetCalculations {
     ): List<BudgetProgress> {
         val visibleTransactions = transactions.filter { !it.isHidden }
         val (frontedByExp, repaidByInc) = IouAndLinkedCostCalculations.buildExclusionMaps(iouShares, visibleTransactions)
-        val refundShares = BookingImpactCalculations.buildRefundShares(visibleTransactions)
+        val refundShares = BookingImpactCalculations.buildRefundShares(visibleTransactions, iouShares)
         val catMap = categories.associateBy { it.id }
         val selectedYear = DateUtils.yearOf(selectedYearMonth)
 

@@ -54,7 +54,9 @@ data class TransactionSaveRequest(
     val isManualCashDeposit: Boolean,
     val splitSpec: TransactionSplitSpec?,
     /** Costs of an income ("Versand"); null keeps the current ones. */
-    val linkedCostExpenseIds: List<Long>?
+    val linkedCostExpenseIds: List<Long>?,
+    /** Lent money a refund pays back; null = none. Only read for refunds. */
+    val repaidShareId: Long? = null
 )
 
 /**
@@ -74,6 +76,7 @@ class TransactionSaveActions(
 
     private val repository = core.repository
     private val importCommitter = core.importCommitter
+    private val lentMoneyRepayments = LentMoneyRepayments(repository)
 
     fun saveTransaction(request: TransactionSaveRequest) {
         core.launchIo {
@@ -101,7 +104,7 @@ class TransactionSaveActions(
             all.count { it.linkedRefundTxId == tx.id && it.id != tx.id }.takeIf { it > 0 }?.let { add("$it Erstattung(en)") }
             all.count { it.splitParentTxId == tx.id }.takeIf { it > 0 }?.let { add("$it Teilbuchung(en)") }
             all.count { it.costOfIncomeTxId == tx.id }.takeIf { it > 0 }?.let { add("$it Kosten") }
-            repository.getIouSharesForExpenseOnce(tx.id).size.takeIf { it > 0 }?.let { add("$it Auslage(n)") }
+            repository.getIouSharesForExpenseOnce(tx.id).size.takeIf { it > 0 }?.let { add("$it × verliehenes Geld") }
         }
         if (parts.isEmpty()) return null
         return "Hinweis: Mit dieser Buchung sind ${parts.joinToString(", ")} verknüpft – bitte prüfen, ob sie noch passen."
@@ -117,6 +120,7 @@ class TransactionSaveActions(
             val savedId = repository.upsertTransaction(tx)
             val saved = tx.copy(id = savedId)
 
+            undo.lentMoney = lentMoneyRepayments.update(saved, request.repaidShareId)
             booking.split?.let { saveSplitPart(request, booking, it, savedId, undo) }
             undo.costLinkChanges = relinkIncomeCosts(request, saved)
             undo.goalSnapshots = transactionHelpers.syncSavingsGoalsForChanges(listOf(request.existing to saved) + undo.costLinkChanges)
@@ -771,9 +775,11 @@ class TransactionSaveActions(
         var prevRule: MerchantRuleEntity? = null
         var createdRule: MerchantRuleEntity? = null
         val movedRefunds = mutableListOf<TransactionEntity>()
+        var lentMoney: LentMoneyRepayments.Undo? = null
 
         suspend fun revert(existing: TransactionEntity?, savedId: Long) {
             movedRefunds.forEach { repository.upsertTransaction(it) }
+            lentMoney?.revert()
             costLinkChanges.forEach { (previous, _) -> repository.upsertTransaction(previous) }
             createdSplitTxId?.let { repository.deleteTransactionById(it) }
             if (existing == null) {

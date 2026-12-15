@@ -44,6 +44,7 @@ import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.FixedItemCalculations
 import com.example.domain.IouAndLinkedCostCalculations
+import com.example.domain.displayName
 import com.example.ui.components.ChoiceDropdown
 import com.example.ui.components.DropdownOption
 import com.example.ui.components.MonthSelectorBar
@@ -78,7 +79,7 @@ fun TransactionsScreen(
     onOpenReceiptScan: () -> Unit,
     onEditTransaction: (TransactionEntity) -> Unit,
     onQuickAssignCategory: (TransactionEntity, Long, Boolean) -> Unit,
-    onQuickConvertToRefund: (TransactionEntity, Long?, Long?, String?) -> Unit = { _, _, _, _ -> },
+    onQuickConvertToRefund: (TransactionEntity, Long?, Long?, String?, Long?) -> Unit = { _, _, _, _, _ -> },
     onOpenIouSplit: (TransactionEntity) -> Unit = {},
     onTopBarActionsChange: (TxTopBarActions?) -> Unit = {}
 ) {
@@ -113,8 +114,8 @@ fun TransactionsScreen(
     val savingsGoalById = remember(state.savingsGoals) {
         state.savingsGoals.associateBy { it.id }
     }
-    val refundShares = remember(state.allTransactions) {
-        BookingImpactCalculations.buildRefundShares(state.allTransactions)
+    val refundShares = remember(state.allTransactions, iouShares) {
+        BookingImpactCalculations.buildRefundShares(state.allTransactions, iouShares)
     }
     val refundsByExpenseId = remember(state.allTransactions) {
         state.allTransactions
@@ -130,6 +131,7 @@ fun TransactionsScreen(
     val linkedCostMaps = remember(state.allTransactions) {
         IouAndLinkedCostCalculations.buildLinkedCostMaps(state.allTransactions)
     }
+    /** Bookings that paid back lent money, with the rows they paid back. */
     val settledSharesByIncomeId = remember(iouShares) {
         iouShares
             .filter { it.isSettled && it.settledByTransactionId != null }
@@ -212,7 +214,7 @@ fun TransactionsScreen(
         }
     }
 
-    val filtered = remember(sourceTransactions, selectedFilter, selectedCategoryIds, variableOnlyFilter, hideAnnual, activeAccountFilterId, searchQuery, catMap, fixedById, state.selectedYearMonth) {
+    val filtered = remember(sourceTransactions, selectedFilter, selectedCategoryIds, variableOnlyFilter, hideAnnual, activeAccountFilterId, searchQuery, catMap, fixedById, state.selectedYearMonth, settledSharesByIncomeId) {
         val q = searchQuery.trim().lowercase()
         // "12,50" / "12.50" / "12" also find bookings by amount
         val queryCents = if (q.isEmpty()) null else CurrencyUtils.parseEuroInputToCents(q)?.takeIf { it > 0L }
@@ -223,7 +225,7 @@ fun TransactionsScreen(
                 TxFilter.UNREVIEWED -> tx.categoryId == null && tx.type != TransactionType.TRANSFER
                 TxFilter.EXPENSES -> tx.type == TransactionType.EXPENSE || tx.type == TransactionType.REFUND
                 TxFilter.INCOME -> tx.type == TransactionType.INCOME
-                TxFilter.REFUNDS -> tx.type == TransactionType.REFUND
+                TxFilter.REFUNDS -> tx.type == TransactionType.REFUND || tx.id in settledSharesByIncomeId
                 TxFilter.TRANSFERS -> tx.type == TransactionType.TRANSFER
                 TxFilter.FIXED -> tx.fixedItemId != null
             }
@@ -359,13 +361,15 @@ fun TransactionsScreen(
         val linkedExpense = tx.linkedRefundTxId?.let { txById[it] }
         // Anything refunded beyond the purchase counts as income, not as refund of this expense
         val refundedTotalCents = if (tx.type == TransactionType.EXPENSE) {
-            (refundsByExpenseId[tx.id]?.sumOf { it.amountCents } ?: 0L).coerceAtMost(tx.amountCents)
+            // Without paid back lent money, which has its own line
+            (refundsByExpenseId[tx.id]?.sumOf { refundShares[it.id]?.refundPartCents ?: it.amountCents } ?: 0L)
+                .coerceAtMost(tx.amountCents)
         } else 0L
         val txIouShares = iouSharesByExpenseId[tx.id].orEmpty()
         val openIouCents = txIouShares.filter { !it.isSettled }.sumOf { it.amountCents }
         val totalIouCents = txIouShares.sumOf { it.amountCents }
         val settledIouNames = settledSharesByIncomeId[tx.id]
-            ?.map { it.personName }
+            ?.map { it.displayName }
             ?.distinct()
             ?.takeIf { it.isNotEmpty() }
             ?.joinToString(", ")
@@ -622,8 +626,9 @@ fun TransactionsScreen(
             transaction = targetTx,
             allTransactions = state.allTransactions,
             categories = state.categories,
-            onConfirm = { catId, linkedExpenseId, targetYm ->
-                onQuickConvertToRefund(targetTx, catId, linkedExpenseId, targetYm)
+            iouShares = iouShares,
+            onConfirm = { catId, linkedExpenseId, targetYm, repaidShareId ->
+                onQuickConvertToRefund(targetTx, catId, linkedExpenseId, targetYm, repaidShareId)
                 refundDialogTx = null
             },
             onDismiss = { refundDialogTx = null }

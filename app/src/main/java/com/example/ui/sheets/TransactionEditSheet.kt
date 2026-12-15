@@ -54,12 +54,14 @@ import com.example.data.model.ExpenseAllocationMode
 import com.example.data.model.FixedItemEntity
 import com.example.data.model.IncomeAllocationScope
 import com.example.data.model.SavingsGoalEntity
+import com.example.data.model.IouShareEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.model.isTransferCounterpart
 import com.example.domain.CashDepositMatcher
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
+import com.example.domain.IouMatcher
 import com.example.domain.PayPalTransferMatcher
 import com.example.ui.components.ChoiceDropdown
 import com.example.ui.components.DropdownOption
@@ -86,6 +88,7 @@ fun TransactionEditDialog(
     fixedIncomeItems: List<FixedItemEntity> = emptyList(),
     savingsGoals: List<SavingsGoalEntity> = emptyList(),
     allTransactions: List<TransactionEntity> = emptyList(),
+    iouShares: List<IouShareEntity> = emptyList(),
     aiState: AiAuxiliaryState,
     onAutoCategorize: (merchant: String, rawPurpose: String) -> Unit,
     onClearAiSuggestion: () -> Unit,
@@ -130,7 +133,9 @@ fun TransactionEditDialog(
         isManualCashDeposit: Boolean,
         splitSpec: TransactionSplitSpec?,
         /** Expenses that are costs of this income ("Versand"); null = unchanged */
-        linkedCostExpenseIds: List<Long>?
+        linkedCostExpenseIds: List<Long>?,
+        /** Lent money this refund pays back; null = none */
+        repaidShareId: Long?
     ) -> Unit
 ) {
     val ext = LocalFinanceColors.current
@@ -246,6 +251,15 @@ fun TransactionEditDialog(
     // Refund-specific linking & cross-month attribution
     var linkedRefundTxId by rememberSaveable(existing, refundPrefillFor) {
         mutableStateOf(existing?.linkedRefundTxId ?: refundPrefillFor?.id)
+    }
+    val lentMoneyOptions = remember(iouShares, allTransactions, existing?.id) {
+        IouMatcher.lentMoneyOptions(iouShares, allTransactions, existing?.id)
+    }
+    var repaidShareId by rememberSaveable(existing, refundPrefillFor) {
+        mutableStateOf(
+            repaidShareIdOf(existing?.id, iouShares)
+                ?: refundPrefillFor?.let { repaidShareAfterLinkChange(null, it.id, lentMoneyOptions) }
+        )
     }
     var refundTargetYearMonth by rememberSaveable(existing) { mutableStateOf(existing?.refundTargetYearMonth) }
     // True while the month was only taken over from the linked expense (it then follows a changed link)
@@ -512,7 +526,8 @@ fun TransactionEditDialog(
             finalTransferTargetId,
             finalManualCashDeposit,
             finalSplitSpec,
-            linkedCostIds.takeIf { costLinksChanged && txType == TransactionType.INCOME && finalFixedId == null }
+            linkedCostIds.takeIf { costLinksChanged && txType == TransactionType.INCOME && finalFixedId == null },
+            repaidShareId.takeIf { txType == TransactionType.REFUND }
         )
     }
 
@@ -694,11 +709,30 @@ fun TransactionEditDialog(
 
                         if (txType == TransactionType.REFUND) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            LentMoneyRepaymentSection(
+                                options = lentMoneyOptions,
+                                selectedShareId = repaidShareId,
+                                repaymentCents = parsedAmountCents,
+                                onSelect = { option ->
+                                    repaidShareId = option?.shareId
+                                    if (option != null) {
+                                        linkedRefundTxId = option.expenseTx.id
+                                        option.expenseTx.categoryId?.let { categoryId = it }
+                                        refundTargetAfterLinkChange(
+                                            refundTargetYearMonth,
+                                            refundTargetAutoSet,
+                                            refundCandidates.firstOrNull { it.txId == option.expenseTx.id },
+                                            selectedYearMonth
+                                        ).let { (month, auto) -> refundTargetYearMonth = month; refundTargetAutoSet = auto }
+                                    }
+                                }
+                            )
                             ExpenseLinkSelectorRow(
                                 linkedCandidate = linkedRefundCandidate,
                                 onOpenPicker = { showExpenseLinkPicker = true },
                                 onClear = {
                                     linkedRefundTxId = null
+                                    repaidShareId = null
                                     refundTargetAfterLinkChange(refundTargetYearMonth, refundTargetAutoSet, null, selectedYearMonth)
                                         .let { (month, auto) -> refundTargetYearMonth = month; refundTargetAutoSet = auto }
                                 }
@@ -1169,6 +1203,7 @@ fun TransactionEditDialog(
             referenceYearMonth = selectedYearMonth,
             onSelect = { cand ->
                 linkedRefundTxId = cand?.txId
+                repaidShareId = repaidShareAfterLinkChange(repaidShareId, cand?.txId, lentMoneyOptions)
                 if (cand != null) {
                     if (cand.categoryId != null) {
                         categoryId = cand.categoryId

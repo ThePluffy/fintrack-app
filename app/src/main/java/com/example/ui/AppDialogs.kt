@@ -66,6 +66,7 @@ internal fun TransactionEditorHost(
         fixedIncomeItems = state.fixedIncomeItems,
         savingsGoals = state.savingsGoals,
         allTransactions = state.allTransactions,
+        iouShares = state.iouShares,
         aiState = aiState,
         onAutoCategorize = viewModel::categorizeMerchantWithAi,
         onClearAiSuggestion = viewModel::clearMerchantAiSuggestion,
@@ -87,7 +88,7 @@ internal fun TransactionEditorHost(
             viewModel.deleteTransactionWithSplitParts(tx)
             onRemoved()
         },
-        onSave = { merchant, rawPurpose, cents, type, ym, day, accId, catId, allocMode, spreadCount, incScope, fixId, remRule, fixAdj, newFixTitle, linkedRefundTxId, refundTargetYm, applyFixedRuleToAll, spreadStartYm, savingsGoalId, transferAccountId, isManualCashDeposit, splitSpec, linkedCostExpenseIds ->
+        onSave = { merchant, rawPurpose, cents, type, ym, day, accId, catId, allocMode, spreadCount, incScope, fixId, remRule, fixAdj, newFixTitle, linkedRefundTxId, refundTargetYm, applyFixedRuleToAll, spreadStartYm, savingsGoalId, transferAccountId, isManualCashDeposit, splitSpec, linkedCostExpenseIds, repaidShareId ->
             viewModel.saveTransaction(
                 existing = editingTransaction,
                 merchantInput = merchant,
@@ -113,7 +114,8 @@ internal fun TransactionEditorHost(
                 transferAccountId = transferAccountId,
                 isManualCashDeposit = isManualCashDeposit,
                 splitSpec = splitSpec,
-                linkedCostExpenseIds = linkedCostExpenseIds
+                linkedCostExpenseIds = linkedCostExpenseIds,
+                repaidShareId = repaidShareId
             )
             onClose()
         }
@@ -496,7 +498,7 @@ internal fun CsvImportDialogHost(
     }
 }
 
-/** IOU dialogs: splitting an expense into shares („Auslage / Teilen“) and settling an open share. */
+/** Lent money dialogs: marking an expense as lent and marking lent money as paid back. */
 @Composable
 internal fun IouDialogs(
     state: FinanzKompassUiState,

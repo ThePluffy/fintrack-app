@@ -125,7 +125,7 @@ class RefundLinkingTest {
         val opi = tx(id = 1923, dateKey = 20261124, cents = 600, type = TransactionType.REFUND, name = "Opi", categoryId = 3, linkedRefundTxId = 1646)
         val all = listOf(amazon, opi)
 
-        val share = BookingImpactCalculations.buildRefundShares(all).getValue(opi.id)
+        val share = BookingImpactCalculations.buildRefundShares(all, emptyList()).getValue(opi.id)
         assertEquals(599L, share.refundPartCents)
         assertEquals(1L, share.excessCents)
 
@@ -144,7 +144,7 @@ class RefundLinkingTest {
         val first = tx(id = 2, dateKey = 20261105, cents = 600, type = TransactionType.REFUND, linkedRefundTxId = 1)
         val second = tx(id = 3, dateKey = 20261110, cents = 600, type = TransactionType.REFUND, linkedRefundTxId = 1)
 
-        val shares = BookingImpactCalculations.buildRefundShares(listOf(expense, second, first))
+        val shares = BookingImpactCalculations.buildRefundShares(listOf(expense, second, first), emptyList())
         assertEquals(600L, shares.getValue(2).refundPartCents)
         assertEquals(0L, shares.getValue(2).excessCents)
         assertEquals(400L, shares.getValue(3).refundPartCents)
@@ -176,7 +176,7 @@ class RefundLinkingTest {
         assertEquals(500L, refundedIn("2027-08"))
         assertEquals(0L, refundedIn("2027-09"))
 
-        val share = BookingImpactCalculations.buildRefundShares(all).getValue(2)
+        val share = BookingImpactCalculations.buildRefundShares(all, emptyList()).getValue(2)
         assertEquals(2_000L, BookingImpactCalculations.refundImpactForYear(refund, 2026, share))
         assertEquals(4_000L, BookingImpactCalculations.refundImpactForYear(refund, 2027, share))
     }
@@ -185,7 +185,7 @@ class RefundLinkingTest {
     fun `refund of a single-month expense keeps its chosen month`() {
         val expense = tx(id = 1, dateKey = 20261020, cents = 5_000)
         val refund = tx(id = 2, dateKey = 20261105, cents = 2_000, type = TransactionType.REFUND, linkedRefundTxId = 1, refundTargetYearMonth = "2026-10")
-        val share = BookingImpactCalculations.buildRefundShares(listOf(expense, refund)).getValue(2)
+        val share = BookingImpactCalculations.buildRefundShares(listOf(expense, refund), emptyList()).getValue(2)
 
         assertEquals(2_000L, BookingImpactCalculations.refundImpactForMonth(refund, "2026-10", share))
         assertEquals(0L, BookingImpactCalculations.refundImpactForMonth(refund, "2026-11", share))
@@ -212,7 +212,7 @@ class RefundLinkingTest {
         assertEquals(18_900L, MonthlyTotalCalculations.computeMonthlyFixedIncomeCents("2026-10", fixed, all))
         // Booking month outside the range: the planned value stays
         assertEquals(12_600L, MonthlyTotalCalculations.computeMonthlyFixedIncomeCents("2026-11", fixed, all))
-        assertTrue("2026-09" in BookingImpactCalculations.computeAvailableYearMonths(all))
+        assertTrue("2026-09" in BookingImpactCalculations.computeAvailableYearMonths(all, emptyList()))
     }
 
     @Test

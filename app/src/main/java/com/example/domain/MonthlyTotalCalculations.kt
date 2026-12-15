@@ -61,7 +61,7 @@ object MonthlyTotalCalculations {
         annualCatIds: Set<Long>
     ): Map<Long, CategoryPeriodNet> {
         val (frontedByExp, repaidByInc) = IouAndLinkedCostCalculations.buildExclusionMaps(iouShares, transactions)
-        val refundShares = BookingImpactCalculations.buildRefundShares(transactions)
+        val refundShares = BookingImpactCalculations.buildRefundShares(transactions, iouShares)
         val expenses = mutableMapOf<Long, Long>()
         val refunds = mutableMapOf<Long, Long>()
         val incomes = mutableMapOf<Long, Long>()
@@ -152,7 +152,7 @@ object MonthlyTotalCalculations {
         val refByCat = mutableMapOf<Long?, Long>()
         val incByCat = mutableMapOf<Long?, Long>()
         val keys = mutableSetOf<Long?>()
-        val refundShares = BookingImpactCalculations.buildRefundShares(transactions)
+        val refundShares = BookingImpactCalculations.buildRefundShares(transactions, iouShares)
 
         for (tx in transactions) {
             if (tx.isHidden) continue

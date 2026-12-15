@@ -47,7 +47,7 @@ object AnnualPoolCalculations {
 
         var accumulatedSurplus = 0L
         var negativeBudgetCredits = 0L
-        for (ym in accrualMonths(year, currentYearMonth, visibleTransactions, monthlySavings, annualCatIds)) {
+        for (ym in accrualMonths(year, currentYearMonth, visibleTransactions, monthlySavings, annualCatIds, iouShares)) {
             // Income and fixed costs need the hidden bookings too: a removed auto-booking means nothing is due
             val income = MonthlyTotalCalculations.computeMonthlyIncomeCents(
                 ym, fixedItems, transactions, categories, budgets, iouShares
@@ -109,7 +109,8 @@ object AnnualPoolCalculations {
         currentYearMonth: String,
         visibleTransactions: List<TransactionEntity>,
         monthlySavings: List<MonthlySavingsEntity>,
-        annualCatIds: Set<Long>
+        annualCatIds: Set<Long>,
+        iouShares: List<IouShareEntity>
     ): Set<String> {
         val currentYear = DateUtils.yearOf(currentYearMonth)
         val maxAccrualYm = when {
@@ -117,7 +118,7 @@ object AnnualPoolCalculations {
             year == currentYear -> currentYearMonth
             else -> return emptySet()
         }
-        val refundShares = BookingImpactCalculations.buildRefundShares(visibleTransactions)
+        val refundShares = BookingImpactCalculations.buildRefundShares(visibleTransactions, iouShares)
         val touchedMonths = visibleTransactions.flatMap { monthsWithEffect(it, refundShares, annualCatIds) } +
             monthlySavings.filter { it.savedCents > 0L }.map { it.yearMonth }
         val months = touchedMonths.filterTo(linkedSetOf()) {

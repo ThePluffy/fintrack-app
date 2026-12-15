@@ -2,6 +2,7 @@ package com.example.domain
 
 import com.example.data.model.ExpenseAllocationMode
 import com.example.data.model.IncomeAllocationScope
+import com.example.data.model.IouShareEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import kotlin.math.min
@@ -36,14 +37,22 @@ object BookingImpactCalculations {
 
     /**
      * Splits every visible refund that is linked to a visible expense: linked refunds fill the expense amount in
-     * chronological order, whatever goes beyond it is excess. Refunds without a usable link are not in the map
-     * (see [refundShareOf]).
+     * chronological order, whatever goes beyond it is excess. The part of a refund that pays back lent money
+     * ([iouShares]) is left out on both sides: that money was never own spending. Refunds without a usable link are
+     * only in the map when they pay back lent money (see [refundShareOf]).
      */
-    fun buildRefundShares(transactions: List<TransactionEntity>): Map<Long, RefundShare> {
+    fun buildRefundShares(transactions: List<TransactionEntity>, iouShares: List<IouShareEntity>): Map<Long, RefundShare> {
+        val repaidShares = iouShares.filter { it.isSettled && it.settledByTransactionId != null && it.amountCents > 0L }
+        val repaidByTx = repaidShares.groupBy { it.settledByTransactionId!! }.mapValues { (_, s) -> s.sumOf { it.amountCents } }
+        val repaidForExpense = repaidShares.groupBy { it.expenseTransactionId }.mapValues { (_, s) -> s.sumOf { it.amountCents } }
+        fun ownCents(refund: TransactionEntity) = (refund.amountCents - (repaidByTx[refund.id] ?: 0L)).coerceAtLeast(0L)
         val expensesById = transactions
             .filter { !it.isHidden && it.type == TransactionType.EXPENSE }
             .associateBy { it.id }
         val result = mutableMapOf<Long, RefundShare>()
+        transactions
+            .filter { !it.isHidden && it.type == TransactionType.REFUND && repaidByTx.containsKey(it.id) }
+            .forEach { result[it.id] = RefundShare(ownCents(it), 0L, null) }
         transactions
             .filter { !it.isHidden && it.type == TransactionType.REFUND && it.linkedRefundTxId != null }
             .filter { expensesById.containsKey(it.linkedRefundTxId) }
@@ -51,9 +60,9 @@ object BookingImpactCalculations {
             .forEach { (expenseId, refunds) ->
                 val expense = expensesById.getValue(expenseId)
                 val spread = expense.takeIf { allocationSpread(it) != null }
-                var remaining = expense.amountCents.coerceAtLeast(0L)
+                var remaining = (expense.amountCents - (repaidForExpense[expenseId] ?: 0L)).coerceAtLeast(0L)
                 refunds.sortedWith(compareBy<TransactionEntity> { it.dateKey }.thenBy { it.id }).forEach { refund ->
-                    val amount = refund.amountCents.coerceAtLeast(0L)
+                    val amount = ownCents(refund)
                     val part = min(amount, remaining)
                     remaining -= part
                     result[refund.id] = RefundShare(part, amount - part, spread)
@@ -252,10 +261,10 @@ object BookingImpactCalculations {
      * Returns ONLY months that have real transaction data (or active spread slices / refund target months),
      * always ensuring the current month is selectable so the app never has an empty selector.
      */
-    fun computeAvailableYearMonths(transactions: List<TransactionEntity>): List<String> {
+    fun computeAvailableYearMonths(transactions: List<TransactionEntity>, iouShares: List<IouShareEntity>): List<String> {
         val current = DateUtils.currentYearMonth()
         val months = mutableSetOf(current)
-        val refundShares = buildRefundShares(transactions)
+        val refundShares = buildRefundShares(transactions, iouShares)
         for (tx in transactions) {
             if (tx.isHidden) continue
             if (tx.yearMonth.matches(ymRegex)) {

@@ -38,10 +38,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.CategoryEntity
+import com.example.data.model.IouShareEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
+import com.example.domain.IouMatcher
 import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.SafeAppDialog
 import com.example.ui.theme.LocalFinanceColors
@@ -51,7 +53,8 @@ fun MarkAsRefundDialog(
     transaction: TransactionEntity,
     allTransactions: List<TransactionEntity>,
     categories: List<CategoryEntity>,
-    onConfirm: (categoryId: Long?, linkedRefundTxId: Long?, refundTargetYearMonth: String?) -> Unit,
+    iouShares: List<IouShareEntity> = emptyList(),
+    onConfirm: (categoryId: Long?, linkedRefundTxId: Long?, refundTargetYearMonth: String?, repaidShareId: Long?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val ext = LocalFinanceColors.current
@@ -82,6 +85,10 @@ fun MarkAsRefundDialog(
     var refundTargetYearMonth by remember(transaction.id) { mutableStateOf(transaction.refundTargetYearMonth) }
     // True while the month was only taken over from the linked expense (it then follows a changed link)
     var refundTargetAutoSet by remember(transaction.id) { mutableStateOf(false) }
+    val lentMoneyOptions = remember(iouShares, allTransactions, transaction.id) {
+        IouMatcher.lentMoneyOptions(iouShares, allTransactions, transaction.id)
+    }
+    var repaidShareId by remember(transaction.id) { mutableStateOf(repaidShareIdOf(transaction.id, iouShares)) }
     var showCategoryPicker by remember { mutableStateOf(false) }
     var showExpensePicker by remember { mutableStateOf(false) }
 
@@ -136,6 +143,25 @@ fun MarkAsRefundDialog(
                         text = "Die Rückzahlung wird vom gewählten Ausgaben-Budget abgezogen statt als Einnahme gewertet.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    LentMoneyRepaymentSection(
+                        options = lentMoneyOptions,
+                        selectedShareId = repaidShareId,
+                        repaymentCents = transaction.amountCents,
+                        onSelect = { option ->
+                            repaidShareId = option?.shareId
+                            if (option != null) {
+                                linkedRefundTxId = option.expenseTx.id
+                                option.expenseTx.categoryId?.let { selectedCategoryId = it }
+                                refundTargetAfterLinkChange(
+                                    refundTargetYearMonth,
+                                    refundTargetAutoSet,
+                                    candidates.firstOrNull { it.txId == option.expenseTx.id },
+                                    transaction.yearMonth
+                                ).let { (month, auto) -> refundTargetYearMonth = month; refundTargetAutoSet = auto }
+                            }
+                        }
                     )
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -193,6 +219,7 @@ fun MarkAsRefundDialog(
                         onOpenPicker = { showExpensePicker = true },
                         onClear = {
                             linkedRefundTxId = null
+                            repaidShareId = null
                             refundTargetAfterLinkChange(refundTargetYearMonth, refundTargetAutoSet, null, transaction.yearMonth)
                                 .let { (month, auto) -> refundTargetYearMonth = month; refundTargetAutoSet = auto }
                         }
@@ -222,7 +249,7 @@ fun MarkAsRefundDialog(
                 Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = {
-                        onConfirm(selectedCategoryId, linkedRefundTxId, refundTargetYearMonth)
+                        onConfirm(selectedCategoryId, linkedRefundTxId, refundTargetYearMonth, repaidShareId)
                     },
                     modifier = Modifier.testTag("mark_refund_confirm_btn")
                 ) {
@@ -255,6 +282,7 @@ fun MarkAsRefundDialog(
             referenceYearMonth = transaction.yearMonth,
             onSelect = { cand ->
                 linkedRefundTxId = cand?.txId
+                repaidShareId = repaidShareAfterLinkChange(repaidShareId, cand?.txId, lentMoneyOptions)
                 if (cand != null) {
                     if (cand.categoryId != null) {
                         selectedCategoryId = cand.categoryId

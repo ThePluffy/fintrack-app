@@ -88,7 +88,7 @@ private const val MERCHANT_NAMES_VERSION = 1
  * - `TransferActions.kt`: transfers between own accounts, PayPal debits and releases
  * - `TransactionSaveActions.kt`: saving a booking (saveTransaction / saveTransactionNow)
  * - `TransactionActions.kt`: convert to refund, delete, hide / unhide, quick category
- * - `IouActions.kt`: Auslagen-Tracker (IOU shares)
+ * - `IouActions.kt`: verliehenes Geld (IOU shares)
  * - `BudgetActions.kt`: budgets, allocations, monthly savings, savings goals, AI budget suggestions
  * - `FixedItemActions.kt`: Fixposten and contract decisions
  * - `CategoryActions.kt`, `AccountActions.kt`, `MerchantRuleActions.kt`: master data
@@ -183,7 +183,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         val visibleTransactions = sec.transactions.filter { !it.isHidden }
         val hiddenTransactions = sec.transactions.filter { it.isHidden }
 
-        val availableMonths = BookingImpactCalculations.computeAvailableYearMonths(visibleTransactions)
+        val availableMonths = BookingImpactCalculations.computeAvailableYearMonths(visibleTransactions, sec.iouShares)
         val activeYm = if (meta.selectedYearMonth in availableMonths) {
             meta.selectedYearMonth
         } else {
@@ -263,7 +263,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         // insurance spread over 12 months) are ignored in every calculation – so they must not show up as a
         // second booking for the same cost in the month list either.
         val coverageKeys = FixedItemCalculations.realFixedCoverageKeys(visibleTransactions)
-        val refundShares = BookingImpactCalculations.buildRefundShares(visibleTransactions)
+        val refundShares = BookingImpactCalculations.buildRefundShares(visibleTransactions, sec.iouShares)
         val txForMonth = visibleTransactions.filter { tx ->
             !FixedItemCalculations.isSupersededAutoPlaceholder(tx, coverageKeys) && (
             tx.yearMonth == activeYm ||
@@ -571,7 +571,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         transferAccountId: Long? = existing?.transferAccountId,
         isManualCashDeposit: Boolean = existing?.let(CashDepositMatcher::hasManualCashDepositMarker) ?: false,
         splitSpec: TransactionSplitSpec? = null,
-        linkedCostExpenseIds: List<Long>? = null // Costs of an income ("Versand"); null keeps the current ones
+        linkedCostExpenseIds: List<Long>? = null, // Costs of an income ("Versand"); null keeps the current ones
+        repaidShareId: Long? = null // Lent money a refund pays back, null = none
     ) = transactionSaveActions.saveTransaction(
         TransactionSaveRequest(
             existing = existing,
@@ -598,7 +599,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             transferAccountId = transferAccountId,
             isManualCashDeposit = isManualCashDeposit,
             splitSpec = splitSpec,
-            linkedCostExpenseIds = linkedCostExpenseIds
+            linkedCostExpenseIds = linkedCostExpenseIds,
+            repaidShareId = repaidShareId
         )
     )
     suspend fun linkedBookingsHint(tx: TransactionEntity, all: List<TransactionEntity>): String? =
@@ -628,7 +630,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         transferAccountId: Long? = existing?.transferAccountId,
         isManualCashDeposit: Boolean = existing?.let(CashDepositMatcher::hasManualCashDepositMarker) ?: false,
         splitSpec: TransactionSplitSpec? = null,
-        linkedCostExpenseIds: List<Long>? = null // Costs of an income ("Versand"); null keeps the current ones
+        linkedCostExpenseIds: List<Long>? = null, // Costs of an income ("Versand"); null keeps the current ones
+        repaidShareId: Long? = null // Lent money a refund pays back, null = none
     ) = transactionSaveActions.saveTransactionNow(
         TransactionSaveRequest(
             existing = existing,
@@ -655,7 +658,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             transferAccountId = transferAccountId,
             isManualCashDeposit = isManualCashDeposit,
             splitSpec = splitSpec,
-            linkedCostExpenseIds = linkedCostExpenseIds
+            linkedCostExpenseIds = linkedCostExpenseIds,
+            repaidShareId = repaidShareId
         )
     )
 
@@ -664,8 +668,9 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         tx: TransactionEntity,
         categoryId: Long?,
         linkedRefundTxId: Long?,
-        refundTargetYearMonth: String?
-    ) = transactionActions.quickConvertToRefund(tx, categoryId, linkedRefundTxId, refundTargetYearMonth)
+        refundTargetYearMonth: String?,
+        repaidShareId: Long? = null
+    ) = transactionActions.quickConvertToRefund(tx, categoryId, linkedRefundTxId, refundTargetYearMonth, repaidShareId)
     fun deleteTransactionWithSplitParts(tx: TransactionEntity) = transactionActions.deleteTransactionWithSplitParts(tx)
     fun deleteTransaction(tx: TransactionEntity) = transactionActions.deleteTransaction(tx)
     suspend fun deleteTransactionNow(tx: TransactionEntity) = transactionActions.deleteTransactionNow(tx)

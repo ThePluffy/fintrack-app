@@ -107,7 +107,7 @@ object TrendAndForecastCalculations {
         val fixedIncome = eligibleTx
             .filter { it.type == TransactionType.INCOME && it.fixedItemId != null }
             .sumOf { BookingImpactCalculations.incomeImpactForYear(it, year, repaidByInc[it.id] ?: 0L) }
-        val refundShares = BookingImpactCalculations.buildRefundShares(eligibleTx)
+        val refundShares = BookingImpactCalculations.buildRefundShares(eligibleTx, iouShares)
 
         val varExpByCat = mutableMapOf<Long?, Long>()
         val varRefByCat = mutableMapOf<Long?, Long>()

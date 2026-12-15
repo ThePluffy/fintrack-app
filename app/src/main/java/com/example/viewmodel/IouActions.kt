@@ -5,25 +5,27 @@ import com.example.data.model.IouShareEntity
 import com.example.data.model.TransactionEntity
 import com.example.domain.CashDepositMatcher
 import com.example.domain.CurrencyUtils
+import com.example.domain.displayName
 import com.example.ui.sheets.IouShareInput
 
 /**
- * Auslagen-Tracker of [FinanzKompassViewModel]: IOU shares of an expense and their settlement.
+ * Lent money ("Verliehenes Geld") of [FinanzKompassViewModel]: IOU shares of an expense and their settlement.
  */
 class IouActions(private val core: ViewModelCore) {
 
     private val repository = core.repository
 
-    // --- Auslagen-Tracker (IOU Shares) ---
-
     fun saveIouSharesForExpense(expenseTx: TransactionEntity, inputs: List<IouShareInput>) {
         core.launchIo {
             val previousShares = repository.getIouSharesForExpenseOnce(expenseTx.id)
-            val validInputs = inputs
-                .filter { it.personName.trim().isNotBlank() && it.amountCents > 0L }
+            val (settledInputs, openInputs) = inputs.filter { it.amountCents > 0L }.partition { it.isSettled }
+            // One open row per person: two rows with the same (or no) name are the same lent money
+            val validInputs = settledInputs + openInputs.groupBy { it.personName.trim() }.values.map { rows ->
+                rows.first().copy(amountCents = rows.sumOf { it.amountCents })
+            }
             val totalFronted = validInputs.sumOf { it.amountCents }
             if (totalFronted > expenseTx.amountCents) {
-                core.emitMessage("Auslage übersteigt die Gesamtausgabe.")
+                core.emitMessage("Du kannst nicht mehr zurückbekommen, als du ausgegeben hast.")
                 return@launchIo
             }
             repository.deleteIouSharesForExpense(expenseTx.id)
@@ -48,9 +50,9 @@ class IouActions(private val core: ViewModelCore) {
             }
 
             val label = if (savedEntities.isEmpty()) {
-                "Auslage für „${expenseTx.merchantName}“ entfernt"
+                "„${expenseTx.merchantName}“ zählt nicht mehr als verliehen"
             } else {
-                "Auslage (${CurrencyUtils.formatEuro(totalFronted)}) für „${expenseTx.merchantName}“ gespeichert"
+                "${CurrencyUtils.formatEuro(totalFronted)} von „${expenseTx.merchantName}“ als verliehen gespeichert"
             }
             core.pushUndo(label) {
                 repository.deleteIouSharesForExpense(expenseTx.id)
@@ -85,7 +87,7 @@ class IouActions(private val core: ViewModelCore) {
                 settledAt = System.currentTimeMillis()
             )
             repository.upsertIouShare(updated)
-            core.pushUndo("Auslage von ${current.personName} (${CurrencyUtils.formatEuro(current.amountCents)}) erledigt") {
+            core.pushUndo("${CurrencyUtils.formatEuro(current.amountCents)} zurückbekommen (${current.displayName})") {
                 repository.upsertIouShare(current)
                 previousCashAccount?.let { repository.upsertAccount(it) }
             }
@@ -96,14 +98,10 @@ class IouActions(private val core: ViewModelCore) {
         core.launchIo {
             val current = repository.getIouSharesOnce().firstOrNull { it.id == share.id } ?: return@launchIo
             if (current.isSettled) return@launchIo
-            val updated = current.copy(
-                isSettled = true,
-                settledByTransactionId = repaymentTx.id,
-                settledAt = System.currentTimeMillis()
-            )
-            repository.upsertIouShare(updated)
-            core.pushUndo("Auslage von ${current.personName} mit Eingang verknüpft") {
-                repository.upsertIouShare(current)
+            val repayment = repository.getAllTransactionsOnce().firstOrNull { it.id == repaymentTx.id } ?: return@launchIo
+            val undo = repository.atomically { LentMoneyRepayments(repository).payBack(current, repayment) }
+            core.pushUndo("Verliehenes Geld (${current.displayName}) mit Eingang verknüpft") {
+                repository.atomically { undo.revert() }
             }
         }
     }
