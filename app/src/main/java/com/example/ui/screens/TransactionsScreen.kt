@@ -407,6 +407,7 @@ fun TransactionsScreen(
             transferAccountName = tx.transferAccountId?.let { accMap[it]?.account?.name },
             viewedFromReceivingAccount = viewedFromReceivingAccount,
             linkedFixedTitle = linkedFixedTitle,
+            spreadLabel = spreadLabel(tx, fixedById),
             linkedExpense = linkedExpense,
             refundedTotalCents = refundedTotalCents,
             refundShare = refundShares[tx.id],

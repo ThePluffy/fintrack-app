@@ -54,7 +54,7 @@ data class UserSettings(
     val liveCaptureImportedCount: Int = 0,
     /** Name of the sort mode of the Buchungen tab – kept across app restarts, unlike its filters. */
     val transactionSortMode: String = "DATE_DESC",
-    /** Buchungen tab hides bookings marked "Jahr" (annual budget / annual income) – kept across app restarts. */
+    /** Buchungen tab hides bookings marked "Jahresbudget" (annual budget / annual income) – kept across app restarts. */
     val hideAnnualTransactions: Boolean = false,
     /** The first-start setup wizard was finished or skipped (set silently for installs that already have data). */
     val onboardingDone: Boolean = false,

@@ -65,6 +65,8 @@ internal fun TransactionRowCard(
     transferAccountName: String?,
     viewedFromReceivingAccount: Boolean = false,
     linkedFixedTitle: String?,
+    /** Set when only a monthly share of the booking is shown ("Aufs Jahr umgelegt: …") */
+    spreadLabel: String? = null,
     linkedExpense: TransactionEntity?,
     refundedTotalCents: Long,
     refundShare: BookingImpactCalculations.RefundShare? = null,
@@ -154,7 +156,8 @@ internal fun TransactionRowCard(
                             color = MaterialTheme.colorScheme.tertiaryContainer
                         ) {
                             Text(
-                                text = "Jahr",
+                                text = "Jahresbudget",
+                                maxLines = 1,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
@@ -227,13 +230,12 @@ internal fun TransactionRowCard(
                         color = ext.positive
                     )
                 }
-                val incomeSpread = BookingImpactCalculations.incomeSpread(tx)
-                if (incomeSpread != null) {
-                    val lastYm = DateUtils.addMonths(incomeSpread.first, incomeSpread.second - 1)
+                if (spreadLabel != null) {
                     Text(
-                        text = "Nachzahlung verteilt: ${DateUtils.formatMonthYearGerman(incomeSpread.first)} – ${DateUtils.formatMonthYearGerman(lastYm)}",
+                        text = spreadLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = ext.accentText
+                        color = ext.accentText,
+                        modifier = Modifier.testTag("tx_spread_label_${tx.id}")
                     )
                 }
 
@@ -356,6 +358,13 @@ internal fun TransactionRowCard(
                     color = amountColor,
                     fontWeight = FontWeight.SemiBold
                 )
+                if (spreadLabel != null) {
+                    Text(
+                        text = "pro Monat",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             Box {
