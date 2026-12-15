@@ -11,7 +11,7 @@ Optionale Zusatzfunktionen wie **KI-Beleg-Scan, Vertrags-PDF-Analyse & Tarif-Che
 - **Übersicht, Tagesbudget & Homescreen-Widget:** Monatsübersicht nach Abzug aller Fixkosten und Budgets inklusive `≈ X €/Tag frei`, Prüfkarten für unklare PayPal-Buchungen und Umbuchungen, Homescreen-Widget und App-Shortcuts.
 - **Monats- & Jahresbudgets, Freies Geld & Sparziele:** Getrennte Steuerung laufender Ausgaben (z. B. Lebensmittel) und jährlicher Rücklagen (z. B. Urlaub), Jahrespool „Freies Geld“ zum Umlegen oder Sparen, Sparziele und Budget-Warnungen.
 - **Fixkosten, Vertragsverwaltung & Kündigungswecker:** Monatliche, vierteljährliche, halbjährliche und jährliche Verträge mit Kündigungsfristen in Tagen oder Monaten, automatischer Verlängerung ungekündigter Verträge, Laufzeitende, anteiliger Monatsumrechnung und Erinnerung 7/14/30 Tage sowie 3 Tage vor Kündigungsschluss („Ist gekündigt“ / „Behalten / Verlängert“).
-- **Auslagen-Tracker („Wer schuldet mir noch Geld?“):** Gemeinsame Ausgaben auf mehrere Personen aufteilen (`: 2`, `: 3`, `: 4`, `100 % Auslage`) – der reale Kontostand stimmt auf den Cent, während dein Budget nur deinen Eigenanteil zählt und eingehende Rückzahlungen neutral verknüpft werden.
+- **Verliehenes Geld („Wer schuldet mir noch Geld?“):** Eine Ausgabe ganz oder teilweise als verliehen markieren, auf Wunsch mit Namen. Der Betrag zählt nicht als eigene Ausgabe, Rückzahlungen werden damit verknüpft und zählen nicht als Einnahme. Eine Liste zeigt, wie viel noch offen ist und bei wem.
 - **Buchungen im Detail:** Rückzahlungen mit der Original-Ausgabe verrechnen, Bargeld-Konto (Abheben, Einzahlen, Bargeld beim Einkauf), Buchungen aufteilen, Kosten aufs Jahr verteilen, Nachzahlungen auf mehrere Monate verteilen, gelernte Kategorien und Händler-Regeln.
 - **Live-Erfassung per Benachrichtigung (Optional):** Push-Benachrichtigungen von 33 Bank-Apps (u. a. Sparkasse, VR Banking, N26, ING, DKB, comdirect, Commerzbank, Trade Republic) werden lokal ausgewertet und sofort gebucht; spätere CSV- oder Bankimporte erkennen diese Buchungen und führen sie zusammen.
 - **CSV-Import:** Commerzbank, PayPal, Trade Republic und allgemeine CSV-Dateien, mit Duplikatschutz. Vorgemerkte und unlesbare Zeilen werden übersprungen und im Import-Dialog gezählt. Sicher doppelte Buchungen (dieselbe Bankzeile) werden gestrichen; bei nur gleich aussehenden Buchungen (gleicher Tag, Händler, Betrag) fragt die Übersicht unter „Mögliche doppelte Buchungen“ nach.
@@ -47,16 +47,16 @@ FinTrack startet komplett leer – ohne vorgegebene Konten oder Beispieldaten. B
 4. **Budgets festlegen:** Im Tab **Budgets** steuerst du laufende Ausgaben (Monatsbudgets) und größere Posten (Jahresbudgets). Was übrig bleibt, landet im Jahrespool **Freies Geld**.
 
 ### 2. Die Tabs im Überblick
-- **Übersicht:** verfügbarer Betrag und `≈ X / Tag frei`, Kündigungswecker, offene Auslagen, Monatsverteilung, Prüfkarten für PayPal und Umbuchungen, Vertrags- & Sparhinweise und Schnellaktionen.
+- **Übersicht:** verfügbarer Betrag und `≈ X / Tag frei`, Kündigungswecker, verliehenes Geld, Monatsverteilung, Prüfkarten für PayPal und Umbuchungen, Vertrags- & Sparhinweise und Schnellaktionen.
 - **Budgets:** Monats- und Jahresbudgets, **Freies Geld** mit **Teil umlegen** und **Monat sparen**, Sparziele (in den Einstellungen einschaltbar).
 - **Fixkosten:** feste Einnahmen, **Ausgaben & Verträge** mit Kündigungsfrist, Laufzeit und individuellen Tarifdaten.
-- **Buchungen:** Filter (u. a. **Ungeprüft**), Suche, ausstehende Fixposten und das ⋮-Menü mit **Auslage / Teilen**, **Als Rückzahlung markieren**, **Kategorie ändern** und **Verstecken**.
+- **Buchungen:** Filter (u. a. **Ungeprüft**), Suche, ausstehende Fixposten und das ⋮-Menü mit **Bekomme ich zurück (verliehen)**, **Als Rückzahlung markieren**, **Kategorie ändern** und **Verstecken**.
 - **Prognose:** Konten und Gesamtvermögen, Trends, Jahresübersicht, Versicherungscheck & Lebenssituation sowie der **Was-wäre-wenn-Planer** (Verlauf über 3–24 Monate).
 
-### 3. Umbuchungen, PayPal, Auslagen & Rückzahlungen
+### 3. Umbuchungen, PayPal, verliehenes Geld & Rückzahlungen
 - **Eigene Umbuchungen:** Überweisungen zwischen deinen in der App angelegten Konten werden zusammengeführt und zählen nicht als Ausgabe.
 - **PayPal-Abgleich:** Wenn du sowohl dein Girokonto als auch dein PayPal-Konto importierst, fragt FinTrack auf der **Übersicht** unter **PayPal-Abbuchungen prüfen** nach, ob der Einkauf schon im PayPal-Konto erfasst ist (**Umbuchung**) oder direkt als **Ausgabe** zählen soll. Ähnlich klären **PayPal-Rückbuchungen prüfen** und **Versteckte Umbuchungen prüfen** Sonderfälle.
-- **Auslagen:** Über **Auslage / Teilen** teilst du eine Ausgabe mit `: 2`, `: 3`, `: 4` oder als `100 % Auslage`. Zahlt jemand zurück, verknüpfst du den Eingang oder hakst die Auslage ab.
+- **Verliehenes Geld:** Über **Bekomme ich zurück (verliehen)** trägst du ein, wie viel einer Ausgabe du zurückbekommst. Kommt das Geld, markierst du den Eingang als Rückzahlung und wählst das verliehene Geld aus. Ein Rest bleibt offen. Barzahlungen markierst du auf der Übersicht mit **Zurückbekommen**.
 - **Rückzahlungen:** Retouren und Erstattungen markierst du über das ⋮-Menü einer Buchung mit **Als Rückzahlung markieren** und verrechnest sie mit der ursprünglichen Ausgabe.
 - **Bargeld:** **Geld abheben (→ Bargeld)** und **Bargeld → Konto** buchen auf ein Bargeld-Konto, das bei Bedarf automatisch angelegt wird. Mit **Teil einer Buchung ändern / aufteilen** trennst du z. B. beim Einkauf abgehobenes Bargeld ab.
 

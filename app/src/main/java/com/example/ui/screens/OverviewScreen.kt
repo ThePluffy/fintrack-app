@@ -63,6 +63,7 @@ import com.example.domain.ContractDeadlineWarning
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.OpenIouItem
+import com.example.domain.displayName
 import com.example.domain.OwnTransferMatcher
 import com.example.ui.components.ExpandableSectionCard
 import com.example.ui.components.FinanceCard
@@ -95,6 +96,7 @@ fun OverviewScreen(
     onResolvePayPalDebits: (List<TransactionEntity>, Boolean) -> Unit = { _, _ -> },
     onResolvePossibleDuplicates: (List<TransactionEntity>, Boolean) -> Unit = { _, _ -> },
     onResolvePayPalReleases: (List<TransactionEntity>, Boolean) -> Unit = { _, _ -> },
+    onOpenLentMoney: () -> Unit = {},
     onOpenSettleIou: (OpenIouItem) -> Unit = {},
     onQuickLinkIouRepayment: (OpenIouItem, TransactionEntity) -> Unit = { _, _ -> },
     onMarkContractCancelled: (Long) -> Unit = {},
@@ -228,10 +230,11 @@ fun OverviewScreen(
             }
         }
 
-        if (state.openIouItems.isNotEmpty()) {
+        if (state.iouShares.isNotEmpty()) {
             item {
                 OpenIouOverviewCard(
                     openItems = state.openIouItems,
+                    onOpenLentMoney = onOpenLentMoney,
                     onOpenSettleDialog = onOpenSettleIou,
                     onQuickLinkRepayment = onQuickLinkIouRepayment
                 )
@@ -815,12 +818,13 @@ internal fun ContractDeadlineWarningsCard(
 @Composable
 private fun OpenIouOverviewCard(
     openItems: List<OpenIouItem>,
+    onOpenLentMoney: () -> Unit,
     onOpenSettleDialog: (OpenIouItem) -> Unit,
     onQuickLinkRepayment: (OpenIouItem, TransactionEntity) -> Unit
 ) {
     val ext = LocalFinanceColors.current
     val totalOpenCents = openItems.sumOf { it.share.amountCents }
-    FinanceCard(modifier = Modifier.testTag("overview_open_ious_card")) {
+    FinanceCard(onClick = onOpenLentMoney, modifier = Modifier.testTag("overview_open_ious_card")) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -838,9 +842,9 @@ private fun OpenIouOverviewCard(
                     modifier = Modifier.size(20.dp)
                 )
                 Column {
-                    Text("Offene Auslagen", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Verliehenes Geld", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "${openItems.size} offen · zählt nicht zu deinen Ausgaben",
+                        text = if (openItems.isEmpty()) "Alles zurückbekommen · Liste öffnen" else "${openItems.size} × noch offen · Liste öffnen",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -853,7 +857,7 @@ private fun OpenIouOverviewCard(
                 fontWeight = FontWeight.Bold
             )
         }
-        Spacer(Modifier.height(10.dp))
+        if (openItems.isNotEmpty()) Spacer(Modifier.height(10.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             openItems.forEach { item ->
                 Surface(
@@ -872,7 +876,7 @@ private fun OpenIouOverviewCard(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = item.share.personName,
+                                    text = item.share.displayName,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -931,7 +935,7 @@ private fun OpenIouOverviewCard(
                                 ) {
                                     Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Erledigt", style = MaterialTheme.typography.labelMedium)
+                                    Text("Zurückbekommen", style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                         }

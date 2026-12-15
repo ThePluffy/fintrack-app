@@ -69,6 +69,7 @@ import com.example.system.FinanzKompassWidgetProvider
 import com.example.ui.components.KeyboardAwareBackHandler
 import com.example.ui.screens.BudgetsScreen
 import com.example.ui.screens.FixedCostsScreen
+import com.example.ui.screens.LentMoneyScreen
 import com.example.ui.screens.ForecastScreen
 import com.example.ui.screens.OverviewScreen
 import com.example.ui.screens.shouldStartOnboarding
@@ -89,7 +90,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class ActiveOverlayScreen {
-    NONE, SETTINGS, PLANNER
+    NONE, SETTINGS, PLANNER, LENT_MONEY
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -532,6 +533,23 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                     )
                 }
 
+                ActiveOverlayScreen.LENT_MONEY -> {
+                    LentMoneyScreen(
+                        openItems = state.openIouItems,
+                        iouShares = state.iouShares,
+                        allTransactions = state.allTransactions,
+                        snackbarHostState = snackbarHostState,
+                        onPaidBack = { iouSettleItem = it },
+                        onOpenBooking = { tx ->
+                            viewModel.selectYearMonth(tx.yearMonth)
+                            requestedTxHighlightId = tx.id
+                            selectedTab = 3
+                            overlayScreen = ActiveOverlayScreen.NONE
+                        },
+                        onBack = { overlayScreen = ActiveOverlayScreen.NONE }
+                    )
+                }
+
                 ActiveOverlayScreen.SETTINGS -> {
                     AppSettingsOverlay(
                         viewModel = viewModel,
@@ -636,6 +654,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                                             onResolvePayPalDebits = viewModel::resolvePayPalDebits,
                                             onResolvePossibleDuplicates = viewModel::resolvePossibleDuplicates,
                                             onResolvePayPalReleases = viewModel::resolvePayPalReleases,
+                                            onOpenLentMoney = { overlayScreen = ActiveOverlayScreen.LENT_MONEY },
                                             onOpenSettleIou = { iouSettleItem = it },
                                             onQuickLinkIouRepayment = { item, incTx ->
                                                 viewModel.settleIouShareWithTransaction(item.share, incTx)

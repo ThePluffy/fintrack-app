@@ -336,7 +336,7 @@ data class TariffAlertEntity(
 )
 
 /**
- * Portion of an expense transaction fronted for another person ("Auslage / Vorgestreckt").
+ * Portion of an expense transaction lent to another person ("Verliehenes Geld"); [personName] may be blank.
  * Reduces the user's own budget/expense impact while keeping the bank balance accurate.
  */
 @Entity(

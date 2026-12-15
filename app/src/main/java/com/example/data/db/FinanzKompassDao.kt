@@ -274,7 +274,7 @@ interface FinanzKompassDao {
     @Query("DELETE FROM tariff_alerts")
     suspend fun clearTariffAlerts()
 
-    // IOU Shares (Auslagen / Vorgestreckt)
+    // IOU shares (verliehenes Geld)
     @Query("SELECT * FROM iou_shares ORDER BY isSettled ASC, createdAt DESC, id ASC")
     fun observeIouShares(): Flow<List<IouShareEntity>>
 

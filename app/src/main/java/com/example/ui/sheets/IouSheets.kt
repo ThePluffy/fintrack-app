@@ -1,5 +1,5 @@
-// IOU dialogs: IouSplitDialog splits an expense into shares other people owe (IouShareInput),
-// IouSettleDialog settles an open share directly or with a matching income. Both are opened from FinanzKompassApp.
+// Lent money dialogs: IouSplitDialog marks (part of) an expense as lent to one or more people (IouShareInput),
+// IouSettleDialog marks lent money as paid back, directly or with a matching booking. Opened from FinanzKompassApp.
 
 package com.example.ui.sheets
 
@@ -7,9 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,7 +30,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,6 +52,7 @@ import com.example.data.model.TransactionEntity
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.OpenIouItem
+import com.example.domain.displayName
 import com.example.ui.components.SafeAppDialog
 import com.example.ui.theme.LocalFinanceColors
 
@@ -77,7 +74,6 @@ private data class EditableIouRow(
     val settledAt: Long = 0L
 )
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun IouSplitDialog(
     transaction: TransactionEntity,
@@ -99,13 +95,7 @@ fun IouSplitDialog(
                 )
             }
         } else {
-            val half = (transaction.amountCents / 2L).coerceAtLeast(0L)
-            listOf(
-                EditableIouRow(
-                    personName = "",
-                    amountText = if (half > 0L) CurrencyUtils.centsToEditText(half) else ""
-                )
-            )
+            listOf(EditableIouRow(amountText = CurrencyUtils.centsToEditText(transaction.amountCents)))
         }
         mutableStateListOf<EditableIouRow>().apply { addAll(initial) }
     }
@@ -118,26 +108,7 @@ fun IouSplitDialog(
     val totalFrontedCents = parsedRows.sumOf { it.second }
     val ownShareCents = transaction.amountCents - totalFrontedCents
     val exceedsTotal = totalFrontedCents > transaction.amountCents
-    val hasIncompleteRow = parsedRows.any { (r, cents) -> r.personName.trim().isBlank() || cents <= 0L }
-
-    fun applyQuickSplit(otherPeopleCount: Int, eachShareCents: Long) {
-        val settledRows = rows.filter { it.isSettled }
-        val unsettledNames = rows.filter { !it.isSettled }.map { it.personName }
-        rows.clear()
-        rows.addAll(settledRows)
-        val settledSum = settledRows.sumOf { CurrencyUtils.parseEuroInputToCents(it.amountText) ?: 0L }
-        val remainingPool = (transaction.amountCents - settledSum).coerceAtLeast(0L)
-        if (otherPeopleCount <= 0 || remainingPool <= 0L) return
-        val cappedEach = eachShareCents.coerceAtMost(remainingPool / otherPeopleCount).coerceAtLeast(1L)
-        for (idx in 0 until otherPeopleCount) {
-            rows.add(
-                EditableIouRow(
-                    personName = unsettledNames.getOrNull(idx).orEmpty(),
-                    amountText = CurrencyUtils.centsToEditText(cappedEach)
-                )
-            )
-        }
-    }
+    val hasIncompleteRow = parsedRows.any { (_, cents) -> cents <= 0L }
 
     SafeAppDialog(
         onDismissRequest = onDismiss,
@@ -159,7 +130,7 @@ fun IouSplitDialog(
                         modifier = Modifier.size(22.dp)
                     )
                     Text(
-                        text = "Auslage / Kosten teilen",
+                        text = "Verliehenes Geld",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -180,37 +151,10 @@ fun IouSplitDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Ausgelegte Anteile zählen sofort nicht zu deinem eigenen Budget. Dein realer Kontostand stimmt trotzdem auf den Cent.",
+                    text = "Dieser Betrag zählt nicht als deine Ausgabe. Wenn das Geld zurückkommt, verknüpfst du die Rückzahlung damit.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-
-                Text("Schnell aufteilen", style = MaterialTheme.typography.labelLarge)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { applyQuickSplit(1, transaction.amountCents / 2L) },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("iou_quick_split_2")
-                    ) { Text(": 2") }
-                    OutlinedButton(
-                        onClick = { applyQuickSplit(2, transaction.amountCents / 3L) },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("iou_quick_split_3")
-                    ) { Text(": 3") }
-                    OutlinedButton(
-                        onClick = { applyQuickSplit(3, transaction.amountCents / 4L) },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("iou_quick_split_4")
-                    ) { Text(": 4") }
-                    OutlinedButton(
-                        onClick = { applyQuickSplit(1, transaction.amountCents) },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("iou_quick_split_full")
-                    ) { Text("100 % Auslage") }
-                }
 
                 rows.forEachIndexed { index, row ->
                     Surface(
@@ -225,31 +169,37 @@ fun IouSplitDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedTextField(
-                                value = row.personName,
-                                onValueChange = { rows[index] = row.copy(personName = it) },
-                                label = { Text(if (row.isSettled) "Person (erledigt)" else "Person ${index + 1}") },
-                                placeholder = { Text("z. B. Max") },
-                                enabled = !row.isSettled,
-                                isError = showValidationError && row.personName.trim().isBlank(),
-                                singleLine = true,
-                                modifier = Modifier
-                                    .weight(1.25f)
-                                    .testTag("iou_person_name_$index")
-                            )
-                            OutlinedTextField(
-                                value = row.amountText,
-                                onValueChange = { rows[index] = row.copy(amountText = it) },
-                                label = { Text("Anteil (€)") },
-                                enabled = !row.isSettled,
-                                isError = showValidationError && (CurrencyUtils.parseEuroInputToCents(row.amountText) ?: 0L) <= 0L,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                modifier = Modifier
-                                    .weight(0.95f)
-                                    .testTag("iou_person_amount_$index")
-                            )
-                            if (rows.size > 1 || row.isSettled) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = row.amountText,
+                                    onValueChange = { rows[index] = row.copy(amountText = it) },
+                                    label = {
+                                        Text(if (row.isSettled) "Schon zurückbekommen (€)" else "Wie viel bekommst du zurück? (€)")
+                                    },
+                                    enabled = !row.isSettled,
+                                    isError = showValidationError && (CurrencyUtils.parseEuroInputToCents(row.amountText) ?: 0L) <= 0L,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("iou_person_amount_$index")
+                                )
+                                OutlinedTextField(
+                                    value = row.personName,
+                                    onValueChange = { rows[index] = row.copy(personName = it) },
+                                    label = { Text("Von wem? (freiwillig)") },
+                                    placeholder = { Text("z. B. Max") },
+                                    enabled = !row.isSettled,
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("iou_person_name_$index")
+                                )
+                            }
+                            if (rows.size > 1) {
                                 IconButton(
                                     onClick = { rows.removeAt(index) },
                                     modifier = Modifier.size(36.dp)
@@ -266,7 +216,11 @@ fun IouSplitDialog(
                 }
 
                 TextButton(
-                    onClick = { rows.add(EditableIouRow()) },
+                    onClick = {
+                        // The new person gets what is left of the expense
+                        val rest = transaction.amountCents - totalFrontedCents
+                        rows.add(EditableIouRow(amountText = if (rest > 0L) CurrencyUtils.centsToEditText(rest) else ""))
+                    },
                     modifier = Modifier.testTag("iou_add_person_btn")
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -284,15 +238,15 @@ fun IouSplitDialog(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = "Ausgelegt gesamt: ${CurrencyUtils.formatEuro(totalFrontedCents)}",
+                            text = "Du bekommst zurück: ${CurrencyUtils.formatEuro(totalFrontedCents)}",
                             style = MaterialTheme.typography.labelLarge,
                             color = if (exceedsTotal) ext.negative else ext.accentText
                         )
                         Text(
                             text = if (exceedsTotal) {
-                                "Ausgelegter Betrag darf die Gesamtausgabe (${CurrencyUtils.formatEuro(transaction.amountCents)}) nicht übersteigen."
+                                "Das ist mehr als die Ausgabe (${CurrencyUtils.formatEuro(transaction.amountCents)})."
                             } else {
-                                "Dein Eigenanteil fürs Budget: ${CurrencyUtils.formatEuro(ownShareCents.coerceAtLeast(0L))}"
+                                "Als deine Ausgabe zählen: ${CurrencyUtils.formatEuro(ownShareCents.coerceAtLeast(0L))}"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (exceedsTotal) ext.negative else MaterialTheme.colorScheme.onSurfaceVariant
@@ -316,7 +270,7 @@ fun IouSplitDialog(
                         colors = ButtonDefaults.textButtonColors(contentColor = ext.negative),
                         modifier = Modifier.testTag("iou_clear_all_btn")
                     ) {
-                        Text("Auslage löschen")
+                        Text("Nicht mehr verliehen")
                     }
                 } else {
                     Spacer(Modifier.width(1.dp))
@@ -375,12 +329,12 @@ fun IouSettleDialog(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = "Auslage abhaken",
+                    text = "Geld zurückbekommen",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "${openItem.share.personName} · ${CurrencyUtils.formatEuro(openItem.share.amountCents)} für ${openItem.expenseTx.merchantName}",
+                    text = "${openItem.share.displayName} · ${CurrencyUtils.formatEuro(openItem.share.amountCents)} für ${openItem.expenseTx.merchantName}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -396,7 +350,7 @@ fun IouSettleDialog(
             ) {
                 if (candidateIncomes.isNotEmpty()) {
                     Text(
-                        text = "Mit eingegangener Zahlung verknüpfen (erhöht Kontostand, zählt nicht als Einnahme):",
+                        text = "Welche Zahlung war das? Sie zählt dann nicht als Einnahme. Ist sie kleiner, bleibt der Rest offen.",
                         style = MaterialTheme.typography.labelLarge
                     )
                     candidateIncomes.take(12).forEach { inc ->
@@ -464,7 +418,7 @@ fun IouSettleDialog(
                 }
 
                 Text(
-                    text = "Oder direkt als erledigt markieren (z. B. bar erhalten oder gegenseitig verrechnet):",
+                    text = "Ohne Zahlung auf dem Konto, z. B. bar bekommen oder verrechnet:",
                     style = MaterialTheme.typography.labelLarge
                 )
                 if (hasCashAccount) {
@@ -487,7 +441,7 @@ fun IouSettleDialog(
                 ) {
                     Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Direkt als erledigt markieren")
+                    Text("Als zurückbekommen markieren")
                 }
                 Spacer(Modifier.height(8.dp))
             }

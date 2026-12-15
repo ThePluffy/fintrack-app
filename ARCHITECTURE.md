@@ -38,11 +38,11 @@ Grundgerüst der Oberfläche mit den Tabs.
 
 | Paket | Was drin ist |
 |---|---|
-| `data/model` | Die Tabellen der Datenbank (`Entities.kt`): Konten, Kategorien, Budgets, Fixkosten, Buchungen, Händler-Regeln, Sparziele, Auslagen … sowie die erlaubten Werte als Konstanten (`TransactionType`, `BudgetPeriod`, …). |
+| `data/model` | Die Tabellen der Datenbank (`Entities.kt`): Konten, Kategorien, Budgets, Fixkosten, Buchungen, Händler-Regeln, Sparziele, verliehenes Geld … sowie die erlaubten Werte als Konstanten (`TransactionType`, `BudgetPeriod`, …). |
 | `data/db` | `AppDatabase` (Datenbank-Version und Migrationen) und `FinanzKompassDao` (alle SQL-Abfragen). |
 | `data/repository` | `FinanceRepository` (Lesen/Schreiben, Transaktionen), `ImportCommitter` (Einstieg für importierte Buchungen, auch ohne Oberfläche: Sperre und Transaktion, Push-Buchungen bestätigen, Umbuchungen erkennen), `NewRowsCommit` (speichert die neuen Zeilen eines Imports als Folge benannter Schritte: Duplikatprüfung, Bargeld-Konto, Abgleich mit manuellen Buchungen, Einfügen, Fixposten, Händler-Regeln, Sparziele; `NewRowsUndo` sammelt den Rückgängig-Schritt) und `SavingsGoalSync` (hält Sparziele mit Buchungen synchron). |
 | `data/prefs` | `UserPreferencesRepository`: Einstellungen und Schalter der App (DataStore). |
-| `domain` | Rechen- und Erkennungslogik ohne Android: Übersicht, Budgets, Prognosen (`*Calculations`), CSV-Import (`CsvBankImporter` und `Csv*`), Datums-/Geldhilfen (`DateUtils`, `CurrencyUtils`), Erkennung von Umbuchungen, PayPal-Aufladungen, Bargeld-Einzahlungen und Auslagen (`*Matcher`), Händlernamen (`MerchantName*`), Backup (`BackupSerializer`), Kündigungsfristen (`ContractDeadlines`). |
+| `domain` | Rechen- und Erkennungslogik ohne Android: Übersicht, Budgets, Prognosen (`*Calculations`), CSV-Import (`CsvBankImporter` und `Csv*`), Datums-/Geldhilfen (`DateUtils`, `CurrencyUtils`), Erkennung von Umbuchungen, PayPal-Aufladungen, Bargeld-Einzahlungen und verliehenem Geld (`*Matcher`), Händlernamen (`MerchantName*`), Backup (`BackupSerializer`), Kündigungsfristen (`ContractDeadlines`). |
 | `viewmodel` | `FinanzKompassViewModel` und der Zustand der Oberfläche. Hier wird alles zusammengeführt. |
 | `ui` | `FinanzKompassApp` (Grundgerüst, Tabs, Navigation), `screens/` (ganze Bildschirme, ein Tab je Datei), `sheets/` (aufklappende Bottom-Sheets zum Bearbeiten), `components/` (wiederverwendete Bausteine), `theme/` (Farben, Schrift). |
 | `bank` | Automatischer Bankabruf über Enable Banking (`EnableBankingClient`, `BankSyncManager`, `BankSyncJobService`) und Live-Erfassung aus Push-Benachrichtigungen von Bank-Apps (`BankNotificationParser`, `TradeRepublicNotificationService`, `LiveCaptureBanks`). |
@@ -77,7 +77,8 @@ Abhängigkeiten der Features: `TransactionHelpers`, `TransferActions` ← `Trans
 | `TransactionActions.kt` | Buchung löschen, verstecken, als Rückzahlung markieren, Kategorie ändern |
 | `TransactionHelpers.kt` | Hilfen, die beim Ändern von Buchungen mitlaufen (Fixposten, Sparziele, Bargeld-Konto) |
 | `TransferActions.kt` | Umbuchungen zwischen eigenen Konten, PayPal-Abbuchungen |
-| `IouActions.kt` | Auslagen |
+| `IouActions.kt` | Verliehenes Geld markieren und als zurückbekommen abhaken |
+| `LentMoneyRepayments.kt` | Verknüpft Eingänge mit dem verliehenen Geld, das sie zurückzahlen (mit Rückgängig) |
 | `BudgetActions.kt` | Budgets, Freies Geld umlegen, Monat sparen, Sparziele, Budget-Vorschläge |
 | `FixedItemActions.kt` | Fixkosten und Verträge |
 | `CategoryActions.kt`, `AccountActions.kt`, `MerchantRuleActions.kt` | Kategorien, Konten, Händler-Regeln |
@@ -96,7 +97,7 @@ Die Rechnungen liegen in einfachen **Themen-Objekten**, eins pro Datei, die sich
 (`BudgetCalculations.computeBudgetProgressList(...)`). Wer eine Funktion sucht, findet sie über den Dateinamen. Hilfen,
 die nur ein Objekt braucht, sind dort `private`.
 
-- **Geldrechnungen:** `IouAndLinkedCostCalculations` (Auslagen, Kosten zu einer Einnahme; `LinkedCostMaps`) ·
+- **Geldrechnungen:** `IouAndLinkedCostCalculations` (verliehenes Geld, Kosten zu einer Einnahme; `LinkedCostMaps`) ·
   `BookingImpactCalculations` (wie viel eine Buchung in welchem Monat/Jahr zählt; `RefundShare`) ·
   `FixedItemCalculations` (wann ein Fixposten gilt, welche Platzhalter ersetzt sind) · `AccountBalanceCalculations`
   (Kontostände, Kontostand-Anker; `BookingsSinceAnchor`) · `MonthlyTotalCalculations` (Monatssummen, Netto je
@@ -137,7 +138,7 @@ die nur ein Objekt braucht, sind dort `private`.
 | Monats-/Jahresbudget | `BudgetEntity` mit `BudgetPeriod.MONTHLY` / `ANNUAL` | Geplanter Betrag je Kategorie. |
 | Freies Geld (Jahrespool) | `AnnualPoolBreakdown`, `freeYearMoneyCents` | Was übers Jahr nach Fixkosten und Budgets übrig bleibt. |
 | Teil umlegen | `BudgetAllocationEntity` | Ein Teil des freien Geldes, der einem Budget zugeschlagen wird. |
-| Auslage | `IouShareEntity` | Anteil einer Ausgabe, den andere zurückzahlen sollen. Das Budget zählt nur den Eigenanteil. |
+| Verliehenes Geld | `IouShareEntity` | Teil einer Ausgabe, den andere zurückzahlen. Er zählt weder als Ausgabe noch beim Zurückkommen als Einnahme. |
 | Rückzahlung | `TransactionType.REFUND` | Erstattung, die mit der ursprünglichen Ausgabe verrechnet wird. |
 | Kosten verteilen | `ExpenseAllocationMode` | Eine Ausgabe auf das Jahr oder einen Zeitraum verteilen statt im Buchungsmonat zu zählen. |
 | Kontostand-Anker | `BalanceAnchorSource` | Ein echter Kontostand (Bank, CSV oder von Hand), von dem aus der Saldo gerechnet wird. |

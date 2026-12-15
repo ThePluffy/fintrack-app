@@ -39,7 +39,7 @@ private val helpSections = listOf(
             "Oben steht, was dir in diesem Monat nach Fixkosten und Budgets noch frei bleibt, samt „≈ X / Tag frei“. Gibt es mehrere Monate, wechselst du über die Monatsauswahl.",
             "„Einnahmen“, „Fixkosten“ und „Gesamtvermögen“ führen per Tippen zum passenden Tab.",
             "Kündigungswecker: Läuft eine Kündigungsfrist bald ab, erscheint eine Karte mit „Ist gekündigt“ und „Behalten / Verlängert“.",
-            "„Offene Auslagen“ zeigt, wer dir noch Geld schuldet. Einen passenden Zahlungseingang verknüpfst du direkt mit „Verknüpfen“.",
+            "„Verliehenes Geld“ zeigt, wie viel du noch zurückbekommst. Ein Tipp öffnet die Liste nach Personen, einen passenden Zahlungseingang verknüpfst du direkt mit „Verknüpfen“.",
             "„Monatsverteilung“: Ein Tipp auf ein Segment zeigt die Buchungen dieser Kategorie.",
             "Prüfkarten fragen nach, wenn FinTrack unsicher ist: „PayPal-Abbuchungen prüfen“, „PayPal-Rückbuchungen prüfen“ und „Versteckte Umbuchungen prüfen“.",
             "„Vertrags- & Sparhinweise“ zeigen günstigere Tarife. Mit „Mein Tarif ist besser“ hältst du fest, was bei einem Wechsel wegfallen würde.",
@@ -71,9 +71,10 @@ private val helpSections = listOf(
         listOf(
             "Filter: „Ungeprüft“, Ausgaben, Einnahmen, Rückzahlungen, Umbuchungen und Fixposten. Dazu kommen Suche, Sortierung sowie Konto- und Kategoriefilter.",
             "„Ausstehende Buchungen“ sind geplante Fixposten, die von der Bank noch nicht bestätigt wurden.",
-            "Das ⋮-Menü einer Buchung bietet „Auslage / Teilen“, „Als Rückzahlung markieren“, „Kategorie ändern“ und „Bearbeiten“. Verstecken und Löschen stehen ganz unten im Bearbeiten-Dialog.",
-            "Auslagen: Teile gemeinsame Ausgaben mit „: 2“, „: 3“, „: 4“ oder „100 % Auslage“. Dein Kontostand bleibt auf den Cent genau, dein Budget zählt nur deinen Anteil. Zahlt jemand zurück, verknüpfst du den Eingang oder hakst die Auslage ab.",
+            "Das ⋮-Menü einer Buchung bietet „Bekomme ich zurück (verliehen)“, „Als Rückzahlung markieren“, „Kategorie ändern“ und „Bearbeiten“. Verstecken und Löschen stehen ganz unten im Bearbeiten-Dialog.",
+            "Verliehenes Geld: Trage bei der Ausgabe ein, wie viel du zurückbekommst, auf Wunsch mit Namen. Das kann auch nur ein Teil sein, z. B. 20 € von einem gemeinsamen Essen. Dieser Betrag zählt nicht als deine Ausgabe. Markierst du den Eingang später als Rückzahlung, wählst du dort das verliehene Geld aus. Kommt weniger zurück, bleibt der Rest offen.",
             "Rückzahlungen (Retouren, Erstattungen) werden mit der ursprünglichen Ausgabe verrechnet. Du wählst, in welchem Monat sie zählen.",
+            "Zeigt eine Buchung „Aufs Jahr umgelegt“, siehst du nur den Anteil pro Monat. Daneben steht der ganze Betrag mit dem Zeitraum.",
             "Im Bearbeiten-Dialog: „Kategorie für diesen Anbieter merken“ und Kosten aufs Jahr oder einen variablen Zeitraum verteilen. Seltener Gebrauchtes liegt unter „Weitere Optionen“: Rückzahlungen der Ausgabe, mit Fixkosten verknüpfen, „Nachzahlung – auf mehrere Monate verteilen“ und Kosten abziehen für Einnahmen sowie „Teil einer Buchung ändern / aufteilen“ (z. B. beim Einkauf Bargeld abgehoben).",
             "Bargeld: Umbuchung „Geld abheben (→ Bargeld)“ oder „Bargeld → Konto“. Das Bargeld-Konto wird bei Bedarf automatisch angelegt.",
             "Versteckte Buchungen zählen nicht zum Saldo. Du holst sie unter „Einstellungen → Versteckte Buchungen“ zurück."
