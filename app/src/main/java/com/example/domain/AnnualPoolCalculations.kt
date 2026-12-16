@@ -27,6 +27,7 @@ object AnnualPoolCalculations {
      * - net expenses in ANNUAL categories (e.g. Urlaub) across the selected year
      * - partial allocations already transferred onto specific budgets!
      * Saved amounts (MonthlySavingsEntity) are deliberately PROTECTED and NOT part of free annual money.
+     * The result is negative when the year cost more than it brought in.
      */
     fun computeAnnualPoolBreakdown(
         year: Int,
@@ -64,9 +65,6 @@ object AnnualPoolCalculations {
             negativeBudgetCredits += credit?.totalCents ?: 0L
             accumulatedSurplus += monthSurplus(income, fixedExp, monthlyNets, credit) - (savingsByMonth[ym]?.savedCents ?: 0L)
         }
-        // A month in the red and saving more than was left over both use up money of the pool; the pool itself
-        // never goes below zero
-        accumulatedSurplus = accumulatedSurplus.coerceAtLeast(0L)
 
         // Per-category net offsetting across all ANNUAL-scoped categories in this year
         val annualCatNets = MonthlyTotalCalculations.annualCategoryNets(
@@ -74,19 +72,17 @@ object AnnualPoolCalculations {
         )
         val annualScopedVariableIncome = annualCatNets.values.sumOf { it.netIncomeCents } +
             annualScopedIncomeOutsideAnnualCategories(year, transactions, iouShares, annualCatIds)
-        val netAnnualCategoryExpenses = MonthlyTotalCalculations.signedNetExpenseCents(annualCatNets.values).coerceAtLeast(0L)
+        val netAnnualCategoryExpenses = MonthlyTotalCalculations.signedNetExpenseCents(annualCatNets.values)
         val netUnbudgetedAnnual = MonthlyTotalCalculations.signedNetExpenseCents(
             annualCatNets.filterKeys { it !in annualBudgetedCatIds }.values
-        ).coerceAtLeast(0L)
+        )
         val transferredToBudgets = allocations.filter { it.year == year }.sumOf { it.amountCents }
 
-        val freeYearMoney = (
-            accumulatedSurplus +
-                negativeBudgetCredits +
-                annualScopedVariableIncome -
-                netAnnualCategoryExpenses -
-                transferredToBudgets
-            ).coerceAtLeast(0L)
+        val freeYearMoney = accumulatedSurplus +
+            negativeBudgetCredits +
+            annualScopedVariableIncome -
+            netAnnualCategoryExpenses -
+            transferredToBudgets
 
         return AnnualPoolBreakdown(
             freeYearMoneyCents = freeYearMoney,

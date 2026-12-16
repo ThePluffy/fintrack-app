@@ -390,6 +390,7 @@ fun BudgetsScreen(
 
         // Freies Geld dieses Jahr + Teilbetrag auf Budget umlegen + Monatsende-Spar-Abfrage
         item {
+            val freeYearColor = if (state.freeYearMoneyCents >= 0L) ext.freeMoney else ext.negative
             Spacer(Modifier.height(4.dp))
             FinanceCard {
                 Row(
@@ -401,7 +402,7 @@ fun BudgetsScreen(
                         Text(
                             text = "Freies Geld $activeYear",
                             style = MaterialTheme.typography.titleMedium,
-                            color = ext.freeMoney
+                            color = freeYearColor
                         )
                         Text(
                             text = "Monatsüberschüsse & Jahres-Einnahmen (ohne feste Ersparnisse)",
@@ -412,7 +413,7 @@ fun BudgetsScreen(
                     Text(
                         text = CurrencyUtils.formatEuro(state.freeYearMoneyCents),
                         style = MoneyAmountStyle.copy(fontSize = 18.sp),
-                        color = ext.freeMoney,
+                        color = freeYearColor,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.testTag("free_year_money_amount")
                     )

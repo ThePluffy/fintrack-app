@@ -898,7 +898,8 @@ class BugfixRegressionTest {
         assertEquals(3_000L, savedPool.negativeBudgetCreditsCents)
         assertEquals(3_000L, savedPool.freeYearMoneyCents)
 
-        // 3. Deficit month (no income in 2026-10, only expenses + negative Shopping budget): 30 EUR STILL flows to yearly budget!
+        // 3. Deficit month (no income in 2026-10, only expenses + negative Shopping budget): 30 EUR STILL flows to the
+        // yearly budget, which ends in the red: 30 - 300 EUR
         val deficitPool = AnnualPoolCalculations.computeAnnualPoolBreakdown(
             year = 2026,
             fixedItems = emptyList(),
@@ -910,7 +911,7 @@ class BugfixRegressionTest {
             currentYearMonth = "2026-11"
         )
         assertEquals(3_000L, deficitPool.negativeBudgetCreditsCents)
-        assertEquals(3_000L, deficitPool.freeYearMoneyCents)
+        assertEquals(-27_000L, deficitPool.freeYearMoneyCents)
 
         // 4. While the month is still in progress (currentYearMonth == 2026-10), credit is not yet finalized
         val inProgressPool = AnnualPoolCalculations.computeAnnualPoolBreakdown(

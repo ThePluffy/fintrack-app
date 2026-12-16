@@ -257,7 +257,7 @@ internal fun BudgetDialogs(
     if (showAllocateFreeYearDialog) {
         val allBudgets = (state.monthlyBudgets + state.annualBudgets).map { it.budget }
         AllocateFreeYearMoneyDialog(
-            freeYearMoneyCents = state.freeYearMoneyCents,
+            freeYearMoneyCents = state.freeYearMoneyCents.coerceAtLeast(0L),
             budgets = allBudgets,
             onDismiss = { onCloseAllocateFreeYear() },
             onConfirm = { targetBudget, partCents ->
