@@ -216,22 +216,21 @@ fun OnboardingScreen(
 private fun WelcomeStep() {
     Text("Willkommen bei FinTrack", style = MaterialTheme.typography.headlineSmall)
     Text(
-        "In wenigen Schritten richtest du deine Finanzübersicht ein: deine Konten mit dem aktuellen Kontostand " +
-            "und – wenn du magst – dein Einkommen und deine Miete.",
+        "In wenigen Schritten: Konten anlegen, auf Wunsch auch Einkommen und Miete.",
         style = MaterialTheme.typography.bodyLarge
     )
     FinanceCard {
         Text("Deine Daten bleiben bei dir", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Alle Konten und Buchungen liegen nur auf diesem Gerät – ohne Registrierung und ohne Cloud. " +
-                "KI-Funktionen und Bankabruf sind optional und nutzen deine eigenen Zugänge.",
+            "• Daten nur auf diesem Gerät, ohne Registrierung und Cloud\n" +
+                "• KI und Bankabruf optional, mit eigenen Zugängen",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
     Text(
-        "Hinweis: FinTrack ist eine private Übersicht und ersetzt keine Finanz-, Steuer- oder Versicherungsberatung.",
+        "Ersetzt keine Finanz-, Steuer- oder Versicherungsberatung",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -250,8 +249,7 @@ private fun AccountsStep(
 
     Text("Deine Konten", style = MaterialTheme.typography.headlineSmall)
     Text(
-        "Lege jedes Konto an, das FinTrack kennen soll – z. B. Girokonto, Tagesgeld, PayPal oder Bargeld – " +
-            "mit dem Kontostand von heute.",
+        "Alle Konten mit heutigem Kontostand, z. B. Girokonto, PayPal oder Bargeld",
         style = MaterialTheme.typography.bodyMedium
     )
 
@@ -318,7 +316,7 @@ private fun AccountsStep(
         ) { Text("Konto hinzufügen") }
     }
     Text(
-        "Konten kannst du später jederzeit im Tab „Prognose“ ändern oder ergänzen.",
+        "Später änderbar im Tab „Prognose“",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -333,8 +331,8 @@ private fun FixedCostsStep(
 ) {
     Text("Einkommen & Miete (optional)", style = MaterialTheme.typography.headlineSmall)
     Text(
-        "Regelmäßige Beträge bilden die Basis für dein freies Monatsbudget. Weitere Fixkosten wie Strom, " +
-            "Versicherungen oder Abos trägst du später im Tab „Fixkosten“ ein.",
+        "• Basis für dein freies Monatsbudget\n" +
+            "• Weitere Fixkosten später im Tab „Fixkosten“",
         style = MaterialTheme.typography.bodyMedium
     )
     MonthlyAmountCard(
@@ -416,14 +414,15 @@ private fun AiStep(
     var showKey by remember { mutableStateOf(false) }
     Text("KI und Online-Suche", style = MaterialTheme.typography.headlineSmall)
     Text(
-        "FinTrack funktioniert komplett ohne KI. Wenn du magst, hilft Google Gemini beim Beleg-Scan, bei Verträgen, " +
-            "beim Erkennen von Händlern und mit Budgetvorschlägen. Du kannst alles später in den Einstellungen ändern.",
+        "• FinTrack läuft auch ohne KI\n" +
+            "• Google Gemini hilft bei Belegen, Verträgen, Händlern und Budgets\n" +
+            "• Später in den Einstellungen änderbar",
         style = MaterialTheme.typography.bodyMedium
     )
     OnboardingSwitchCard(
         title = "KI-Funktionen nutzen",
-        text = "Nur wenn du eine Funktion startest, geht das Nötige an Google Gemini (z. B. das Belegfoto). " +
-            "Aus: Die KI-Knöpfe werden ausgeblendet, es wird nichts an Google gesendet.",
+        text = "• Daten gehen erst an Google Gemini, wenn du eine Funktion startest (z. B. das Belegfoto)\n" +
+            "• Aus: keine KI-Knöpfe, nichts an Google",
         checked = choices.aiEnabled,
         testTag = "onboarding_ai_switch",
         onCheckedChange = { on ->
@@ -436,17 +435,17 @@ private fun AiStep(
     if (choices.aiEnabled) {
         OnboardingSwitchCard(
             title = "Online-Suche über Google",
-            text = "Unbekannte Händler werden mit der Google-Suche nachgeschlagen, auch automatisch nach einem Import. " +
-                "Dabei gehen der Händlername und der Verwendungszweck ohne IBAN und Referenznummern an Google. " +
-                "Der Tarif-Check sucht damit aktuelle Preise zu deinen Verträgen.",
+            text = "• Sucht unbekannte Händler per Google, auch nach einem Import\n" +
+                "• Gesendet: Händlername, Verwendungszweck ohne IBAN und Referenznummern\n" +
+                "• Sucht aktuelle Preise für den Tarif-Check",
             checked = choices.webSearchEnabled,
             testTag = "onboarding_web_search_switch",
             onCheckedChange = { onChoicesChange(choices.copy(webSearchEnabled = it)) }
         )
         OnboardingSwitchCard(
             title = "Monatlicher Tarif-Check",
-            text = "Einmal im Monat gehen deine Verträge und dein Lebenssituations-Profil an Google Gemini. " +
-                "Du wirst benachrichtigt, wenn es günstigere Tarife gibt.",
+            text = "• Verträge und Lebenssituations-Profil gehen monatlich an Google Gemini\n" +
+                "• Nachricht bei günstigeren Tarifen",
             checked = choices.tariffCheckEnabled,
             testTag = "onboarding_tariff_switch",
             onCheckedChange = { onChoicesChange(choices.copy(tariffCheckEnabled = it)) }
@@ -454,8 +453,9 @@ private fun AiStep(
         FinanceCard {
             Text("Gemini API Key (optional)", style = MaterialTheme.typography.titleSmall)
             Text(
-                "Kostenlos unter aistudio.google.com/apikey. Der Key wird verschlüsselt nur auf diesem Gerät gespeichert. " +
-                    "Du kannst ihn auch später unter Einstellungen → KI-Verbindung eintragen.",
+                "• Kostenlos unter aistudio.google.com/apikey\n" +
+                    "• Nur auf diesem Gerät gespeichert, verschlüsselt\n" +
+                    "• Auch später unter Einstellungen → KI-Verbindung",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -497,17 +497,17 @@ private fun OnboardingSwitchCard(
 private fun DoneStep(aiEnabled: Boolean, onFinish: (openSettings: SettingsSubRoute?) -> Unit) {
     Text("Fertig eingerichtet", style = MaterialTheme.typography.headlineSmall)
     Text(
-        (if (aiEnabled) "Erfasse Ausgaben manuell, per Beleg-Foto oder importiere Kontoauszüge als CSV-Datei (Tab „Buchungen“). "
-        else "Erfasse Ausgaben manuell oder importiere Kontoauszüge als CSV-Datei (Tab „Buchungen“). ") +
-            "Budgets für Lebensmittel, Freizeit & Co. legst du im Tab „Budgets“ an.",
+        (if (aiEnabled) "• Ausgaben: manuell, per Beleg-Foto oder CSV-Datei (Tab „Buchungen“)\n"
+        else "• Ausgaben: manuell oder per CSV-Datei (Tab „Buchungen“)\n") +
+            "• Budgets: im Tab „Budgets“",
         style = MaterialTheme.typography.bodyMedium
     )
     FinanceCard {
         Text(if (aiEnabled) "KI-Funktionen" else "KI-Funktionen sind aus", style = MaterialTheme.typography.titleSmall)
         Text(
-            if (aiEnabled) "Ohne eingetragenen Gemini API Key bleiben die KI-Knöpfe ohne Wirkung. Key, Online-Suche und " +
-                "Tarif-Check änderst du unter Einstellungen → KI-Verbindung."
-            else "Einschalten kannst du sie jederzeit unter Einstellungen → KI-Verbindung.",
+            if (aiEnabled) "• Nur mit Gemini API Key nutzbar\n" +
+                "• Ändern: Einstellungen → KI-Verbindung"
+            else "Einschalten: Einstellungen → KI-Verbindung",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -516,14 +516,14 @@ private fun DoneStep(aiEnabled: Boolean, onFinish: (openSettings: SettingsSubRou
     FinanceCard {
         Text("Optional: Automatischer Bankabruf", style = MaterialTheme.typography.titleSmall)
         Text(
-            "Mit einem kostenlosen privaten Enable-Banking-Zugang holt FinTrack Buchungen unterstützter Banken selbst ab.",
+            "Holt Buchungen unterstützter Banken per kostenlosem Enable-Banking-Zugang",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         TextButton(onClick = { onFinish(SettingsSubRoute.BANK_CONNECTION) }) { Text("Bankverbindung einrichten") }
     }
     Text(
-        "Den Assistenten findest du jederzeit wieder unter Einstellungen → Hilfe, Anleitung & Datenschutz.",
+        "Erneut starten: Einstellungen → Hilfe, Anleitung & Datenschutz",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )

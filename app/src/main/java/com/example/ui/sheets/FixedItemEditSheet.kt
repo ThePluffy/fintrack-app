@@ -188,7 +188,7 @@ fun FixedItemEditDialog(
                     )
                     if (isFilledFromDocument) {
                         Text(
-                            "Die Angaben aus dem Dokument sind eingetragen. Bitte prüfen und speichern.",
+                            "Angaben aus dem Dokument eingetragen · bitte prüfen und speichern",
                             style = MaterialTheme.typography.bodySmall,
                             color = ext.accentText
                         )
@@ -362,10 +362,10 @@ fun FixedItemEditDialog(
                         )
                         Text(
                             text = if (endInvalid) {
-                                "„Laufzeit bis“ nicht als Datum erkannt – wird bei der Planung ignoriert (Format MM.JJJJ)."
+                                "„Laufzeit bis“ ungültig, wird ignoriert · Format MM.JJJJ"
                             } else {
-                                "„Laufzeit bis“ ist das Ende der aktuellen Laufzeit, daraus berechnet der Kündigungswecker die Frist. " +
-                                    "Ohne Kündigung läuft der Vertrag danach weiter und bleibt eingeplant."
+                                "• „Laufzeit bis“ bestimmt die Kündigungsfrist\n" +
+                                    "• Ohne Kündigung läuft der Vertrag weiter"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (endInvalid) ext.negative else MaterialTheme.colorScheme.onSurfaceVariant
@@ -391,7 +391,7 @@ fun FixedItemEditDialog(
                                 value = contractExtract,
                                 onValueChange = { contractExtract = it },
                                 label = { Text("Auszug aus dem Vertrag") },
-                                supportingText = { Text("Geht beim Tarif-Check mit an Google. Was dort nicht hin soll, löschen.") },
+                                supportingText = { Text("Geht beim Tarif-Check an Google · Privates löschen") },
                                 minLines = 3,
                                 maxLines = 10,
                                 modifier = Modifier.fillMaxWidth().testTag("fixed_contract_extract")
@@ -403,8 +403,8 @@ fun FixedItemEditDialog(
                                 modifier = Modifier.fillMaxWidth().testTag("fixed_read_contract_btn")
                             ) { Text("Vertrag einlesen (PDF / Foto)") }
                             Text(
-                                "Das Dokument geht zum Auslesen an Google und wird nicht gespeichert. " +
-                                    "Speichere andere Änderungen hier vorher.",
+                                "• Geht zum Auslesen an Google, wird nicht gespeichert\n" +
+                                    "• Andere Änderungen vorher speichern",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -416,7 +416,7 @@ fun FixedItemEditDialog(
                                 modifier = Modifier.testTag("fixed_best_tariff")
                             )
                             Text(
-                                "Günstigster Tarif für mich – ein Jahr lang keinen Wechsel vorschlagen",
+                                "Günstigster Tarif für mich · ein Jahr kein Wechselvorschlag",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }

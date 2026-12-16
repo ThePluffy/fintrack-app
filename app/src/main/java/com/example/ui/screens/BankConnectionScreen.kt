@@ -147,7 +147,7 @@ internal fun BankConnectionSubscreen(
                 FinanceCard {
                     Text("Zugang zu Enable Banking", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Application ID endet auf ${bankState.applicationId.takeLast(4)}. Der Schlüssel liegt verschlüsselt nur auf diesem Handy und ist in keinem Backup.",
+                        "• Application ID endet auf ${bankState.applicationId.takeLast(4)}\n• Schlüssel nur auf diesem Handy: verschlüsselt, nicht im Backup",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -169,9 +169,9 @@ internal fun BankConnectionSubscreen(
         }
         item {
             Text(
-                "Enable Banking ist für die private Nutzung mit eigenen Konten kostenlos. Die App kann Buchungen nur lesen, niemals Geld bewegen. " +
-                    "Neue Buchungen erscheinen, sobald die Bank sie fest gebucht hat – abgerufen wird beim Öffnen der App und etwa alle 6 Stunden im Hintergrund. " +
-                    "Zusätzlich oder stattdessen bucht die Live-Erfassung oben Zahlungen sofort aus den Push-Mitteilungen deiner Bank-Apps; der Abgleich mit späteren Abrufen und CSV-Importen läuft duplikatfrei.",
+                "• Kostenlos für eigene Konten\n" +
+                    "• Nur Lesezugriff\n" +
+                    "• Abruf beim Öffnen und etwa alle 6 Stunden",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -236,7 +236,7 @@ private fun LiveCaptureCard(
                         !settings.liveCaptureEnabled -> "Pausiert · Schalter aktivieren für Live-Buchungen"
                         activeBankCount == 0 && isPurposeSourceActive -> "Aktiv · PayPal ergänzt nur Verwendungszwecke"
                         activeBankCount == 0 -> "Aktiv · wähle unten für mindestens eine Bank ein Konto"
-                        else -> "Aktiv · Zahlungen & Überweisungen von $activeBankCount Bank(en) werden sofort lokal erfasst"
+                        else -> "Aktiv · Zahlungen von $activeBankCount Bank(en) werden sofort erfasst"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (active && (activeBankCount > 0 || isPurposeSourceActive)) ext.positive else MaterialTheme.colorScheme.onSurfaceVariant
@@ -262,7 +262,7 @@ private fun LiveCaptureCard(
         if (!hasNotificationAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Hinweis ab Android 13: Falls FinTrack in der Liste ausgegraut ist, öffne Einstellungen → Apps → FinTrack → ⋮ oben rechts → „Eingeschränkte Einstellungen zulassen“.",
+                text = "Ausgegraut (ab Android 13)? Einstellungen → Apps → FinTrack → ⋮ → „Eingeschränkte Einstellungen zulassen“",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -272,8 +272,8 @@ private fun LiveCaptureCard(
             Spacer(Modifier.height(10.dp))
             Text("Banken", style = MaterialTheme.typography.labelLarge)
             Text(
-                "Tippe eine Bank an und wähle das Konto, auf das ihre Push-Mitteilungen gebucht werden. " +
-                    "Gelesen werden nur Mitteilungen der Bank-Apps aus dieser Liste – alle anderen Apps werden sofort verworfen.",
+                "• Bank antippen und Konto wählen\n" +
+                    "• Gelesen werden nur Mitteilungen der Apps aus dieser Liste",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -305,8 +305,8 @@ private fun LiveCaptureCard(
                 if (expanded) {
                     if (bank.purposeOnly) {
                         Text(
-                            "Wähle dein PayPal-Konto. Die Mitteilungen der PayPal-App werden nicht gebucht, damit nichts doppelt zählt. " +
-                                "Sie ergänzen nur den Verwendungszweck, sobald dieselbe Zahlung per Bankabruf oder CSV kommt.",
+                            "• PayPal-Konto wählen\n" +
+                                "• Ergänzt nur den Verwendungszweck, bucht nichts",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -352,7 +352,7 @@ private fun LiveCaptureCard(
         val statsText = if (settings.liveCaptureImportedCount > 0 && settings.liveCaptureLastSyncMillis > 0L) {
             "${settings.liveCaptureImportedCount} Live-Buchung(en) erfasst · zuletzt ${DateUtils.formatDateTimeGerman(settings.liveCaptureLastSyncMillis)}"
         } else {
-            "Noch keine Live-Buchung empfangen · Aktien-/ETF-Käufe, Sparpläne, Kontostand-Hinweise, TAN-Codes und abgelehnte Zahlungen werden automatisch ignoriert."
+            "Noch keine Live-Buchung\nIgnoriert: Wertpapierkäufe, Sparpläne, Kontostände, TANs, abgelehnte Zahlungen"
         }
         Text(
             text = statsText,
@@ -372,7 +372,7 @@ private fun TradeRepublicReferencePicker(
     Spacer(Modifier.height(6.dp))
     Text("Referenz-Girokonto für eigene Ein-/Auszahlungen (optional)", style = MaterialTheme.typography.labelLarge)
     Text(
-        "Eigene Überweisungen werden sofort als Umbuchung statt als Einnahme gebucht und beim späteren Girokonto-Import duplikatfrei abgeglichen.",
+        "Eigene Überweisungen zählen als Umbuchung, nicht als Einnahme",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -410,8 +410,8 @@ private fun SetupCard(busy: Boolean, actions: BankActions) {
         Text("Einmalig einrichten", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(6.dp))
         listOf(
-            "1. Im Control Panel von Enable Banking mit deiner E-Mail anmelden (kostenlos).",
-            "2. Neue Anwendung registrieren: Environment „Production“, Schlüssel im Browser erzeugen und diese Redirect-URL eintragen:"
+            "1. Im Control Panel von Enable Banking per E-Mail anmelden (kostenlos)",
+            "2. Neue Anwendung: Environment „Production“, Schlüssel im Browser erzeugen, diese Redirect-URL eintragen:"
         ).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
         Text(
             BuildConfig.BANK_REDIRECT_URL,
@@ -426,8 +426,8 @@ private fun SetupCard(busy: Boolean, actions: BankActions) {
             }
         }
         listOf(
-            "3. Bei der Anwendung „Activate by linking accounts“ wählen und jedes Konto verknüpfen, das die App lesen soll.",
-            "4. Damit du nach der Bank-Freigabe automatisch zurückkommst: unterstützte Links für FinTrack erlauben."
+            "3. „Activate by linking accounts“ wählen und Konten verknüpfen",
+            "4. Für die automatische Rückkehr: Links für FinTrack erlauben"
         ).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             OutlinedButton(onClick = {
@@ -461,7 +461,7 @@ private fun ReturnCard(busy: Boolean, actions: BankActions) {
     FinanceCard {
         Text("Freigabe läuft", style = MaterialTheme.typography.titleSmall)
         Text(
-            "Bist du nach der Bank im Browser hängen geblieben (z. B. „Site Not Found“)? Kopiere dort die komplette Adresse aus der Adresszeile und füge sie hier ein. Der Code gilt nur kurz.",
+            "Im Browser hängen geblieben? Komplette Adresse aus der Adresszeile kopieren und hier einfügen. Der Code gilt nur kurz.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

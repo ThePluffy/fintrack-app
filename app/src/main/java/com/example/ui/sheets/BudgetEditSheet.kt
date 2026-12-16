@@ -388,9 +388,9 @@ fun BudgetEditDialog(
                     ) {
                         Text(
                             text = if (existing == null) {
-                                "Für diese Kategorie gibt es bereits das ${if (period == BudgetPeriod.ANNUAL) "Jahresbudget" else "Monatsbudget"} „${conflictingBudget.name}“ (${CurrencyUtils.formatEuro(conflictingBudget.limitCents)}). Speichern aktualisiert dieses Budget, statt ein zweites anzulegen – sonst würden Ausgaben doppelt gezählt."
+                                "${if (period == BudgetPeriod.ANNUAL) "Jahresbudget" else "Monatsbudget"} „${conflictingBudget.name}“ (${CurrencyUtils.formatEuro(conflictingBudget.limitCents)}) gibt es schon und wird beim Speichern aktualisiert."
                             } else {
-                                "Für diese Kategorie gibt es bereits das Budget „${conflictingBudget.name}“. Bitte eine andere Kategorie wählen oder das bestehende Budget anpassen."
+                                "Budget „${conflictingBudget.name}“ gibt es für diese Kategorie schon. Bitte eine andere wählen."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = ext.warning,
@@ -400,7 +400,7 @@ fun BudgetEditDialog(
                 }
                 if (selectedCat != null && selectedCat.budgetPeriod != period) {
                     Text(
-                        text = "Hinweis: Die Kategorie „${selectedCat.name}“ wird beim Speichern automatisch auf ${if (period == BudgetPeriod.ANNUAL) "Jahresbudget" else "Monatsbudget"} umgestellt.",
+                        text = "Kategorie „${selectedCat.name}“ wird auf ${if (period == BudgetPeriod.ANNUAL) "Jahresbudget" else "Monatsbudget"} umgestellt",
                         style = MaterialTheme.typography.bodySmall,
                         color = ext.accentText
                     )

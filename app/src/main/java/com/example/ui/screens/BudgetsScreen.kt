@@ -333,7 +333,7 @@ fun BudgetsScreen(
                     Text("Noch kein Monatsbudget angelegt", style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Tippe auf +, um z. B. Lebensmittel oder Freizeit zu budgetieren.",
+                        "Mit + ein Budget anlegen, z. B. Lebensmittel",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -379,7 +379,7 @@ fun BudgetsScreen(
                         Text("Noch kein Jahresbudget angelegt", style = MaterialTheme.typography.titleSmall)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Ideal für Urlaub, Elektronik oder Geschenke übers ganze Jahr.",
+                            "Z. B. für Urlaub, Elektronik oder Geschenke",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -409,7 +409,7 @@ fun BudgetsScreen(
                             color = freeYearColor
                         )
                         Text(
-                            text = "Monatsüberschüsse & Jahres-Einnahmen (ohne feste Ersparnisse)",
+                            text = "Monatsüberschüsse & Jahres-Einnahmen, ohne Erspartes",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

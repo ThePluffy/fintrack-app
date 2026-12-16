@@ -360,7 +360,7 @@ internal fun CsvPreviewItemEditDialog(
                             )
                             if (activeSelectedFixed != null) {
                                 Text(
-                                    text = "Für ${DateUtils.formatMonthYearGerman(item.yearMonth)} zählt der tatsächliche Buchungsbetrag; der Plantag wird automatisch auf den ${item.dayOfMonth}. aktualisiert.",
+                                    text = "${DateUtils.formatMonthYearGerman(item.yearMonth)}: Buchungsbetrag zählt · neuer Plantag: ${item.dayOfMonth}.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -382,7 +382,7 @@ internal fun CsvPreviewItemEditDialog(
                                 modifier = Modifier.testTag("csv_edit_apply_group_checkbox")
                             )
                             Text(
-                                text = "Änderung auch für $otherSameGroupCount weitere Zeile${if (otherSameGroupCount == 1) "" else "n"} mit „${item.merchantName}“ übernehmen",
+                                text = "Auch für $otherSameGroupCount weitere Zeile${if (otherSameGroupCount == 1) "" else "n"} mit „${item.merchantName}“",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }

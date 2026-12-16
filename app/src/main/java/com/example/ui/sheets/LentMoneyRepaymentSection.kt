@@ -57,9 +57,9 @@ internal fun LentMoneyRepaymentSection(
             val rest = selected.amountCents - repaymentCents
             Text(
                 text = when {
-                    repaymentCents <= 0L || rest == 0L -> "Damit ist das verliehene Geld zurück. Es zählt nicht als Einnahme."
-                    rest > 0L -> "Danach sind noch ${CurrencyUtils.formatEuro(rest)} offen. Zählt nicht als Einnahme."
-                    else -> "Damit ist das verliehene Geld zurück. Die übrigen ${CurrencyUtils.formatEuro(-rest)} zählen als normale Rückzahlung."
+                    repaymentCents <= 0L || rest == 0L -> "Alles zurück · zählt nicht als Einnahme"
+                    rest > 0L -> "Noch ${CurrencyUtils.formatEuro(rest)} offen · zählt nicht als Einnahme"
+                    else -> "Alles zurück · übrige ${CurrencyUtils.formatEuro(-rest)} zählen als normale Rückzahlung"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = ext.accentText

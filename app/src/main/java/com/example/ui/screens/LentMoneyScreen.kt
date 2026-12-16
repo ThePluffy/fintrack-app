@@ -114,10 +114,9 @@ fun LentMoneyScreen(
                     )
                     Text(
                         text = if (openItems.isEmpty()) {
-                            "Niemand schuldet dir Geld. Tippe bei einer Ausgabe auf ⋮ und „Bekomme ich zurück (verliehen)“, " +
-                                "um verliehenes Geld hier zu sehen."
+                            "Niemand schuldet dir Geld.\nEintragen: bei einer Ausgabe ⋮ → „Bekomme ich zurück (verliehen)“"
                         } else {
-                            "Zählt nicht als deine Ausgabe. Kommt das Geld zurück, tippe auf „Zurückbekommen“."
+                            "• Zählt nicht als deine Ausgabe\n• Geld zurück? „Zurückbekommen“ antippen"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

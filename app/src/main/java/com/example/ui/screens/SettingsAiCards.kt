@@ -310,7 +310,7 @@ internal fun InsuranceTariffCheckCard(
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Hinweis: Unverbindliche KI-Orientierung – keine Finanz-, Rechts- oder Versicherungsberatung. Vor einem Tarifwechsel bitte stets alle Vertragsbedingungen selbst prüfen.",
+            text = "Unverbindliche KI-Orientierung, keine Finanz-, Rechts- oder Versicherungsberatung. Bedingungen vor dem Wechsel selbst prüfen.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -358,8 +358,8 @@ internal fun GeminiApiKeyCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text("KI-Funktionen nutzen", style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    if (aiOn) "Beleg-Scan, Vertragsanalyse, Kategorie erkennen, Budgetvorschläge und Tarif-Check"
-                    else "Aus: Alle KI-Knöpfe sind ausgeblendet, es wird nichts an Google gesendet.",
+                    if (aiOn) "Belege, Verträge, Kategorien, Budgets und Tarif-Check"
+                    else "Aus: keine KI-Knöpfe, nichts an Google",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -375,11 +375,11 @@ internal fun GeminiApiKeyCard(
         Text(
             text = when {
                 hasStoredKey ->
-                    "Aktiv: Eigener Gemini API Key gespeichert – KI-Anfragen laufen direkt über dein Konto."
+                    "Aktiv · Anfragen laufen über deinen eigenen Key"
                 envKeyActive ->
                     "Aktiv: Gemini API Key aus lokaler Debug-.env-Konfiguration."
                 else ->
-                    "Erforderlich für KI-Funktionen (Beleg-Scan, Vertrags-Upload, Tarif-Check & KI-Vorschläge): Kostenloser eigener Key von Google AI Studio. Wird nur auf diesem Gerät gespeichert, verschlüsselt mit dem Android Keystore."
+                    "• Für alle KI-Funktionen nötig\n• Kostenlos bei Google AI Studio\n• Nur auf diesem Gerät gespeichert, verschlüsselt"
             },
             style = MaterialTheme.typography.bodySmall,
             color = if (hasStoredKey || envKeyActive) ext.positive else MaterialTheme.colorScheme.onSurfaceVariant
@@ -462,8 +462,8 @@ internal fun GeminiApiKeyCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text("Online-Suche über Google", style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "Die KI darf unbekannte Händler und beim Tarif-Check aktuelle Tarifpreise mit der Google-Suche " +
-                        "nachschlagen. Aus: Die KI nutzt nur ihr eigenes Wissen, Vergleichspreise sind dann geschätzt.",
+                    "• Sucht Händler und aktuelle Tarifpreise per Google\n" +
+                        "• Aus: Vergleichspreise nur geschätzt",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -483,10 +483,9 @@ internal fun GeminiApiKeyCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text("Automatische KI-Händlersuche", style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "Sucht unbekannte Händler nach CSV-Import, erstem Bankabruf und bei Live-Buchungen selbst " +
-                        "(mit Google-Suche). Dabei gehen der Händlername und der Verwendungszweck ohne IBAN, " +
-                        "Referenzen und lange Nummern an Google. Braucht die Online-Suche. " +
-                        "Aus: Du ordnest selbst zu oder tippst im Buchungsdialog auf „Online erkennen“.",
+                    "• Sucht unbekannte Händler per Google\n" +
+                        "• Gesendet: Händlername, Verwendungszweck ohne IBAN, Referenzen und lange Nummern\n" +
+                        "• Braucht die Online-Suche",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

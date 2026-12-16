@@ -131,7 +131,7 @@ internal fun TransactionFilterDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Jahresbuchungen ausblenden", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            text = "Buchungen mit Markierung „Jahresbudget“. Bleibt gespeichert, die Suche findet sie weiterhin.",
+                            text = "Markierung „Jahresbudget“ · über die Suche weiter auffindbar",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

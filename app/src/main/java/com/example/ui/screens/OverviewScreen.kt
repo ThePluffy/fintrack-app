@@ -252,7 +252,7 @@ fun OverviewScreen(
                 Spacer(Modifier.height(10.dp))
                 if (overview.variableExpenseSegments.isEmpty()) {
                     Text(
-                        text = "Noch keine variablen Ausgaben in diesem Monat.",
+                        text = "Noch keine variablen Ausgaben diesen Monat.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -280,10 +280,8 @@ fun OverviewScreen(
             item {
                 PayPalReviewCard(
                     title = "Mögliche doppelte Buchungen",
-                    subtitle = "${state.possibleDuplicates.size} gleich wie eine andere Buchung (Tag, Betrag, Händler)",
-                    explanation = "Diese Buchungen gleichen einer anderen Buchung desselben Kontos und wurden getrennt " +
-                        "erfasst, z. B. durch zwei Importe oder zwei Benachrichtigungen. Doppelt: Die Wiederholung wird " +
-                        "gelöscht. Beide behalten: Es waren zwei echte Zahlungen, die Frage kommt nicht wieder.",
+                    subtitle = "${state.possibleDuplicates.size} mit gleichem Tag, Betrag und Händler",
+                    explanation = "Vermutlich zweimal erfasst · „Doppelt“ löscht die Wiederholung",
                     bookings = state.possibleDuplicates.map { it.duplicate },
                     yesLabel = "Doppelt – löschen",
                     noLabel = "Beide behalten",
@@ -298,8 +296,8 @@ fun OverviewScreen(
                 PayPalReviewCard(
                     title = "PayPal-Abbuchungen prüfen",
                     subtitle = "${state.payPalDebitsToReview.size} ohne eindeutig passenden PayPal-Einkauf",
-                    explanation = "Umbuchung: Der Einkauf steht schon im PayPal-Konto und zählt nur dort. " +
-                        "Ausgabe: Die Abbuchung zählt selbst als Ausgabe. Bis du entscheidest, zählt sie nicht als Ausgabe.",
+                    explanation = "• Umbuchung: Einkauf zählt nur im PayPal-Konto\n" +
+                        "• Ausgabe: Abbuchung zählt als Ausgabe\n• Bis dahin: zählt nicht",
                     bookings = state.payPalDebitsToReview,
                     yesLabel = "Umbuchung",
                     noLabel = "Ausgabe",
@@ -312,8 +310,8 @@ fun OverviewScreen(
                 PayPalReviewCard(
                     title = "PayPal-Rückbuchungen prüfen",
                     subtitle = "${state.payPalReleasesToReview.size} vermutlich nur aufgelöste Reservierungen",
-                    explanation = "Meist wird nur eine Reservierung aufgelöst, dann ist es keine Einnahme und wird versteckt. " +
-                        "Hast du das Geld wirklich zurückbekommen, behalte sie.",
+                    explanation = "• Verstecken: nur Reservierung aufgelöst, keine Einnahme\n" +
+                        "• Behalten: Geld wirklich zurückbekommen",
                     bookings = state.payPalReleasesToReview,
                     yesLabel = "Verstecken",
                     noLabel = "Behalten",
@@ -327,8 +325,8 @@ fun OverviewScreen(
                 PayPalReviewCard(
                     title = "Versteckte Umbuchungen prüfen",
                     subtitle = "${state.hiddenTransfersToReview.size} zwischen deinen eigenen Konten",
-                    explanation = "Versteckte Buchungen fehlen im Kontostand beider Konten. Als Umbuchung stimmen die " +
-                        "Kontostände und es zählt trotzdem weder als Ausgabe noch als Einnahme.",
+                    explanation = "• Umbuchung: Kontostände stimmen, keine Ausgabe oder Einnahme\n" +
+                        "• Versteckt: fehlt im Kontostand beider Konten",
                     bookings = state.hiddenTransfersToReview.map { it.outgoing },
                     yesLabel = "Umbuchung",
                     noLabel = "Versteckt lassen",
@@ -468,7 +466,7 @@ fun OverviewScreen(
         item {
             ExpandableSectionCard(
                 title = "Schnellaktionen",
-                subtitle = "Buchung erfassen, CSV importieren, Beleg scannen oder Planer",
+                subtitle = "Buchung, CSV-Import, Beleg-Scan oder Planer",
                 initiallyExpanded = state.allTransactions.isEmpty()
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -647,7 +645,7 @@ private fun BestTariffDialog(onDismiss: () -> Unit, onConfirm: (reason: String) 
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Die Vertragsanalyse schlägt für diesen Vertrag ein Jahr lang keinen Wechsel vor.",
+                    "Ein Jahr lang kein Wechselvorschlag für diesen Vertrag",
                     style = MaterialTheme.typography.bodySmall
                 )
                 OutlinedTextField(

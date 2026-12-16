@@ -230,7 +230,7 @@ internal fun EmptyTransactionsCard() {
             )
             Text("Keine Buchungen in dieser Ansicht", style = MaterialTheme.typography.titleSmall)
             Text(
-                "Tippe unten rechts auf +, um eine Buchung anzulegen, einen Beleg zu scannen oder eine CSV-Datei zu importieren.",
+                "Mit + Buchung anlegen, Beleg scannen oder Datei importieren",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

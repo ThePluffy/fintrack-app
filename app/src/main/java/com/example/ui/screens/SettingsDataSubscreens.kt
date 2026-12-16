@@ -72,7 +72,7 @@ internal fun BackupExportSubscreen(
             Text("Lokale Sicherung & Export", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
             Text(
-                "Da alle Daten offline auf diesem Gerät gespeichert sind, kannst du hier jederzeit eine Sicherung erstellen oder Buchungen als CSV exportieren.",
+                "Sicherung erstellen oder Buchungen als CSV exportieren",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -138,10 +138,10 @@ internal fun DeleteDataSubscreen(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = if (duplicateCount > 0) {
-                    "Es wurden $duplicateCount Buchung(en) mit derselben Bank-Kennung doppelt gefunden. Pro Buchung wird der am besten kategorisierte Eintrag behalten."
+                    "• $duplicateCount Buchung(en) mit gleicher Bank-Kennung doppelt\n• Der am besten kategorisierte Eintrag bleibt"
                 } else {
-                    "Aktuell sind keine Buchungen mit derselben Bank-Kennung doppelt vorhanden."
-                } + " Buchungen, die nur gleich aussehen (gleicher Tag, Betrag und Händler), fragt die Übersicht unter „Mögliche doppelte Buchungen“ einzeln ab.",
+                    "• Keine Buchungen mit gleicher Bank-Kennung doppelt"
+                } + "\n• Nur ähnliche Buchungen fragt die Übersicht einzeln ab",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (duplicateCount > 0) ext.warning else MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -164,7 +164,7 @@ internal fun DeleteDataSubscreen(
             Text("Nur Buchungen löschen", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
             Text(
-                "Entfernt alle $transactionCount Buchungen. Konten, Kategorien, Budgets, Fixposten und Händler-Regeln bleiben vollständig erhalten.",
+                "• Löscht alle $transactionCount Buchungen\n• Konten, Kategorien, Budgets, Fixposten und Regeln bleiben",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -184,7 +184,7 @@ internal fun DeleteDataSubscreen(
             Text("Alles löschen & zurücksetzen", style = MaterialTheme.typography.titleMedium, color = ext.negative)
             Spacer(Modifier.height(4.dp))
             Text(
-                "Löscht sämtliche Buchungen, Budgets, Fixkosten, Händler-Regeln, Konten und Profildaten. Einstellungen, Gemini API Key, Bankzugang und Fehler-Protokoll bleiben – dafür gibt es „App komplett zurücksetzen“.",
+                "• Löscht Buchungen, Budgets, Fixkosten, Regeln, Konten und Profil\n• Einstellungen, Zugänge und Fehler-Protokoll bleiben",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -204,7 +204,7 @@ internal fun DeleteDataSubscreen(
             Text("App komplett zurücksetzen", style = MaterialTheme.typography.titleMedium, color = ext.negative)
             Spacer(Modifier.height(4.dp))
             Text(
-                "Wie neu installiert: löscht alle Daten und zusätzlich alle Einstellungen, den Gemini API Key, den Enable-Banking-Zugang (Bankverbindungen werden beendet) und das Fehler-Protokoll. Nicht rückgängig zu machen – vorher ggf. ein JSON-Backup erstellen.",
+                "• Löscht alle Daten, Einstellungen, Zugänge und das Fehler-Protokoll\n• Nicht rückgängig zu machen, vorher Backup erstellen",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -236,9 +236,9 @@ internal fun DeleteDataSubscreen(
             text = {
                 Text(
                     when (mode) {
-                        "TX" -> "Alle Buchungen werden entfernt. Du kannst diese Aktion direkt danach über „Rückgängig“ wiederherstellen."
-                        "RESET" -> "Alle Daten, Einstellungen, der Gemini API Key, der Bankzugang und das Fehler-Protokoll werden gelöscht. Das kann nicht rückgängig gemacht werden. Den Zugriff auf Benachrichtigungen (Live-Erfassung) entziehst du bei Bedarf in den Android-Einstellungen."
-                        else -> "Alle deine lokalen Daten werden zurückgesetzt. Über „Rückgängig“ kannst du den Schritt direkt danach noch rückgängig machen."
+                        "TX" -> "Alle Buchungen werden gelöscht. Direkt danach per „Rückgängig“ wiederherstellbar."
+                        "RESET" -> "Alle Daten, Einstellungen, der Gemini API Key, der Bankzugang und das Fehler-Protokoll werden gelöscht. Das lässt sich nicht rückgängig machen.\n\nBenachrichtigungszugriff: in den Android-Einstellungen entziehen"
+                        else -> "Buchungen, Budgets, Fixkosten, Regeln, Konten und Profil werden gelöscht. Direkt danach per „Rückgängig“ wiederherstellbar."
                     }
                 )
             },
@@ -301,7 +301,7 @@ internal fun HiddenTransactionsSubscreen(
         item {
             FinanceCard {
                 Text(
-                    text = "Versteckte Buchungen werden nicht im Kontosaldo, in Budgets oder im Jahresbudget mitgerechnet. Sie bleiben aber gespeichert, damit erneute CSV-Importe sie nicht wieder anlegen.",
+                    text = "• Zählen nicht in Saldo und Budgets\n• Bleiben gespeichert, damit Importe sie nicht neu anlegen",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -329,7 +329,7 @@ internal fun HiddenTransactionsSubscreen(
                 FinanceCard {
                     Text(
                         text = if (sortedHidden.isEmpty()) {
-                            "Aktuell sind keine Buchungen versteckt. Du kannst jede Buchung beim Bearbeiten verstecken (ganz unten im Fenster)."
+                            "Keine versteckten Buchungen · Verstecken: beim Bearbeiten ganz unten"
                         } else {
                             "Keine versteckte Buchung für „$search“ gefunden."
                         },

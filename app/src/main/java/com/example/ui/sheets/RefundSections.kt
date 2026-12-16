@@ -171,9 +171,9 @@ fun RefundAttributionSection(
                 .testTag("refund_spread_hint")
         ) {
             Text(
-                text = "Wird wie die Ausgabe über ${spread.second} Monate verteilt " +
-                    "(${DateUtils.formatMonthYearGerman(spread.first)} – ${DateUtils.formatMonthYearGerman(lastYm)}). " +
-                    "Der Kontostand ändert sich am Buchungstag.",
+                text = "• Über ${spread.second} Monate verteilt " +
+                    "(${DateUtils.formatMonthYearGerman(spread.first)} – ${DateUtils.formatMonthYearGerman(lastYm)})\n" +
+                    "• Kontostand ändert sich am Buchungstag",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)

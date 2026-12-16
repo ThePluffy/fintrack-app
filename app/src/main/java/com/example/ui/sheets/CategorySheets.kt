@@ -256,7 +256,7 @@ fun QuickCategoryDialog(
                         fieldTestTag = "category_type_dropdown"
                     )
                     Text(
-                        text = "Haupttyp – gegenteilige Buchungen (z. B. Versandkosten bei Verkäufen) sind ebenfalls möglich und werden automatisch netto verrechnet.",
+                        text = "Gegenteilige Buchungen werden verrechnet",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -279,13 +279,13 @@ fun QuickCategoryDialog(
                     Text(
                         text = when {
                             incomeFlag && budgetPeriod == BudgetPeriod.ANNUAL ->
-                                "Fließt direkt ins Freie Geld dieses Jahr (z. B. Zinsen, Bonus) statt ins Monatsbudget."
+                                "Zählt zum freien Jahresgeld, nicht zum Monatsbudget"
                             incomeFlag ->
-                                "Erhöht direkt dein verfügbares Monatsbudget im jeweiligen Monat."
+                                "Erhöht das Monatsbudget"
                             budgetPeriod == BudgetPeriod.ANNUAL ->
-                                "Wird nicht vom Monatsbudget abgezogen, sondern im Jahresbudget und freien Jahresgeld gezählt."
+                                "Zählt im Jahresbudget und freien Jahresgeld, nicht im Monatsbudget"
                             else ->
-                                "Zählt direkt im laufenden Monatsbudget und in der Monatsübersicht."
+                                "Zählt im Monatsbudget"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (budgetPeriod == BudgetPeriod.ANNUAL) ext.accentText else MaterialTheme.colorScheme.onSurfaceVariant

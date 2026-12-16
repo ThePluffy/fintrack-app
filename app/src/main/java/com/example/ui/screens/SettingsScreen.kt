@@ -357,9 +357,9 @@ private fun SettingsMainContent(
             title = { Text("Monatlichen Tarif-Check einschalten?") },
             text = {
                 Text(
-                    "Einmal im Monat schickt FinTrack im Hintergrund deine Verträge (Anbieter, Beträge, Tarifdetails, Vertragsauszug) " +
-                        "und dein Lebenssituations-Profil an Google Gemini und meldet günstigere Tarife. " +
-                        "Ausschalten kannst du das hier jederzeit."
+                    "• Monatlich an Google Gemini: Verträge (Anbieter, Beträge, Tarifdetails, Vertragsauszug) und Lebenssituations-Profil\n" +
+                        "• Nachricht bei günstigeren Tarifen\n" +
+                        "• Hier jederzeit ausschaltbar"
                 )
             },
             confirmButton = {
@@ -415,7 +415,7 @@ private fun SettingsMainContent(
                     title = "Bankverbindung & Live-Übertragung",
                     subtitle = when {
                         bankNames.isNotEmpty() -> bankNames.joinToString()
-                        !bankState.isConfigured -> "Live-Erfassung per Benachrichtigung & automatischer Bankabruf"
+                        !bankState.isConfigured -> "Live-Erfassung & automatischer Bankabruf"
                         else -> "Noch keine Bank verbunden"
                     },
                     testTag = "settings_open_bank_connection",
@@ -428,7 +428,7 @@ private fun SettingsMainContent(
                 SettingsNavRow(
                     icon = Icons.Rounded.Category,
                     title = "Kategorien verwalten",
-                    subtitle = "${state.categories.size} Ausgabe- & Einnahme-Kategorien bearbeiten oder löschen",
+                    subtitle = "${state.categories.size} Kategorien bearbeiten oder löschen",
                     testTag = "settings_open_categories",
                     onClick = { onNavigateSub(SettingsSubRoute.CATEGORIES) }
                 )
@@ -563,7 +563,7 @@ private fun SettingsMainContent(
                 SettingsNavRow(
                     icon = Icons.Rounded.Info,
                     title = "Hilfe, Anleitung & Datenschutz",
-                    subtitle = "Alle Tabs erklärt, Bank & Live-Erfassung, KI, Backup & Datenschutz",
+                    subtitle = "Alle Tabs, Bank, KI, Backup & Datenschutz",
                     testTag = "settings_open_help_privacy",
                     onClick = { onNavigateSub(SettingsSubRoute.HELP_AND_PRIVACY) }
                 )

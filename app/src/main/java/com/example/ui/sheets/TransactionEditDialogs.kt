@@ -53,8 +53,7 @@ internal fun NoAccountYetDialog(onDismiss: () -> Unit) {
         title = { Text("Noch kein Konto angelegt") },
         text = {
             Text(
-                "Jede Buchung gehört zu einem Konto. Lege zuerst im Tab „Prognose“ unter „Vermögen & Konten“ dein Girokonto, " +
-                    "Tagesgeld, PayPal oder Bargeld mit dem aktuellen Kontostand an."
+                "Lege zuerst im Tab „Prognose“ ein Konto an."
             )
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Verstanden") } }
@@ -74,9 +73,9 @@ internal fun DeleteSplitPartsDialog(
         title = { Text("Teilbuchungen mitlöschen?") },
         text = {
             Text(
-                "Von dieser Buchung wurden ${splitParts.size} Teilbuchung(en) abgetrennt (" +
+                "${splitParts.size} Teilbuchung(en) abgetrennt: " +
                     splitParts.joinToString(", ") { "${it.merchantName} ${CurrencyUtils.formatEuro(it.amountCents)}" } +
-                    "). „Nur diese Buchung“ lässt sie als eigene Buchungen stehen, „Mit Teilbuchungen“ entfernt die ganze Zahlung."
+                    "\n\n• Mit Teilbuchungen: löscht die ganze Zahlung\n• Nur diese Buchung: Teile bleiben"
             )
         },
         confirmButton = {
@@ -107,7 +106,7 @@ internal fun FixedAdjustConfirmDialog(
             Text(
                 "Aktueller Fixposten: ${CurrencyUtils.formatEuro(fix.amountCents)}.\n" +
                     "Buchungsbetrag: ${CurrencyUtils.formatEuro(txCents)}.\n\n" +
-                    "Ist dieser Betrag bereits im Fixposten enthalten oder ist er neu und soll hinzugefügt werden?"
+                    "Neuer Fixposten?"
             )
         },
         confirmButton = {
@@ -134,7 +133,7 @@ internal fun FixedAdjustConfirmDialog(
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Bereits enthalten (unverändert)")
+                    Text("Nein")
                 }
             }
         }

@@ -151,7 +151,7 @@ fun IouSplitDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Dieser Betrag zählt nicht als deine Ausgabe. Wenn das Geld zurückkommt, verknüpfst du die Rückzahlung damit.",
+                    text = "• Zählt nicht als deine Ausgabe\n• Rückzahlung später damit verknüpfen",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -350,7 +350,7 @@ fun IouSettleDialog(
             ) {
                 if (candidateIncomes.isNotEmpty()) {
                     Text(
-                        text = "Welche Zahlung war das? Sie zählt dann nicht als Einnahme. Ist sie kleiner, bleibt der Rest offen.",
+                        text = "Welche Zahlung war das?\n• Zählt nicht als Einnahme\n• Ist sie kleiner, bleibt der Rest offen",
                         style = MaterialTheme.typography.labelLarge
                     )
                     candidateIncomes.take(12).forEach { inc ->
@@ -418,7 +418,7 @@ fun IouSettleDialog(
                 }
 
                 Text(
-                    text = "Ohne Zahlung auf dem Konto, z. B. bar bekommen oder verrechnet:",
+                    text = "Ohne Zahlung aufs Konto (z. B. bar):",
                     style = MaterialTheme.typography.labelLarge
                 )
                 if (hasCashAccount) {

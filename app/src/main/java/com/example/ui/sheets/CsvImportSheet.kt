@@ -153,14 +153,14 @@ fun CsvImportDialog(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            "Wähle zuerst das Zielkonto und anschließend deine exportierte CSV-Datei. Doppelte Buchungen werden automatisch erkannt und gestrichen.",
+                            "• Konto und CSV-Datei wählen\n• Duplikate werden übersprungen",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text("Zielkonto:", style = MaterialTheme.typography.labelLarge)
                         if (accounts.isEmpty()) {
                             Text(
-                                "Noch kein Konto vorhanden – lege es zuerst im Tab „Prognose“ unter „Vermögen & Konten“ an.",
+                                "Lege zuerst im Tab „Prognose“ ein Konto an.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error
                             )
@@ -270,7 +270,7 @@ fun CsvImportDialog(
                                         " · Manuell abgeglichen: ${preview.reconciledManualCount}"
                                     } else ""
                                     Text(
-                                        "Neu: ${importableItems.size} · Duplikate gestrichen: ${preview.skippedDuplicatesCount} · " +
+                                        "Neu: ${importableItems.size} · Duplikate: ${preview.skippedDuplicatesCount} · " +
                                             "Rückzahlungen: ${preview.refundsCount}$reconciledInfo",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -279,10 +279,10 @@ fun CsvImportDialog(
                                         Text(
                                             text = listOfNotNull(
                                                 preview.pendingRowsCount.takeIf { it > 0 }?.let {
-                                                    "$it vorgemerkte Umsätze übersprungen (kommen mit dem nächsten Auszug)"
+                                                    "$it vorgemerkte übersprungen (folgen im nächsten Auszug)"
                                                 },
                                                 preview.unreadableRowsCount.takeIf { it > 0 }?.let {
-                                                    "$it Zeilen nicht lesbar (Datum oder Betrag fehlt) und übersprungen"
+                                                    "$it unlesbare Zeilen übersprungen"
                                                 }
                                             ).joinToString(" · "),
                                             style = MaterialTheme.typography.labelSmall,
@@ -292,7 +292,7 @@ fun CsvImportDialog(
                                     }
                                     if (importableItems.isEmpty() && preview.skippedDuplicatesCount > 0) {
                                         Text(
-                                            text = "Alle ${preview.skippedDuplicatesCount} Buchungen dieses Auszugs sind bereits importiert und wurden als Duplikate gestrichen.",
+                                            text = "Alle ${preview.skippedDuplicatesCount} Buchungen schon importiert",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = ext.positive,
                                             fontWeight = FontWeight.SemiBold,
@@ -301,7 +301,7 @@ fun CsvImportDialog(
                                     } else {
                                         Text(
                                             text = if (unreviewedMerchantCount > 0) {
-                                                "Noch $unreviewedMerchantCount Händler (${unreviewedItems.size} Buchungen) zu prüfen – 1× pro Händler wählen genügt"
+                                                "Noch $unreviewedMerchantCount Händler prüfen (${unreviewedItems.size} Buchungen) · 1× pro Händler genügt"
                                             } else {
                                                 "Alle Händler sind kategorisiert ✓"
                                             },
@@ -380,7 +380,7 @@ fun CsvImportDialog(
                                 }
                             } else if (aiState.csvLookupSkippedCount > 0) {
                                 Text(
-                                    text = "${aiState.csvLookupSkippedCount} Online-Suche(n) wegen Zeitlimit übersprungen – du kannst diese Kategorien manuell wählen.",
+                                    text = "${aiState.csvLookupSkippedCount} Online-Suche(n) übersprungen (Zeitlimit) · Kategorie selbst wählen",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -721,7 +721,7 @@ fun CsvImportDialog(
             } ?: 1
         }
         val pickerSubtitle = if (sameCount > 1) {
-            "Gilt automatisch für alle $sameCount Buchungen von „${item.merchantName}“ in diesem Import"
+            "Gilt für alle $sameCount Buchungen von „${item.merchantName}“"
         } else {
             "${DateUtils.formatDateGerman(item.dateKey)} · ${CurrencyUtils.formatEuro(item.amountCents)}"
         }

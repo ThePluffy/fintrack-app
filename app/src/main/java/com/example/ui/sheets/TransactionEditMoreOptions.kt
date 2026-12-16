@@ -156,7 +156,7 @@ internal fun FixedLinkSection(
                 modifier = Modifier.testTag("tx_apply_fixed_rule_checkbox")
             )
             Text(
-                text = "Für alle regelmäßigen Buchungen dieses Anbieters übernehmen",
+                text = "Für alle Buchungen dieses Anbieters übernehmen",
                 style = MaterialTheme.typography.bodySmall
             )
         }
@@ -175,14 +175,14 @@ internal fun FixedLinkSection(
                 ) {
                     if (amountDiffers) {
                         Text(
-                            text = "Für ${DateUtils.formatMonthYearGerman(selectedYearMonth)} zählt dein tatsächlicher Betrag (${CurrencyUtils.formatEuro(parsedAmountCents)}) statt des Planwerts (${CurrencyUtils.formatEuro(activeSelectedFixed.amountCents)}).",
+                            text = "${DateUtils.formatMonthYearGerman(selectedYearMonth)}: ${CurrencyUtils.formatEuro(parsedAmountCents)} zählt statt Planwert ${CurrencyUtils.formatEuro(activeSelectedFixed.amountCents)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
                     if (dayDiffers) {
                         Text(
-                            text = "Plantag von „${activeSelectedFixed.title}“ wird automatisch vom ${activeSelectedFixed.dayOfMonth}. auf den ${selectedDayOfMonth}. aktualisiert.",
+                            text = "Plantag von „${activeSelectedFixed.title}“: ${activeSelectedFixed.dayOfMonth}. → ${selectedDayOfMonth}.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
@@ -220,7 +220,7 @@ internal fun IncomeBackPaySection(
         Column {
             Text("Nachzahlung – auf mehrere Monate verteilen", style = MaterialTheme.typography.bodyMedium)
             Text(
-                "Zählt anteilig in den Monaten, für die sie gilt (auch rückwirkend).",
+                "Zählt anteilig je Monat, auch rückwirkend",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -279,7 +279,7 @@ internal fun IncomeBackPaySection(
         }
         if (activeSelectedFixed != null) {
             Text(
-                text = "Ersetzt in diesen Monaten den geplanten Wert von „${activeSelectedFixed.title}“ (${CurrencyUtils.formatEuro(activeSelectedFixed.amountCents)}).",
+                text = "Ersetzt den Planwert von „${activeSelectedFixed.title}“ (${CurrencyUtils.formatEuro(activeSelectedFixed.amountCents)})",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -336,9 +336,9 @@ internal fun IncomeCostsSection(
     if (costTxs.isEmpty()) {
         Text(
             text = if (goesToGoal) {
-                "Verknüpfte Ausgaben werden abgezogen: ins Sparziel geht nur der Rest, und sie zählen nicht als eigene Ausgabe."
+                "Verknüpfte Ausgaben mindern den Betrag fürs Sparziel"
             } else {
-                "Verknüpfte Ausgaben werden abgezogen: die Einnahme zählt nur netto, und sie zählen nicht als eigene Ausgabe."
+                "Verknüpfte Ausgaben mindern die Einnahme"
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -354,7 +354,7 @@ internal fun IncomeCostsSection(
         )
         if (costSum > incomeCents) {
             Text(
-                text = "Die Kosten sind höher als die Einnahme – was darüber liegt, zählt als normale Ausgabe.",
+                text = "Kosten höher als Einnahme · Differenz zählt als Ausgabe",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error
             )
@@ -416,7 +416,7 @@ internal fun ColumnScope.SplitBookingSection(
                 style = MaterialTheme.typography.labelLarge
             )
             Text(
-                text = "z. B. Bargeld beim Einkauf abgehoben oder zweite Kategorie abtrennen",
+                text = "z. B. Bargeld abgehoben oder zweite Kategorie",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

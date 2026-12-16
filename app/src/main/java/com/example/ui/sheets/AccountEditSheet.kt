@@ -149,13 +149,13 @@ fun AccountEditDialog(
                                 Text("Bitte gültigen Betrag eingeben (z. B. 1250,50 oder -200)")
                             }
                             existing == null -> {
-                                Text("Neue Buchungen auf diesem Konto rechnen ab diesem Stand weiter.")
+                                Text("Neue Buchungen rechnen ab diesem Stand weiter")
                             }
                             existing.balanceAnchorCents != null -> {
                                 Text(
                                     "Echter Kontostand ${BalanceAnchorSource.labelGerman(existing.balanceAnchorSource)} " +
                                         "vom ${DateUtils.formatDateGerman(existing.balanceAnchorDateKey)}: " +
-                                        "${CurrencyUtils.formatEuro(existing.balanceAnchorCents)}, spätere Buchungen kommen dazu."
+                                        "${CurrencyUtils.formatEuro(existing.balanceAnchorCents)} · spätere Buchungen kommen dazu"
                                 )
                             }
                             bookingsDeltaCents != 0L && parsedBalanceCents != null -> {
@@ -166,7 +166,7 @@ fun AccountEditDialog(
                                 )
                             }
                             else -> {
-                                Text("Künftige Buchungen auf diesem Konto rechnen ab diesem Stand weiter.")
+                                Text("Neue Buchungen rechnen ab diesem Stand weiter")
                             }
                         }
                     },
@@ -246,9 +246,9 @@ private fun DeleteAccountWithBookingsDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Das Konto hat noch $bookingsCount Buchung${if (bookingsCount == 1) "" else "en"}. " +
-                        "Sie werden auf das gewählte Konto umgebucht, der Kontostand wird übernommen " +
-                        "– dein Gesamtvermögen bleibt gleich.",
+                    "Noch $bookingsCount Buchung${if (bookingsCount == 1) "" else "en"} auf diesem Konto:\n" +
+                        "• Umzug aufs gewählte Konto, samt Kontostand\n" +
+                        "• Gesamtvermögen bleibt gleich",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 if (otherAccounts.isEmpty()) {
@@ -317,7 +317,7 @@ fun BalanceTakeoverDialog(
                     )
                 } else {
                     Text(
-                        "Der echte Kontostand wird übernommen. Buchungen, die danach dazugekommen sind, rechnet die App automatisch ein.",
+                        "Echter Kontostand plus spätere Buchungen",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -377,7 +377,7 @@ fun BalanceTakeoverDialog(
                                 supportingText = {
                                     Text(
                                         if (invalid) "Bitte gültigen Betrag eingeben (z. B. 1250,50 oder -200)"
-                                        else "Keine automatische Quelle – leer lassen, um nichts zu ändern."
+                                        else "Keine Quelle · leer = unverändert"
                                     )
                                 },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

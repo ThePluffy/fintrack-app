@@ -670,9 +670,9 @@ fun TransactionEditDialog(
                         label = { Text("Betrag (€)") },
                         isError = amountInvalid,
                         supportingText = if (amountInvalid) {
-                            { Text("Bitte einen gültigen Betrag größer 0 eingeben (z. B. 12,50)") }
+                            { Text("Bitte Betrag über 0 eingeben (z. B. 12,50)") }
                         } else if (existing == null) {
-                            { Text("Ganze Euro reichen – wird beim CSV-Import automatisch centgenau abgeglichen") }
+                            { Text("Ganze Euro reichen · CSV-Import gleicht Cents ab") }
                         } else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
@@ -759,9 +759,9 @@ fun TransactionEditDialog(
                     if (costOfIncome != null) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Text(
-                            text = "Kosten von: ${costOfIncome.merchantName} (${CurrencyUtils.formatEuro(costOfIncome.amountCents)}, " +
-                                "${DateUtils.formatDateGerman(costOfIncome.dateKey)}) – wird von dieser Einnahme abgezogen und zählt " +
-                                "nicht als eigene Ausgabe. Lösen kannst du das in der Einnahme.",
+                            text = "Kosten von ${costOfIncome.merchantName} (${CurrencyUtils.formatEuro(costOfIncome.amountCents)}, " +
+                                "${DateUtils.formatDateGerman(costOfIncome.dateKey)})\n" +
+                                "• Mindert diese Einnahme, zählt nicht als Ausgabe\n• Lösen in der Einnahme",
                             style = MaterialTheme.typography.bodySmall,
                             color = ext.accentText,
                             modifier = Modifier.testTag("tx_cost_of_income_info")
@@ -854,7 +854,7 @@ fun TransactionEditDialog(
                             ) { Text("+") }
                         }
                         Text(
-                            "Erster Monat, für den die Zahlung gilt. Der Kontostand ändert sich am Buchungsdatum.",
+                            "Erster Monat der Zahlung · Kontostand ändert sich am Buchungsdatum",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1239,8 +1239,7 @@ fun TransactionEditDialog(
             selectedPreviewItemId = null,
             referenceYearMonth = selectedYearMonth,
             title = "Kosten verknüpfen",
-            subtitle = "Wähle die Ausgabe, die zu dieser Einnahme gehört (z. B. Versand). Sie wird von der Einnahme " +
-                "abgezogen und zählt nicht mehr als eigene Ausgabe.",
+            subtitle = "Wird von der Einnahme abgezogen, zählt nicht als eigene Ausgabe",
             noneLabel = null,
             onSelect = { cand ->
                 cand?.txId?.let {

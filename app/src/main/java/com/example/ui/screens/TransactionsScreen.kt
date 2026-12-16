@@ -606,7 +606,7 @@ fun TransactionsScreen(
     categoryPickerTx?.let { targetTx ->
         CategoryPickerDialog(
             title = "Kategorie wählen",
-            subtitle = "${targetTx.merchantName} · Ohne Haken bleibt diese Kategorie nur für diese Buchung geschützt gespeichert",
+            subtitle = "${targetTx.merchantName} · Ohne Haken nur für diese Buchung",
             categories = state.categories,
             selectedCategoryId = targetTx.categoryId,
             showRememberToggle = true,

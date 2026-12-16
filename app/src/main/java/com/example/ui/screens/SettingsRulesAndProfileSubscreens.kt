@@ -130,7 +130,7 @@ internal fun MerchantRulesSubscreen(
             item {
                 FinanceCard {
                     Text(
-                        text = if (rules.isEmpty()) "Noch keine Händler-Regeln gespeichert. Regeln werden automatisch beim Merken eines Anbieters oder hier manuell erstellt."
+                        text = if (rules.isEmpty()) "Noch keine Regeln · entstehen beim Merken eines Anbieters oder hier manuell"
                         else "Keine Regel für „$search“ gefunden.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -237,7 +237,7 @@ internal fun LifeProfileSubscreen(
         item {
             FinanceCard {
                 Text(
-                    "Deine Angaben bleiben rein lokal auf deinem Gerät und helfen beim Versicherungs- & Tarif-Check.",
+                    "Nur lokal gespeichert · geht beim Tarif-Check an Google",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

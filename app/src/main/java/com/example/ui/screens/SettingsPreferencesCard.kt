@@ -161,7 +161,7 @@ internal fun SettingsPreferencesCard(
                 // calendar months, so the label must not promise a shifted financial month.
                 Text("Starttag für „Tage übrig“", style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "Am ${settings.financialMonthStartDay}. (z. B. Gehaltseingang) – zählt nur die verbleibenden Tage in der Übersicht. Budgets laufen weiter nach Kalendermonat.",
+                    "Am ${settings.financialMonthStartDay}. · Budgets laufen weiter nach Kalendermonat",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -198,7 +198,7 @@ internal fun SettingsPreferencesCard(
                         if (deviceLockAvailable) {
                             "Beim Öffnen per Fingerabdruck oder PIN schützen"
                         } else {
-                            "Nicht verfügbar: Richte zuerst eine Bildschirmsperre oder Biometrie in den Geräteeinstellungen ein (ab Android 9)."
+                            "Erst eine Bildschirmsperre einrichten (ab Android 9)"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (deviceLockAvailable) MaterialTheme.colorScheme.onSurfaceVariant else ext.warning
@@ -223,7 +223,7 @@ internal fun SettingsPreferencesCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Widget-Beträge bei App-Sperre ausblenden", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "Zeigt auf dem Homescreen-Widget ••• € statt des echten Betrags",
+                        "Widget zeigt ••• € statt des Betrags",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

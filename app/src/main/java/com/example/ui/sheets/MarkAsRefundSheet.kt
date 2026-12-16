@@ -140,7 +140,7 @@ fun MarkAsRefundDialog(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Die Rückzahlung wird vom gewählten Ausgaben-Budget abgezogen statt als Einnahme gewertet.",
+                        text = "Mindert das Ausgaben-Budget, zählt nicht als Einnahme",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -262,7 +262,7 @@ fun MarkAsRefundDialog(
     if (showCategoryPicker) {
         CategoryPickerDialog(
             title = "Kategorie wählen",
-            subtitle = "Welcher Kategorie soll die Rückzahlung gutgeschrieben werden?",
+            subtitle = "Welche Kategorie bekommt die Rückzahlung?",
             categories = categories,
             selectedCategoryId = selectedCategoryId,
             onSelect = { catId, _ ->

@@ -45,7 +45,7 @@ fun ReceiptScanDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "Fotografiere einen Kassenbon oder wähle ein Bild aus deiner Galerie – Händler, Betrag, Datum und Kategorie werden automatisch erkannt.",
+                    "Kassenbon fotografieren oder Bild wählen",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

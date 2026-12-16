@@ -220,12 +220,12 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
             .onFailure { AppErrorLogger.logError("Beleg-Scan", "Kamera-Datei konnte nicht angelegt werden", it) }
             .getOrNull()
         if (captureUri == null) {
-            viewModel.emitMessage("Kamera konnte nicht gestartet werden – wähle alternativ ein Galerie-Foto.")
+            viewModel.emitMessage("Kamera startet nicht. Bitte Galerie-Foto wählen.")
         } else {
             pendingCameraUri = captureUri.toString()
             runCatching { cameraLauncher.launch(captureUri) }.onFailure {
                 pendingCameraUri = null
-                viewModel.emitMessage("Keine Kamera-App gefunden – wähle alternativ ein Galerie-Foto.")
+                viewModel.emitMessage("Keine Kamera-App gefunden. Bitte Galerie-Foto wählen.")
             }
         }
     }
@@ -236,7 +236,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
         if (granted) {
             launchCameraCapture()
         } else {
-            viewModel.emitMessage("Kamera-Berechtigung wurde verweigert – du kannst alternativ ein Galerie-Foto wählen.")
+            viewModel.emitMessage("Kamera nicht erlaubt. Bitte Galerie-Foto wählen.")
         }
     }
 
@@ -479,7 +479,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                     onError = onLockError
                 )
             } else {
-                lockError = "Auf diesem Gerät ist keine Bildschirmsperre bzw. Biometrie eingerichtet – tippe auf „Entsperren“."
+                lockError = "Keine Bildschirmsperre eingerichtet. Tippe auf „Entsperren“."
             }
         }
     }

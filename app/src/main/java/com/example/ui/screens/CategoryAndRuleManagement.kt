@@ -183,9 +183,9 @@ internal fun CategoriesSubscreen(
 
                 Text(
                     text = if (canReorder) {
-                        "Reihenfolge gilt überall (Auswahl, Buchung, CSV & Budgets). Nutze die Pfeile zum manuellen Verschieben."
+                        "Gilt überall · mit den Pfeilen verschieben"
                     } else {
-                        "Filter oder Suche leeren, um Kategorien manuell zu verschieben."
+                        "Zum Verschieben Filter und Suche leeren"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -525,7 +525,7 @@ internal fun DeleteCategoryReassignDialog(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Wähle die Ziel-Kategorie, auf die alle verknüpften Einträge automatisch umgezogen werden:",
+                    text = "Alle Einträge umziehen nach:",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -575,7 +575,7 @@ internal fun DeleteCategoryReassignDialog(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Die Ziel-Kategorie hat bereits ein Budget im selben Zeitraum – die Budget-Limits werden automatisch zusammengeführt.",
+                                text = "Ziel hat schon ein Budget · Limits werden zusammengelegt",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = ext.warning
                             )
@@ -845,7 +845,7 @@ internal fun MerchantRuleEditDialog(
                                 style = MaterialTheme.typography.bodyMedium
                             )
                             Text(
-                                text = "Aktualisiert passende Buchungen & Fixposten (manuell zugewiesene Kategorien bleiben erhalten)",
+                                text = "Aktualisiert Buchungen & Fixposten, außer manuell zugewiesene",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

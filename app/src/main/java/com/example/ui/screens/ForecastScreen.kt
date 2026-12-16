@@ -114,7 +114,7 @@ fun ForecastScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (state.accounts.isEmpty()) {
                         Text(
-                            "Noch keine Konten – tippe auf + und lege dein Girokonto, Tagesgeld, PayPal oder Bargeld mit dem heutigen Kontostand an.",
+                            "Mit + ein Konto anlegen, mit heutigem Kontostand",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -178,7 +178,7 @@ fun ForecastScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Was-wäre-wenn-Planer", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Simuliere neue Fixkosten (auch geteilt z. B. :2), Job-Einnahmen oder Budgets",
+                            "Fixkosten, Einnahmen oder Budgets simulieren",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -295,7 +295,7 @@ fun ForecastScreen(
             val coveredCount = state.insuranceChecks.count { it.status == InsuranceStatus.COVERED }
             ExpandableSectionCard(
                 title = "Versicherungscheck & Lebenssituation",
-                subtitle = "$coveredCount von ${state.insuranceChecks.size} abgedeckt · Tarif-Prüfung in den Einstellungen",
+                subtitle = "$coveredCount von ${state.insuranceChecks.size} abgedeckt · Tarif-Check in den Einstellungen",
                 initiallyExpanded = aiState.missingLifeQuestions.isNotEmpty()
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -330,7 +330,7 @@ fun ForecastScreen(
                     }
 
                     Text(
-                        text = "Hinweis: Unverbindliche KI-Einschätzung zur Orientierung – keine Finanz- oder Versicherungsberatung.",
+                        text = "Unverbindliche KI-Einschätzung, keine Finanz- oder Versicherungsberatung",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

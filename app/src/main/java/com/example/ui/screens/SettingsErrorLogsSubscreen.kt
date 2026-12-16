@@ -73,7 +73,7 @@ internal fun ErrorLogsSubscreen(
                 Text("Automatisches Fehler-Protokoll", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Auftretende Fehler bei CSV-Import, KI-Suche, Beleg-Scan oder App-Abstürzen werden lokal mit Berliner Uhrzeit gespeichert. Du kannst das Protokoll komplett kopieren und nach der Behebung bereinigen.",
+                    "• Fehler bei Import, KI, Beleg-Scan und App-Abstürze\n• Nur lokal gespeichert",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -203,7 +203,7 @@ internal fun ErrorLogsSubscreen(
             onDismissRequest = { showClearConfirm = false },
             title = { Text("Fehler-Protokoll bereinigen?") },
             text = {
-                Text("Alle ${errorLogs.size} gespeicherten Fehler-Einträge werden dauerhaft entfernt. Deine Finanzdaten bleiben davon unberührt.")
+                Text("Alle ${errorLogs.size} Einträge werden gelöscht. Deine Finanzdaten bleiben.")
             },
             confirmButton = {
                 Button(

@@ -61,9 +61,9 @@ fun ExpenseLinkPickerDialog(
     onDismiss: () -> Unit,
     referenceYearMonth: String? = null,
     title: String = "Original-Ausgabe verknüpfen",
-    subtitle: String = "Optional: Wähle die ursprüngliche Ausgabe – Kategorie und Kaufmonat werden automatisch vorgeschlagen.",
+    subtitle: String = "Optional · Kategorie und Kaufmonat werden vorgeschlagen",
     /** Label of the "no link" entry; null leaves it out. */
-    noneLabel: String? = "Keine Verknüpfung (nur über Kategorie verrechnen)"
+    noneLabel: String? = "Keine Verknüpfung (nur Kategorie)"
 ) {
     val ext = LocalFinanceColors.current
     var search by remember { mutableStateOf("") }

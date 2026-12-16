@@ -181,9 +181,9 @@ fun BudgetReallocationDialog(
                 }
                 Text(
                     text = if (exceedsIncome) {
-                        "Einnahmen reichen nicht für +${CurrencyUtils.formatEuro(netDeltaCents)} Netto-Erhöhung (max. ${CurrencyUtils.formatEuro(maxAllowedNetIncreaseCents.coerceAtLeast(0L))} frei)."
+                        "Einnahmen reichen nicht für +${CurrencyUtils.formatEuro(netDeltaCents)} (max. ${CurrencyUtils.formatEuro(maxAllowedNetIncreaseCents.coerceAtLeast(0L))} frei)"
                     } else {
-                        "Gesamtauswirkung auf deine Budgets: ${CurrencyUtils.formatEuro(netDeltaCents, showPlus = true)}$periodUnit (Budgetnamen bleiben unverändert)."
+                        "Alle Budgets zusammen: ${CurrencyUtils.formatEuro(netDeltaCents, showPlus = true)}$periodUnit"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = netColor,
@@ -309,8 +309,9 @@ fun MonthEndSavingsDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Für ${DateUtils.formatMonthYearGerman(yearMonth)} sind ca. ${CurrencyUtils.formatEuro(currentAvailableCents.coerceAtLeast(0L))} frei.\n" +
-                        "Der gesparte Betrag wird geschützt zurückgelegt und fließt NICHT ins freie Jahresgeld – der Rest landet automatisch im freien Jahresgeld.",
+                    "• Ca. ${CurrencyUtils.formatEuro(currentAvailableCents.coerceAtLeast(0L))} frei im ${DateUtils.formatMonthYearGerman(yearMonth)}\n" +
+                        "• Gespartes zählt nicht zum freien Jahresgeld\n" +
+                        "• Rest geht ins freie Jahresgeld",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -329,7 +330,7 @@ fun MonthEndSavingsDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Hinweis: Der Betrag liegt über dem Monatsüberschuss (${CurrencyUtils.formatEuro(maxSuggestedCents)}).",
+                            text = "Über dem Monatsüberschuss (${CurrencyUtils.formatEuro(maxSuggestedCents)})",
                             style = MaterialTheme.typography.bodySmall,
                             color = ext.warning,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)

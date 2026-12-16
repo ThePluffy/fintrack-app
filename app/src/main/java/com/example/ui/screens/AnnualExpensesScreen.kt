@@ -95,9 +95,9 @@ fun AnnualExpensesScreen(
                     )
                     Text(
                         text = if (spent.isEmpty()) {
-                            "In diesem Jahr gibt es noch keine Ausgaben in Jahreskategorien (z. B. Urlaub)."
+                            "Dieses Jahr noch keine Ausgaben in Jahreskategorien"
                         } else {
-                            "Alle Ausgaben in Jahreskategorien. Sie gehen vom freien Geld des Jahres ab, nicht vom Monat."
+                            "Gehen vom freien Geld des Jahres ab, nicht vom Monat"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

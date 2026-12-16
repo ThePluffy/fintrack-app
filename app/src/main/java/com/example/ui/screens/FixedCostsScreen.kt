@@ -168,7 +168,7 @@ fun FixedCostsScreen(
                         }
                     }
                     Text(
-                        "Tatsächlich gebucht in ${DateUtils.formatMonthYearGerman(activeYm)}: ${hints.joinToString(" · ")} (wie in der Übersicht).",
+                        "Gebucht im ${DateUtils.formatMonthYearGerman(activeYm)}: ${hints.joinToString(" · ")}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

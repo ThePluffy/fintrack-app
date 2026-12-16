@@ -206,7 +206,7 @@ fun PlannerScreen(
             item {
                 SectionHeaderRow(
                     title = "Fixkosten simulieren",
-                    subtitle = "Auch geteilte Kosten (z. B. Internet : 2) – Eintrag antippen zum Bearbeiten",
+                    subtitle = "Auch geteilt (Internet : 2) · zum Bearbeiten antippen",
                     onAddClick = { addDialogType = "FIXED" },
                     addTestTag = "planner_add_fixed_btn"
                 )
@@ -341,7 +341,7 @@ private fun PlannerMultiMonthChartCard(
             val diff = projection.differenceToBaselineCents
             val diffColor = if (diff >= 0L) ext.positive else ext.negative
             Text(
-                text = "Unterschied zur aktuellen Planung nach $horizonMonths Mon.: ${CurrencyUtils.formatEuro(diff, showPlus = true)}",
+                text = "Unterschied nach $horizonMonths Mon.: ${CurrencyUtils.formatEuro(diff, showPlus = true)}",
                 style = MaterialTheme.typography.labelMedium,
                 color = diffColor
             )

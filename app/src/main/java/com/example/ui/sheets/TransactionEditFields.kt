@@ -178,7 +178,7 @@ internal fun TransactionCategorySection(
         ) {
             Text(
                 text = if (isManual) {
-                    "Nicht eindeutig erkannt – bitte Kategorie auswählen (${sug.reason})."
+                    "Nicht eindeutig erkannt · bitte Kategorie wählen (${sug.reason})"
                 } else {
                     "Erkannt: ${sug.suggestedCategoryName}${if (sug.reason.isNotBlank()) " · ${sug.reason}" else ""}"
                 },
@@ -273,7 +273,7 @@ internal fun TransactionCategorySection(
 
     if (txType == TransactionType.REFUND) {
         Text(
-            text = "Rückzahlung wird mit der gewählten Kategorie verrechnet (optional mit Original-Ausgabe & Kaufmonat verknüpfbar).",
+            text = "Wird mit der Kategorie verrechnet",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -282,7 +282,7 @@ internal fun TransactionCategorySection(
             (txType == TransactionType.INCOME && !selectedCatObj.isIncome))
     ) {
         Text(
-            text = "Gegenteilige Buchung in „${selectedCatObj.name}“ – wird automatisch netto mit den Buchungen dieser Kategorie verrechnet.",
+            text = "Wird mit „${selectedCatObj.name}“ verrechnet",
             style = MaterialTheme.typography.bodySmall,
             color = ext.accentText
         )
@@ -290,7 +290,7 @@ internal fun TransactionCategorySection(
 
     if (existing?.isCategoryManual == true && existing.categoryId != null && !rememberRule) {
         Text(
-            text = "Manuell zugewiesen – bleibt erhalten, auch wenn die gelernte Händler-Kategorie geändert wird.",
+            text = "Manuell zugewiesen",
             style = MaterialTheme.typography.bodySmall,
             color = ext.accentText
         )
@@ -305,9 +305,9 @@ internal fun TransactionCategorySection(
             Text("Kategorie für diesen Anbieter merken", style = MaterialTheme.typography.bodySmall)
             Text(
                 text = if (rememberRule) {
-                    "Aktualisiert auch andere nicht-manuelle Buchungen dieses Anbieters"
+                    "Auch andere Buchungen dieses Anbieters, außer manuelle"
                 } else {
-                    "Nur für diese Buchung speichern (geschützt vor Händler-Regeln)"
+                    "Nur diese Buchung"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -365,13 +365,13 @@ internal fun TransactionAccountSection(
         )
         if (existing?.isTransferCounterpart == true && transferAccountId == null) {
             Text(
-                text = "Eingangsseite einer Umbuchung auf diesem Konto (wähle nur dann ein Zielkonto, wenn du die Richtung ändern möchtest).",
+                text = "Umbuchungseingang · Zielkonto nur zum Umkehren wählen",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else {
             Text(
-                text = "Zieht den Betrag vom Quellkonto ab und schreibt ihn dem Zielkonto gut (neutral für Einkommen & Ausgaben).",
+                text = "Vom Konto aufs Zielkonto",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -403,11 +403,11 @@ internal fun TransactionAccountSection(
                 )
                 Column {
                     Text(
-                        text = "Aus Bargeld eingezahlt (mit Bargeld-Konto verrechnen)",
+                        text = "Bargeld eingezahlt",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Text(
-                        text = "Zieht vorhandenes Bargeld automatisch ab – auch ohne „Bargeld“ im Titel",
+                        text = "Zieht Bargeld automatisch ab",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -439,7 +439,7 @@ internal fun ExpenseAllocationSection(
 ) {
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     ChoiceDropdown(
-        label = "Kostenverteilung (jederzeit änderbar)",
+        label = "Kostenverteilung",
         options = listOf(
             DropdownOption(ExpenseAllocationMode.SINGLE_MONTH, "Diesen Monat"),
             DropdownOption(ExpenseAllocationMode.ANNUAL_SPREAD, "Aufs Jahr"),
@@ -454,7 +454,7 @@ internal fun ExpenseAllocationSection(
         OutlinedTextField(
             value = customSpreadMonths,
             onValueChange = { onCustomSpreadMonthsChange(it.filter { ch -> ch.isDigit() }.take(3)) },
-            label = { Text("Auf wie viele Monate verteilen? (z. B. 3 oder 6)") },
+            label = { Text("Auf wie viele Monate aufteilen?") },
             isError = showValidationErrors && !isValidSpreadMonths(customSpreadMonths),
             supportingText = if (showValidationErrors && !isValidSpreadMonths(customSpreadMonths)) {
                 { Text("Bitte 2 bis 60 Monate angeben") }
@@ -469,7 +469,7 @@ internal fun ExpenseAllocationSection(
         ChoiceDropdown(
             label = "Jahresumlage",
             options = buildList {
-                add(DropdownOption(AnnualFixOption.WITHOUT_FIXED, "Nur aufs Jahr umlegen (ohne Fixposten, z. B. Urlaub)"))
+                add(DropdownOption(AnnualFixOption.WITHOUT_FIXED, "Nur aufs Jahr umlegen"))
                 if (fixedExpenseItems.isNotEmpty()) {
                     add(DropdownOption(AnnualFixOption.EXISTING_FIXED, "Bestehenden Fixposten auswählen"))
                 }
@@ -513,7 +513,7 @@ internal fun ExpenseAllocationSection(
                     modifier = Modifier.testTag("tx_apply_fixed_rule_annual_checkbox")
                 )
                 Text(
-                    "Für alle regelmäßigen Buchungen dieses Anbieters übernehmen",
+                    "Für alle Buchungen dieses Anbieters übernehmen",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -561,7 +561,7 @@ internal fun IncomeScopeSection(
             fieldTestTag = "tx_savings_goal_dropdown"
         )
         Text(
-            text = "Erhöht direkt dein gewähltes Sparziel und den Kontostand, fließt aber nicht ins freie Ausgabebudget.",
+            text = "Erhöht Sparziel und Kontostand, nicht das freie Geld",
             style = MaterialTheme.typography.bodySmall,
             color = ext.accentText
         )
@@ -583,7 +583,7 @@ internal fun ColumnScope.RawPurposeSection(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "Original-Überweisungstext anzeigen",
+            text = "Überweisungstext anzeigen",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f)
@@ -634,7 +634,7 @@ internal fun HideAndDeleteActions(
                 modifier = Modifier.size(18.dp)
             )
             Text(
-                text = "Buchung verstecken (zählt nicht zum Saldo)",
+                text = "Buchung verstecken",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
