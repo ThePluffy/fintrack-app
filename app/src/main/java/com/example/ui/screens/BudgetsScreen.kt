@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -38,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -422,7 +424,9 @@ fun BudgetsScreen(
                 }
 
                 val pool = state.annualPoolBreakdown
-                if (pool.annualScopedIncomeCents > 0L || pool.negativeBudgetCreditsCents > 0L || state.annualExpenses.isNotEmpty()) {
+                if (pool.annualScopedIncomeCents > 0L || pool.negativeBudgetCreditsCents > 0L ||
+                    pool.transferredToBudgetsCents != 0L || state.annualExpenses.isNotEmpty()
+                ) {
                     Spacer(Modifier.height(10.dp))
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -437,70 +441,40 @@ fun BudgetsScreen(
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            // All rows above the divider add up to the free money
+                            AnnualPoolRow("Monatsüberschüsse", pool.monthlySurplusCents, Modifier.testTag("annual_pool_monthly_surplus"))
                             if (pool.annualScopedIncomeCents > 0L) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Jahres-Einnahmen (z. B. Zinsen)",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = CurrencyUtils.formatEuro(pool.annualScopedIncomeCents, showPlus = true),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = ext.positive,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
+                                AnnualPoolRow("Jahres-Einnahmen (z. B. Zinsen)", pool.annualScopedIncomeCents)
                             }
                             if (pool.negativeBudgetCreditsCents > 0L) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Budget-Guthaben (Monatsende)",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = CurrencyUtils.formatEuro(pool.negativeBudgetCreditsCents, showPlus = true),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = ext.positive,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
+                                AnnualPoolRow("Budget-Guthaben (Monatsende)", pool.negativeBudgetCreditsCents)
                             }
                             if (pool.budgetedAnnualExpensesCents != 0L) {
-                                AnnualExpenseRow("Aus Jahresbudgets", pool.budgetedAnnualExpensesCents)
+                                AnnualPoolRow("Aus Jahresbudgets", -pool.budgetedAnnualExpensesCents)
                             }
                             if (pool.unbudgetedAnnualExpensesCents != 0L) {
-                                AnnualExpenseRow("Ausgaben ohne Jahresbudget", pool.unbudgetedAnnualExpensesCents)
+                                AnnualPoolRow("Ausgaben ohne Jahresbudget", -pool.unbudgetedAnnualExpensesCents)
+                            }
+                            if (pool.transferredToBudgetsCents != 0L) {
+                                AnnualPoolRow("Auf Budgets umgelegt", -pool.transferredToBudgetsCents)
                             }
                             if (pool.investedSavingsCents > 0L) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("annual_pool_invested_savings"),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Vom freien Geld schon angelegt",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = CurrencyUtils.formatEuro(pool.investedSavingsCents),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = ext.accentText,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                    modifier = Modifier.padding(vertical = 4.dp)
+                                )
+                                AnnualPoolRow(
+                                    "Davon schon angelegt",
+                                    -pool.investedSavingsCents,
+                                    Modifier.testTag("annual_pool_invested_savings"),
+                                    amountColor = ext.accentText
+                                )
+                                AnnualPoolRow(
+                                    "Noch verfügbar",
+                                    pool.distributableCents,
+                                    Modifier.testTag("annual_pool_distributable"),
+                                    amountColor = if (pool.distributableCents >= 0L) ext.freeMoney else ext.negative
+                                )
                             }
                             if (state.annualExpenses.isNotEmpty()) {
                                 TextButton(
@@ -652,11 +626,16 @@ fun BudgetsScreen(
 }
 
 
-/** Expenses that reduce the yearly free money; more refunds than expenses show up with a plus. */
+/** One part of the yearly free money with its sign. */
 @Composable
-private fun AnnualExpenseRow(label: String, netExpenseCents: Long) {
+private fun AnnualPoolRow(
+    label: String,
+    signedCents: Long,
+    modifier: Modifier = Modifier,
+    amountColor: Color = if (signedCents > 0L) LocalFinanceColors.current.positive else MaterialTheme.colorScheme.onSurface
+) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -666,9 +645,9 @@ private fun AnnualExpenseRow(label: String, netExpenseCents: Long) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Text(
-            text = CurrencyUtils.formatEuro(-netExpenseCents, showPlus = true),
+            text = CurrencyUtils.formatEuro(signedCents, showPlus = true),
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = amountColor,
             fontWeight = FontWeight.SemiBold
         )
     }

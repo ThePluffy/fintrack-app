@@ -51,7 +51,7 @@ private val helpSections = listOf(
         listOf(
             "Monatsbudgets steuern laufende Ausgaben (z. B. Lebensmittel), Jahresbudgets größere Posten (z. B. Urlaub). Beim Anlegen kannst du direkt eine neue Kategorie erstellen.",
             "Die Kopfkarte zeigt, ob deine Budgets das freie Geld über- oder unterplanen.",
-            "„Freies Geld“ ist dein Jahrespool aus Jahres-Einnahmen (z. B. Zinsen) und dem Budget-Guthaben am Monatsende. Mit „Teil umlegen“ verschiebst du Geld auf ein Budget, mit „Monat sparen“ legst du es fest zurück. Hast du mehr ausgegeben als eingenommen, steht dort ein Minus.",
+            "„Freies Geld“ ist dein Jahrespool: was in den Monaten übrig blieb, dazu Jahres-Einnahmen (z. B. Zinsen) und das Budget-Guthaben am Monatsende, abzüglich der Jahresausgaben. Hast du davon schon etwas angelegt, zeigt „Noch verfügbar“ den Rest. Mit „Teil umlegen“ verschiebst du Geld auf ein Budget, mit „Monat sparen“ legst du es fest zurück. Hast du mehr ausgegeben als eingenommen, steht dort ein Minus.",
             "„Jahresausgaben ansehen“ listet alle Buchungen, die vom freien Geld des Jahres abgehen, mit und ohne Jahresbudget. Buchungen in einer Jahreskategorie „Sparen“, „Sparplan“ oder „Geldanlage“ zählen nicht als Ausgabe, stehen dort getrennt und lassen sich nicht noch einmal umlegen.",
             "Sparziele erscheinen, sobald du in den Einstellungen „Sparziele anzeigen“ einschaltest.",
             "Budget-Warnungen melden sich ab einem einstellbaren Verbrauch (60–95 %) und wenn ein Budget überzogen ist."

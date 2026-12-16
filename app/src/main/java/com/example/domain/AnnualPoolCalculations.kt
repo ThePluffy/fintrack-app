@@ -94,7 +94,8 @@ object AnnualPoolCalculations {
             annualCategoryExpensesCents = netAnnualCategoryExpenses,
             unbudgetedAnnualExpensesCents = netUnbudgetedAnnual,
             negativeBudgetCreditsCents = negativeBudgetCredits,
-            investedSavingsCents = investedSavings
+            investedSavingsCents = investedSavings,
+            transferredToBudgetsCents = transferredToBudgets
         )
     }
 

@@ -448,6 +448,7 @@ class CalculationsCharacterizationTest {
         )
         // January 76.000 + February -50.000 + March 101.000, plus the 4.000 budget credit
         assertEquals(AnnualPoolBreakdown(freeYearMoneyCents = 131_000, negativeBudgetCreditsCents = 4_000), result)
+        assertEquals(127_000L, result.monthlySurplusCents)
     }
 
     @Test
@@ -495,10 +496,12 @@ class CalculationsCharacterizationTest {
                 freeYearMoneyCents = 168_000,
                 annualScopedIncomeCents = 3_000,
                 annualCategoryExpensesCents = 30_000,
-                unbudgetedAnnualExpensesCents = 5_000
+                unbudgetedAnnualExpensesCents = 5_000,
+                transferredToBudgetsCents = 4_000
             ),
             result
         )
+        assertEquals(199_000L, result.monthlySurplusCents)
 
         // The list behind the two expense rows adds up to them
         val list = MonthlyTotalCalculations.annualExpenseCategories(
@@ -531,6 +534,7 @@ class CalculationsCharacterizationTest {
         assertEquals(10_000L, pool.annualCategoryExpensesCents)
         assertEquals(24_600L, pool.investedSavingsCents)
         assertEquals(-4_600L, pool.distributableCents)
+        assertEquals(30_000L, pool.monthlySurplusCents) // the savings plan doesn't hide in the surplus
         val list = MonthlyTotalCalculations.annualExpenseCategories(2026, transactions, categories, emptyList())
         assertEquals(listOf(Triple(5L, true, 24_600L), Triple(6L, false, 10_000L)), list.map { Triple(it.categoryId, it.isSavings, it.netExpenseCents) })
         assertTrue(listOf("Sparkasse", "Sport").none { MonthlyTotalCalculations.isSavingsCategory(CategoryEntity(name = it)) })

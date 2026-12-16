@@ -83,8 +83,15 @@ data class AnnualPoolBreakdown(
      * Put into savings plans and the like ([MonthlyTotalCalculations.isSavingsCategory]). Still the user's money, so it
      * stays part of [freeYearMoneyCents] and is no expense.
      */
-    val investedSavingsCents: Long = 0L
+    val investedSavingsCents: Long = 0L,
+    /** Moved from the pool onto specific budgets. */
+    val transferredToBudgetsCents: Long = 0L
 ) {
+    /** What the months left over after saving; together with the other parts it adds up to [freeYearMoneyCents]. */
+    val monthlySurplusCents: Long
+        get() = freeYearMoneyCents - annualScopedIncomeCents - negativeBudgetCreditsCents +
+            annualCategoryExpensesCents + transferredToBudgetsCents
+
     /** Free money that can still be moved to a budget: without what is already invested. */
     val distributableCents: Long get() = freeYearMoneyCents - investedSavingsCents.coerceAtLeast(0L)
 
