@@ -22,6 +22,7 @@ import com.example.data.model.TransactionEntity
 import com.example.data.model.UserLifeProfileEntity
 import com.example.data.prefs.UserSettings
 import com.example.domain.AccountBalanceSummary
+import com.example.domain.AnnualExpenseCategory
 import com.example.domain.AnnualPoolBreakdown
 import com.example.domain.BudgetProgress
 import com.example.domain.ContractDeadlineWarning
@@ -74,6 +75,8 @@ data class FinanzKompassUiState(
     val plannedFreeMoney: PlannedFreeMoneySummary = PlannedFreeMoneySummary(),
     val freeYearMoneyCents: Long = 0L,
     val annualPoolBreakdown: AnnualPoolBreakdown = AnnualPoolBreakdown(),
+    /** Bookings behind the yearly expenses of [annualPoolBreakdown]. */
+    val annualExpenses: List<AnnualExpenseCategory> = emptyList(),
     val totalSavedInYearCents: Long = 0L,
     val currentMonthSavingsEntry: MonthlySavingsEntity? = null,
     val fixedIncomeItems: List<FixedItemEntity> = emptyList(),

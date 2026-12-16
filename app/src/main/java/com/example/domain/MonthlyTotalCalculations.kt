@@ -59,40 +59,73 @@ object MonthlyTotalCalculations {
         transactions: List<TransactionEntity>,
         iouShares: List<IouShareEntity>,
         annualCatIds: Set<Long>
-    ): Map<Long, CategoryPeriodNet> {
+    ): Map<Long, CategoryPeriodNet> =
+        annualCategoryBookings(period, transactions, iouShares, annualCatIds).mapValues { (catId, bookings) -> netOf(catId, bookings) }
+
+    private fun netOf(categoryId: Long, bookings: List<AnnualExpenseBooking>): CategoryPeriodNet {
+        fun sum(type: String) = bookings.filter { it.tx.type == type }.sumOf { it.amountCents }
+        return CategoryPeriodNet(
+            categoryId = categoryId,
+            grossExpenseCents = sum(TransactionType.EXPENSE),
+            refundCents = sum(TransactionType.REFUND),
+            variableIncomeCents = sum(TransactionType.INCOME)
+        )
+    }
+
+    /** The bookings behind [annualCategoryNets] with their share in [period], per category. */
+    private fun annualCategoryBookings(
+        period: Period,
+        transactions: List<TransactionEntity>,
+        iouShares: List<IouShareEntity>,
+        annualCatIds: Set<Long>
+    ): Map<Long, List<AnnualExpenseBooking>> {
         val (frontedByExp, repaidByInc) = IouAndLinkedCostCalculations.buildExclusionMaps(iouShares, transactions)
         val refundShares = BookingImpactCalculations.buildRefundShares(transactions, iouShares)
-        val expenses = mutableMapOf<Long, Long>()
-        val refunds = mutableMapOf<Long, Long>()
-        val incomes = mutableMapOf<Long, Long>()
-        val categoriesWithShare = linkedSetOf<Long>()
-        fun add(sums: MutableMap<Long, Long>, categoryId: Long, cents: Long) {
-            if (cents <= 0L) return
-            categoriesWithShare.add(categoryId)
-            sums[categoryId] = (sums[categoryId] ?: 0L) + cents
-        }
-
+        val result = linkedMapOf<Long, MutableList<AnnualExpenseBooking>>()
         for (tx in transactions) {
             if (tx.isHidden || tx.fixedItemId != null) continue
             val catId = tx.categoryId ?: continue
             if (catId !in annualCatIds) continue
-            when (tx.type) {
-                TransactionType.EXPENSE -> add(expenses, catId, period.expenseShare(tx, frontedByExp[tx.id] ?: 0L))
-                TransactionType.REFUND ->
-                    add(refunds, catId, period.refundShare(tx, BookingImpactCalculations.refundShareOf(tx, refundShares)))
-                TransactionType.INCOME -> if (!BookingImpactCalculations.isAssignedToSavingsGoal(tx)) {
-                    add(incomes, catId, period.incomeShare(tx, repaidByInc[tx.id] ?: 0L))
-                }
+            val cents = when (tx.type) {
+                TransactionType.EXPENSE -> period.expenseShare(tx, frontedByExp[tx.id] ?: 0L)
+                TransactionType.REFUND -> period.refundShare(tx, BookingImpactCalculations.refundShareOf(tx, refundShares))
+                TransactionType.INCOME ->
+                    if (BookingImpactCalculations.isAssignedToSavingsGoal(tx)) 0L else period.incomeShare(tx, repaidByInc[tx.id] ?: 0L)
+                else -> 0L
             }
+            if (cents > 0L) result.getOrPut(catId) { mutableListOf() }.add(AnnualExpenseBooking(tx, cents))
         }
-        return categoriesWithShare.associateWith { catId ->
-            CategoryPeriodNet(
-                categoryId = catId,
-                grossExpenseCents = expenses[catId] ?: 0L,
-                refundCents = refunds[catId] ?: 0L,
-                variableIncomeCents = incomes[catId] ?: 0L
-            )
-        }
+        return result
+    }
+
+    /**
+     * What was spent in [year] in the annual categories, highest amount first: the list behind
+     * [AnnualPoolBreakdown.annualCategoryExpensesCents]. Categories that only brought in money are left out.
+     */
+    fun annualExpenseCategories(
+        year: Int,
+        transactions: List<TransactionEntity>,
+        categories: List<CategoryEntity>,
+        budgets: List<BudgetEntity>,
+        iouShares: List<IouShareEntity> = emptyList()
+    ): List<AnnualExpenseCategory> {
+        val budgetedCatIds = budgets.filter { it.period == BudgetPeriod.ANNUAL }.map { it.categoryId }.toSet()
+        return annualCategoryBookings(Period.Year(year), transactions, iouShares, annualScopedCategoryIds(categories, budgets))
+            .mapNotNull { (catId, bookings) ->
+                val net = netOf(catId, bookings)
+                if (net.grossExpenseCents + net.refundCents == 0L || net.netIncomeCents > 0L && net.netExpenseCents + net.excessRefundCents == 0L) {
+                    return@mapNotNull null
+                }
+                AnnualExpenseCategory(
+                    categoryId = catId,
+                    hasAnnualBudget = catId in budgetedCatIds,
+                    netExpenseCents = signedNetExpenseCents(listOf(net)),
+                    bookings = bookings.sortedWith(
+                        compareByDescending<AnnualExpenseBooking> { it.tx.dateKey }.thenByDescending { it.tx.id }
+                    )
+                )
+            }
+            .sortedByDescending { it.netExpenseCents }
     }
 
     private fun Period.expenseShare(tx: TransactionEntity, frontedCents: Long): Long = when (this) {

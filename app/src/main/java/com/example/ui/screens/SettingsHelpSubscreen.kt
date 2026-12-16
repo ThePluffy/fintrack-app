@@ -51,7 +51,8 @@ private val helpSections = listOf(
         listOf(
             "Monatsbudgets steuern laufende Ausgaben (z. B. Lebensmittel), Jahresbudgets größere Posten (z. B. Urlaub). Beim Anlegen kannst du direkt eine neue Kategorie erstellen.",
             "Die Kopfkarte zeigt, ob deine Budgets das freie Geld über- oder unterplanen.",
-            "„Freies Geld“ ist dein Jahrespool aus Jahres-Einnahmen (z. B. Zinsen) und dem Budget-Guthaben am Monatsende. Mit „Teil umlegen“ verschiebst du Geld auf ein Budget, mit „Monat sparen“ legst du es fest zurück.",
+            "„Freies Geld“ ist dein Jahrespool aus Jahres-Einnahmen (z. B. Zinsen) und dem Budget-Guthaben am Monatsende. Mit „Teil umlegen“ verschiebst du Geld auf ein Budget, mit „Monat sparen“ legst du es fest zurück. Hast du mehr ausgegeben als eingenommen, steht dort ein Minus.",
+            "„Jahresausgaben ansehen“ listet alle Buchungen, die vom freien Geld des Jahres abgehen, mit und ohne Jahresbudget.",
             "Sparziele erscheinen, sobald du in den Einstellungen „Sparziele anzeigen“ einschaltest.",
             "Budget-Warnungen melden sich ab einem einstellbaren Verbrauch (60–95 %) und wenn ein Budget überzogen ist."
         )
@@ -74,7 +75,7 @@ private val helpSections = listOf(
             "Das ⋮-Menü einer Buchung bietet „Bekomme ich zurück (verliehen)“, „Als Rückzahlung markieren“, „Kategorie ändern“ und „Bearbeiten“. Verstecken und Löschen stehen ganz unten im Bearbeiten-Dialog.",
             "Verliehenes Geld: Trage bei der Ausgabe ein, wie viel du zurückbekommst, auf Wunsch mit Namen. Das kann auch nur ein Teil sein, z. B. 20 € von einem gemeinsamen Essen. Dieser Betrag zählt nicht als deine Ausgabe. Markierst du den Eingang später als Rückzahlung, wählst du dort das verliehene Geld aus. Kommt weniger zurück, bleibt der Rest offen.",
             "Rückzahlungen (Retouren, Erstattungen) werden mit der ursprünglichen Ausgabe verrechnet. Du wählst, in welchem Monat sie zählen.",
-            "Zeigt eine Buchung „Aufs Jahr umgelegt“, siehst du nur den Anteil pro Monat. Daneben steht der ganze Betrag mit dem Zeitraum.",
+            "Eine verteilte Buchung („Aufs Jahr umgelegt“) steht in jedem Monat, in dem sie zählt, mit dem Anteil pro Monat und dem ganzen Betrag in Grau. Zählt sie im Monat der Zahlung noch nicht, ist sie dort ausgegraut.",
             "Im Bearbeiten-Dialog: „Kategorie für diesen Anbieter merken“ und Kosten aufs Jahr oder einen variablen Zeitraum verteilen. Seltener Gebrauchtes liegt unter „Weitere Optionen“: Rückzahlungen der Ausgabe, mit Fixkosten verknüpfen, „Nachzahlung – auf mehrere Monate verteilen“ und Kosten abziehen für Einnahmen sowie „Teil einer Buchung ändern / aufteilen“ (z. B. beim Einkauf Bargeld abgehoben).",
             "Bargeld: Umbuchung „Geld abheben (→ Bargeld)“ oder „Bargeld → Konto“. Das Bargeld-Konto wird bei Bedarf automatisch angelegt.",
             "Versteckte Buchungen zählen nicht zum Saldo. Du holst sie unter „Einstellungen → Versteckte Buchungen“ zurück."
@@ -94,7 +95,7 @@ private val helpSections = listOf(
     HelpSection(
         "Umbuchungen & PayPal",
         listOf(
-            "Überweisungen zwischen deinen eigenen Konten werden als Umbuchung zusammengeführt und zählen weder als Ausgabe noch als Einnahme.",
+            "Überweisungen zwischen deinen eigenen Konten werden als Umbuchung zusammengeführt und zählen weder als Ausgabe noch als Einnahme. Liegt erst eine Seite vor, ergänzt FinTrack die andere, sobald dein Name schon von einer früheren Umbuchung zwischen den beiden Konten bekannt ist.",
             "Importierst du Girokonto und PayPal, fragt „PayPal-Abbuchungen prüfen“ nach, ob ein Einkauf schon im PayPal-Konto steht („Umbuchung“) oder als „Ausgabe“ zählt.",
             "„PayPal-Rückbuchungen prüfen“ und „Versteckte Umbuchungen prüfen“ klären Sonderfälle. Mit „Alle …“ entscheidest du alle Fälle auf einmal."
         )

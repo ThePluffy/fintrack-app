@@ -101,7 +101,7 @@ die nur ein Objekt braucht, sind dort `private`.
   `BookingImpactCalculations` (wie viel eine Buchung in welchem Monat/Jahr zählt; `RefundShare`) ·
   `FixedItemCalculations` (wann ein Fixposten gilt, welche Platzhalter ersetzt sind) · `AccountBalanceCalculations`
   (Kontostände, Kontostand-Anker; `BookingsSinceAnchor`) · `MonthlyTotalCalculations` (Monatssummen, Netto je
-  Kategorie, `annualCategoryNets` für Monat oder Jahr) · `BudgetCalculations` (Budgetfortschritt, Umlegungen,
+  Kategorie, `annualCategoryNets` für Monat oder Jahr, `annualExpenseCategories` als Liste dahinter) · `BudgetCalculations` (Budgetfortschritt, Umlegungen,
   KI-Budgetvorschläge) · `AnnualPoolCalculations` (Freies Geld des Jahres) · `OverviewCalculations` (Übersicht,
   Balken, Tagesbudget) · `TrendAndForecastCalculations` · `PlannerCalculations`. Die Ergebnis-Klassen stehen in
   `FinanceResults.kt`.
@@ -119,6 +119,7 @@ die nur ein Objekt braucht, sind dort `private`.
   Dialog wann aufgeht), `AppOverlayScreens.kt` (Sperrbildschirm, Einrichtung, Einstellungen), `AppFileHelpers.kt`.
 - **Buchungen-Tab:** `TransactionsScreen.kt` mit `TransactionListControls` (Suche, Filter, Sortierung),
   `TransactionListSections`, `TransactionRowCard` (eine Zeile), `TransactionFilterDialog`, `TransactionListLogic`.
+- **Budgets-Tab:** `BudgetsScreen.kt`, die Liste hinter den Jahresausgaben ist `AnnualExpensesScreen.kt`.
 - **Einstellungen:** `SettingsScreen.kt` (Hauptliste) mit `SettingsAiCards`, `SettingsPreferencesCard`,
   `SettingsDataSubscreens` (Backup, Löschen), `SettingsRulesAndProfileSubscreens`, `SettingsErrorLogsSubscreen`,
   `SettingsHelpSubscreen`.

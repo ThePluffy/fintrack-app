@@ -17,9 +17,11 @@ import com.example.domain.AnnualPoolBreakdown
 import com.example.domain.AnnualPoolCalculations
 import com.example.domain.BarSegment
 import com.example.domain.BudgetCalculations
+import com.example.domain.MonthlyTotalCalculations
 import com.example.domain.OverviewCalculations
 import com.example.domain.OverviewSummary
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -497,5 +499,38 @@ class CalculationsCharacterizationTest {
             ),
             result
         )
+
+        // The list behind the two expense rows adds up to them
+        val list = MonthlyTotalCalculations.annualExpenseCategories(
+            2026, transactions, categories, budgets,
+            listOf(IouShareEntity(expenseTransactionId = 1, personName = "Ben", amountCents = 20_000))
+        )
+        assertEquals(listOf(5L to true, 6L to false), list.map { it.categoryId to it.hasAnnualBudget })
+        assertEquals(result.budgetedAnnualExpensesCents, list.filter { it.hasAnnualBudget }.sumOf { it.netExpenseCents })
+        assertEquals(result.unbudgetedAnnualExpensesCents, list.filter { !it.hasAnnualBudget }.sumOf { it.netExpenseCents })
+        // Own share of the booking with lent money; no Fixposten, no hidden booking
+        assertEquals(listOf(3L to 5_000L, 2L to 10_000L, 1L to 40_000L), list.first().bookings.map { it.tx.id to it.amountCents })
+        assertTrue(MonthlyTotalCalculations.annualExpenseCategories(2025, transactions, categories, budgets).isEmpty())
+    }
+
+    @Test
+    fun `annual categories that only earned money are not listed as expenses, more refunds than expenses are`() {
+        val categories = listOf(
+            CategoryEntity(id = 5, name = "Verkäufe", budgetPeriod = BudgetPeriod.ANNUAL, isIncome = true),
+            CategoryEntity(id = 6, name = "Geschenke", budgetPeriod = BudgetPeriod.ANNUAL)
+        )
+        val transactions = listOf(
+            tx(id = 1, cents = 5_000, type = TransactionType.INCOME, ym = "2026-02", categoryId = 5),
+            tx(id = 2, cents = 500, ym = "2026-02", categoryId = 5),
+            tx(id = 3, cents = 2_000, type = TransactionType.REFUND, ym = "2026-03", categoryId = 6)
+        )
+        val list = MonthlyTotalCalculations.annualExpenseCategories(2026, transactions, categories, emptyList())
+        assertEquals(listOf(6L to -2_000L), list.map { it.categoryId to it.netExpenseCents })
+        val pool = AnnualPoolCalculations.computeAnnualPoolBreakdown(
+            2026, emptyList(), transactions, emptyList(), emptyList(), categories, emptyList(), "2026-06"
+        )
+        assertEquals(4_500L, pool.annualScopedIncomeCents)
+        assertEquals(-2_000L, pool.annualCategoryExpensesCents)
+        assertEquals(6_500L, pool.freeYearMoneyCents)
     }
 }

@@ -28,6 +28,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -70,6 +71,7 @@ fun BudgetsScreen(
     onEditBudget: (BudgetEntity) -> Unit,
     onOpenAllocateFreeYearMoney: () -> Unit,
     onOpenMonthEndSavingsDialog: () -> Unit,
+    onOpenAnnualExpenses: () -> Unit,
     onAddSavingsGoal: () -> Unit,
     onEditSavingsGoal: (SavingsGoalEntity) -> Unit
 ) {
@@ -420,7 +422,7 @@ fun BudgetsScreen(
                 }
 
                 val pool = state.annualPoolBreakdown
-                if (pool.annualScopedIncomeCents > 0L || pool.negativeBudgetCreditsCents > 0L || pool.annualCategoryExpensesCents > 0L) {
+                if (pool.annualScopedIncomeCents > 0L || pool.negativeBudgetCreditsCents > 0L || state.annualExpenses.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -473,43 +475,18 @@ fun BudgetsScreen(
                                     )
                                 }
                             }
-                            if (pool.annualCategoryExpensesCents > 0L) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Jahresbudget-Ausgaben ($activeYear)",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "-${CurrencyUtils.formatEuro(pool.annualCategoryExpensesCents)}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
+                            if (pool.budgetedAnnualExpensesCents != 0L) {
+                                AnnualExpenseRow("Aus Jahresbudgets", pool.budgetedAnnualExpensesCents)
                             }
-                            if (pool.unbudgetedAnnualExpensesCents > 0L) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Davon ohne eigenes Jahresbudget",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = ext.warning
-                                    )
-                                    Text(
-                                        text = "-${CurrencyUtils.formatEuro(pool.unbudgetedAnnualExpensesCents)}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = ext.warning,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
+                            if (pool.unbudgetedAnnualExpensesCents != 0L) {
+                                AnnualExpenseRow("Ausgaben ohne Jahresbudget", pool.unbudgetedAnnualExpensesCents)
+                            }
+                            if (state.annualExpenses.isNotEmpty()) {
+                                TextButton(
+                                    onClick = onOpenAnnualExpenses,
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.testTag("open_annual_expenses_btn")
+                                ) { Text("Jahresausgaben ansehen") }
                             }
                         }
                     }
@@ -653,6 +630,28 @@ fun BudgetsScreen(
     }
 }
 
+
+/** Expenses that reduce the yearly free money; more refunds than expenses show up with a plus. */
+@Composable
+private fun AnnualExpenseRow(label: String, netExpenseCents: Long) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = CurrencyUtils.formatEuro(-netExpenseCents, showPlus = true),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
 
 @Composable
 private fun BudgetProgressCard(

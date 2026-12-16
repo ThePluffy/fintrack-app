@@ -41,6 +41,7 @@ import com.example.domain.ImportPreviewItem
 import com.example.domain.IndividualTariff
 import com.example.domain.IouMatcher
 import com.example.domain.MerchantNameRefiner
+import com.example.domain.MonthlyTotalCalculations
 import com.example.domain.OverviewCalculations
 import com.example.domain.OwnTransferMatcher
 import com.example.domain.PayPalTransferMatcher
@@ -316,6 +317,9 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             plannedFreeMoney = plannedFreeMoney,
             freeYearMoneyCents = freeYearMoney,
             annualPoolBreakdown = annualPool,
+            annualExpenses = MonthlyTotalCalculations.annualExpenseCategories(
+                activeYear, calcTransactions, core.categories, core.budgets, sec.iouShares
+            ),
             totalSavedInYearCents = totalSavedYear,
             currentMonthSavingsEntry = currentMonthSaving,
             fixedIncomeItems = core.fixedItems.filter { it.type == FixedItemType.INCOME },

@@ -48,13 +48,13 @@ FinTrack startet komplett leer – ohne vorgegebene Konten oder Beispieldaten. B
 
 ### 2. Die Tabs im Überblick
 - **Übersicht:** verfügbarer Betrag und `≈ X / Tag frei`, Kündigungswecker, verliehenes Geld, Monatsverteilung, Prüfkarten für PayPal und Umbuchungen, Vertrags- & Sparhinweise und Schnellaktionen.
-- **Budgets:** Monats- und Jahresbudgets, **Freies Geld** mit **Teil umlegen** und **Monat sparen**, Sparziele (in den Einstellungen einschaltbar).
+- **Budgets:** Monats- und Jahresbudgets, **Freies Geld** mit **Teil umlegen**, **Monat sparen** und **Jahresausgaben ansehen**, Sparziele (in den Einstellungen einschaltbar).
 - **Fixkosten:** feste Einnahmen, **Ausgaben & Verträge** mit Kündigungsfrist, Laufzeit und individuellen Tarifdaten.
 - **Buchungen:** Filter (u. a. **Ungeprüft**), Suche, ausstehende Fixposten und das ⋮-Menü mit **Bekomme ich zurück (verliehen)**, **Als Rückzahlung markieren**, **Kategorie ändern** und **Verstecken**.
 - **Prognose:** Konten und Gesamtvermögen, Trends, Jahresübersicht, Versicherungscheck & Lebenssituation sowie der **Was-wäre-wenn-Planer** (Verlauf über 3–24 Monate).
 
 ### 3. Umbuchungen, PayPal, verliehenes Geld & Rückzahlungen
-- **Eigene Umbuchungen:** Überweisungen zwischen deinen in der App angelegten Konten werden zusammengeführt und zählen nicht als Ausgabe.
+- **Eigene Umbuchungen:** Überweisungen zwischen deinen in der App angelegten Konten werden zusammengeführt und zählen nicht als Ausgabe. Liegt erst eine Seite vor (z. B. der Eingang auf dem Girokonto, aber noch kein CSV vom Broker), ergänzt FinTrack die andere, sobald dein Name schon von einer früheren Umbuchung zwischen den beiden Konten bekannt ist.
 - **PayPal-Abgleich:** Wenn du sowohl dein Girokonto als auch dein PayPal-Konto importierst, fragt FinTrack auf der **Übersicht** unter **PayPal-Abbuchungen prüfen** nach, ob der Einkauf schon im PayPal-Konto erfasst ist (**Umbuchung**) oder direkt als **Ausgabe** zählen soll. Ähnlich klären **PayPal-Rückbuchungen prüfen** und **Versteckte Umbuchungen prüfen** Sonderfälle.
 - **Verliehenes Geld:** Über **Bekomme ich zurück (verliehen)** trägst du ein, wie viel einer Ausgabe du zurückbekommst. Kommt das Geld, markierst du den Eingang als Rückzahlung und wählst das verliehene Geld aus. Ein Rest bleibt offen. Barzahlungen markierst du auf der Übersicht mit **Zurückbekommen**.
 - **Rückzahlungen:** Retouren und Erstattungen markierst du über das ⋮-Menü einer Buchung mit **Als Rückzahlung markieren** und verrechnest sie mit der ursprünglichen Ausgabe.

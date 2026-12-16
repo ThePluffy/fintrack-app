@@ -69,6 +69,7 @@ import com.example.system.FinanzKompassWidgetProvider
 import com.example.ui.components.KeyboardAwareBackHandler
 import com.example.ui.screens.BudgetsScreen
 import com.example.ui.screens.FixedCostsScreen
+import com.example.ui.screens.AnnualExpensesScreen
 import com.example.ui.screens.LentMoneyScreen
 import com.example.ui.screens.ForecastScreen
 import com.example.ui.screens.OverviewScreen
@@ -90,7 +91,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class ActiveOverlayScreen {
-    NONE, SETTINGS, PLANNER, LENT_MONEY
+    NONE, SETTINGS, PLANNER, LENT_MONEY, ANNUAL_EXPENSES
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -550,6 +551,17 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                     )
                 }
 
+                ActiveOverlayScreen.ANNUAL_EXPENSES -> {
+                    AnnualExpensesScreen(
+                        year = DateUtils.yearOf(state.selectedYearMonth),
+                        expenses = state.annualExpenses,
+                        categories = state.categories,
+                        snackbarHostState = snackbarHostState,
+                        onOpenBooking = { tx -> editingTransactionId = tx.id },
+                        onBack = { overlayScreen = ActiveOverlayScreen.NONE }
+                    )
+                }
+
                 ActiveOverlayScreen.SETTINGS -> {
                     AppSettingsOverlay(
                         viewModel = viewModel,
@@ -671,6 +683,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                                             onEditBudget = { budget -> editingBudget = budget },
                                             onOpenAllocateFreeYearMoney = { showAllocateFreeYearDialog = true },
                                             onOpenMonthEndSavingsDialog = { showMonthEndSavingsDialog = true },
+                                            onOpenAnnualExpenses = { overlayScreen = ActiveOverlayScreen.ANNUAL_EXPENSES },
                                             onAddSavingsGoal = { showNewSavingsGoalDialog = true },
                                             onEditSavingsGoal = { goal -> editingSavingsGoal = goal }
                                         )

@@ -6,6 +6,7 @@ package com.example.domain
 import com.example.data.model.AccountEntity
 import com.example.data.model.BudgetEntity
 import com.example.data.model.CategoryEntity
+import com.example.data.model.TransactionEntity
 import kotlin.math.roundToLong
 
 data class AccountBalanceSummary(
@@ -78,6 +79,21 @@ data class AnnualPoolBreakdown(
     val unbudgetedAnnualExpensesCents: Long = 0L,
     /** Credit rolled over from monthly budgets that ended negative (e.g. refunds exceeding expenses). */
     val negativeBudgetCreditsCents: Long = 0L
+) {
+    /** Part of [annualCategoryExpensesCents] in categories with an annual budget. */
+    val budgetedAnnualExpensesCents: Long get() = annualCategoryExpensesCents - unbudgetedAnnualExpensesCents
+}
+
+/** Share of [tx] that counts in a year: own expense, refund or income that offsets the expenses. */
+data class AnnualExpenseBooking(val tx: TransactionEntity, val amountCents: Long)
+
+/** What was spent in a year in one annual category. All [netExpenseCents] add up to the pool's annual expenses. */
+data class AnnualExpenseCategory(
+    val categoryId: Long,
+    val hasAnnualBudget: Boolean,
+    val netExpenseCents: Long,
+    /** Newest first. */
+    val bookings: List<AnnualExpenseBooking>
 )
 
 data class MonthlyTrendPoint(
