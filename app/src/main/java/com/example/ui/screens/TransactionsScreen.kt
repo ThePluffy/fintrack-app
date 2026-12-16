@@ -191,10 +191,9 @@ fun TransactionsScreen(
         }
     }
 
-    val unreviewedCount = remember(state.transactionsForMonth, state.selectedYearMonth) {
+    val unreviewedCount = remember(state.transactionsForMonth) {
         state.transactionsForMonth.count {
-            isShownInTransactionList(it) && !isCarriedOverFixedBooking(it, state.selectedYearMonth) &&
-                it.categoryId == null && it.type != TransactionType.TRANSFER
+            isShownInTransactionList(it) && it.categoryId == null && it.type != TransactionType.TRANSFER
         }
     }
 
@@ -202,15 +201,13 @@ fun TransactionsScreen(
     val coverageKeys = remember(state.allTransactions) {
         FixedItemCalculations.realFixedCoverageKeys(state.allTransactions)
     }
-    val sourceTransactions = remember(isSearching, searchAllMonths, state.allTransactions, state.transactionsForMonth, state.selectedYearMonth, coverageKeys) {
+    val sourceTransactions = remember(isSearching, searchAllMonths, state.allTransactions, state.transactionsForMonth, coverageKeys) {
         if (isSearching && searchAllMonths) {
             state.allTransactions.filter {
                 isShownInTransactionList(it) && !FixedItemCalculations.isSupersededAutoPlaceholder(it, coverageKeys)
             }
         } else {
-            state.transactionsForMonth.filter {
-                isShownInTransactionList(it) && !isCarriedOverFixedBooking(it, state.selectedYearMonth)
-            }
+            state.transactionsForMonth.filter(::isShownInTransactionList)
         }
     }
 
@@ -248,7 +245,7 @@ fun TransactionsScreen(
                 tx.rawPurpose.lowercase().contains(q) ||
                 (catMap[tx.categoryId]?.name?.lowercase()?.contains(q) == true) ||
                 (queryCents != null && (tx.amountCents == queryCents || shownAmt == queryCents)) ||
-                CurrencyUtils.centsToEditText(shownAmt).startsWith(q) ||
+                (shownAmt > 0L && CurrencyUtils.centsToEditText(shownAmt).startsWith(q)) ||
                 CurrencyUtils.centsToEditText(tx.amountCents).startsWith(q)
             val matchesCategory = selectedCategoryIds.isEmpty() ||
                 (tx.categoryId in selectedCategoryIds && tx.type != TransactionType.TRANSFER)
@@ -411,7 +408,7 @@ fun TransactionsScreen(
             transferAccountName = tx.transferAccountId?.let { accMap[it]?.account?.name },
             viewedFromReceivingAccount = viewedFromReceivingAccount,
             linkedFixedTitle = linkedFixedTitle,
-            spreadLabel = spreadLabel(tx, fixedById),
+            spread = spreadDisplay(tx, state.selectedYearMonth, fixedById),
             linkedExpense = linkedExpense,
             refundedTotalCents = refundedTotalCents,
             refundShare = refundShares[tx.id],

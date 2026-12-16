@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,6 +52,9 @@ import com.example.ui.components.FinanceCard
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.MoneyAmountStyle
 
+/** Opacity of a row whose booking doesn't count in the selected month. */
+private const val GREYED_OUT_ALPHA = 0.6f
+
 @Composable
 internal fun TransactionRowCard(
     tx: TransactionEntity,
@@ -65,8 +69,8 @@ internal fun TransactionRowCard(
     transferAccountName: String?,
     viewedFromReceivingAccount: Boolean = false,
     linkedFixedTitle: String?,
-    /** Set when only a monthly share of the booking is shown ("Aufs Jahr umgelegt: …") */
-    spreadLabel: String? = null,
+    /** Set for bookings spread over several months (monthly share, or greyed out in a payment month that doesn't count) */
+    spread: SpreadDisplay? = null,
     linkedExpense: TransactionEntity?,
     refundedTotalCents: Long,
     refundShare: BookingImpactCalculations.RefundShare? = null,
@@ -88,6 +92,7 @@ internal fun TransactionRowCard(
     val isRefund = tx.type == TransactionType.REFUND
     val isIncome = tx.type == TransactionType.INCOME
     val isTransfer = tx.type == TransactionType.TRANSFER
+    val isGreyedOut = spread?.isGreyedOut == true
 
     FinanceCard(
         onClick = onEdit,
@@ -96,7 +101,9 @@ internal fun TransactionRowCard(
         modifier = Modifier.testTag("tx_row_${tx.id}")
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (isGreyedOut) GREYED_OUT_ALPHA else 1f),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box {
@@ -230,12 +237,19 @@ internal fun TransactionRowCard(
                         color = ext.positive
                     )
                 }
-                if (spreadLabel != null) {
+                if (spread?.label != null) {
                     Text(
-                        text = spreadLabel,
+                        text = spread.label,
                         style = MaterialTheme.typography.labelSmall,
-                        color = ext.accentText,
+                        color = if (isGreyedOut) MaterialTheme.colorScheme.onSurfaceVariant else ext.accentText,
                         modifier = Modifier.testTag("tx_spread_label_${tx.id}")
+                    )
+                }
+                if (spread?.bookedNote != null) {
+                    Text(
+                        text = spread.bookedNote,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
@@ -342,12 +356,15 @@ internal fun TransactionRowCard(
             }
 
             Column(horizontalAlignment = Alignment.End) {
+                // Counts 0 in this month, but the row still tells what was paid
+                val shownCents = if (isGreyedOut) tx.amountCents else displayAmountCents
                 val displayAmount = when {
                     isIncome || isRefund || tx.isTransferCounterpart || viewedFromReceivingAccount ->
-                        CurrencyUtils.formatEuro(displayAmountCents, showPlus = true)
-                    else -> "-${CurrencyUtils.formatEuro(displayAmountCents)}"
+                        CurrencyUtils.formatEuro(shownCents, showPlus = true)
+                    else -> "-${CurrencyUtils.formatEuro(shownCents)}"
                 }
                 val amountColor = when {
+                    isGreyedOut -> MaterialTheme.colorScheme.onSurfaceVariant
                     isIncome || isRefund -> ext.positive
                     isTransfer -> MaterialTheme.colorScheme.onSurfaceVariant
                     else -> MaterialTheme.colorScheme.onSurface
@@ -358,9 +375,16 @@ internal fun TransactionRowCard(
                     color = amountColor,
                     fontWeight = FontWeight.SemiBold
                 )
-                if (spreadLabel != null) {
+                if (spread?.isMonthlyShare == true) {
                     Text(
                         text = "pro Monat",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (spread?.totalNote != null) {
+                    Text(
+                        text = spread.totalNote,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

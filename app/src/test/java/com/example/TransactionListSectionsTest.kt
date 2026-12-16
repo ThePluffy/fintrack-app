@@ -3,15 +3,21 @@ package com.example
 import com.example.data.model.BillingInterval
 import com.example.data.model.BudgetPeriod
 import com.example.data.model.CategoryEntity
+import com.example.data.model.ExpenseAllocationMode
+import com.example.data.model.FixedItemEntity
 import com.example.data.model.IncomeAllocationScope
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.model.autoFixedPurpose
+import com.example.ui.screens.SpreadDisplay
+import com.example.ui.screens.TxSortMode
+import com.example.ui.screens.displayedMonthlyAmountCents
 import com.example.ui.screens.isAnnualBooking
-import com.example.ui.screens.isCarriedOverFixedBooking
 import com.example.ui.screens.isShownInTransactionList
 import com.example.ui.screens.latestBookingOfFixedItem
 import com.example.ui.screens.partitionTransactionSections
+import com.example.ui.screens.sortTransactions
+import com.example.ui.screens.spreadDisplay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -75,16 +81,111 @@ class TransactionListSectionsTest {
         assertEquals(listOf(1L, 3L, 4L, 5L), withTransfers.regular.map { it.id })
     }
 
+    private val tuition = FixedItemEntity(id = 7L, title = "Kursgebühr", amountCents = 36_700L, interval = BillingInterval.SEMI_ANNUAL)
+    private val fixedById = mapOf(tuition.id to tuition)
+
+    /** Half-yearly payment of 367,00 € that counts for six months from [start]. */
+    private fun halfYearly(id: Long, paidIn: String, day: Int, start: String, type: String = TransactionType.EXPENSE) =
+        tx(id, yearMonth = paidIn, day = day, type = type, fixedItemId = tuition.id.takeIf { type == TransactionType.EXPENSE }).copy(
+            amountCents = 36_700L,
+            allocationMode = ExpenseAllocationMode.CUSTOM_RANGE,
+            spreadStartYearMonth = start,
+            spreadMonthsCount = 6
+        )
+
+    private fun display(tx: TransactionEntity, yearMonth: String): SpreadDisplay? =
+        spreadDisplay(tx, yearMonth, fixedById)?.let { it.copy(label = it.label?.plainSpaces(), totalNote = it.totalNote?.plainSpaces()) }
+
+    private fun String.plainSpaces() = replace('\u00a0', ' ')
+
     @Test
-    fun `real Fixposten bookings of other months are not listed in the month, placeholders and own bookings are`() {
-        val spreadFromSeptember = tx(1, yearMonth = "2026-09", fixedItemId = 7L)
-        val ownMonth = tx(2, yearMonth = "2026-12", fixedItemId = 7L)
-        val placeholder = tx(3, yearMonth = "2026-12", fixedItemId = 8L, auto = true)
-        val spreadWithoutFixposten = tx(4, yearMonth = "2026-09")
-        assertTrue(isCarriedOverFixedBooking(spreadFromSeptember, "2026-12"))
-        assertFalse(isCarriedOverFixedBooking(ownMonth, "2026-12"))
-        assertFalse(isCarriedOverFixedBooking(placeholder, "2026-12"))
-        assertFalse(isCarriedOverFixedBooking(spreadWithoutFixposten, "2026-12"))
+    fun `payment booked in June that counts Sep to Feb shows its share in December and is grey in June`() {
+        val paidInJune = halfYearly(1, paidIn = "2026-06", day = 24, start = "2026-09")
+        assertTrue(isShownInTransactionList(paidInJune))
+
+        assertEquals(6_117L, displayedMonthlyAmountCents(paidInJune, "2026-12", fixedById))
+        assertEquals(
+            SpreadDisplay(
+                label = "Auf 6 Monate verteilt · Sep 2026 – Feb 2027",
+                isMonthlyShare = true,
+                totalNote = "367,00 € gesamt",
+                bookedNote = "Gebucht am 24.06.2026"
+            ),
+            display(paidInJune, "2026-12")
+        )
+
+        assertEquals(0L, displayedMonthlyAmountCents(paidInJune, "2026-06", fixedById))
+        assertEquals(SpreadDisplay(label = "Zählt ab September 2026 · 6 Monate", isGreyedOut = true), display(paidInJune, "2026-06"))
+    }
+
+    @Test
+    fun `payment booked in December that counts from March is grey in December and shows its share in March`() {
+        val paidInDecember = halfYearly(1, paidIn = "2026-12", day = 10, start = "2027-03")
+        assertEquals(0L, displayedMonthlyAmountCents(paidInDecember, "2026-12", fixedById))
+        assertEquals(SpreadDisplay(label = "Zählt ab März 2027 · 6 Monate", isGreyedOut = true), display(paidInDecember, "2026-12"))
+
+        assertEquals(6_117L, displayedMonthlyAmountCents(paidInDecember, "2027-03", fixedById))
+        val inMarch = display(paidInDecember, "2027-03")!!
+        assertTrue(inMarch.isMonthlyShare)
+        assertFalse(inMarch.isGreyedOut)
+        assertEquals("Gebucht am 10.12.2026", inMarch.bookedNote)
+
+        // Counts 0 in the amount sort, although the row tells the real amount
+        val groceries = tx(2, yearMonth = "2026-12")
+        assertEquals(
+            listOf(2L, 1L),
+            sortTransactions(listOf(paidInDecember, groceries), TxSortMode.AMOUNT_DESC, "2026-12", fixedById).map { it.id }
+        )
+    }
+
+    @Test
+    fun `back payment of an income is shown like a spread expense`() {
+        val backPayment = halfYearly(1, paidIn = "2026-12", day = 10, start = "2026-06", type = TransactionType.INCOME)
+        assertEquals(0L, displayedMonthlyAmountCents(backPayment, "2026-12", fixedById))
+        assertEquals(SpreadDisplay(label = "Zählt ab Juni 2026 · 6 Monate", isGreyedOut = true), display(backPayment, "2026-12"))
+
+        assertEquals(6_116L, displayedMonthlyAmountCents(backPayment, "2026-11", fixedById))
+        assertEquals(
+            SpreadDisplay(
+                label = "Nachzahlung auf 6 Monate verteilt · Jun 2026 – Nov 2026",
+                isMonthlyShare = true,
+                totalNote = "367,00 € gesamt",
+                bookedNote = "Gebucht am 10.12.2026"
+            ),
+            display(backPayment, "2026-11")
+        )
+    }
+
+    @Test
+    fun `spread booking without any share in the selected month keeps the plain label in the search over all months`() {
+        val paidInJune = halfYearly(1, paidIn = "2026-06", day = 24, start = "2026-09")
+        assertEquals(
+            SpreadDisplay(label = "Auf 6 Monate verteilt: 367,00 € gesamt · Sep 2026 – Feb 2027", isMonthlyShare = true),
+            display(paidInJune, "2026-04")
+        )
+        assertEquals(6_117L, displayedMonthlyAmountCents(paidInJune, "2026-04", fixedById))
+    }
+
+    @Test
+    fun `payment month that counts has no booking note, an unspread booking and a refund have no spread display`() {
+        val ownMonth = halfYearly(1, paidIn = "2026-12", day = 10, start = "2026-12")
+        val inDecember = display(ownMonth, "2026-12")!!
+        assertEquals("367,00 € gesamt", inDecember.totalNote)
+        assertNull(inDecember.bookedNote)
+        assertFalse(inDecember.isGreyedOut)
+
+        assertNull(display(tx(2, yearMonth = "2026-12"), "2026-12"))
+        assertNull(display(ownMonth.copy(type = TransactionType.REFUND, spreadStartYearMonth = "2027-03"), "2026-12"))
+    }
+
+    @Test
+    fun `payment moved to a single other month shows its full amount there and is grey in the payment month`() {
+        val moved = tx(1, yearMonth = "2026-12", day = 30).copy(
+            allocationMode = ExpenseAllocationMode.CUSTOM_RANGE, spreadStartYearMonth = "2027-01", spreadMonthsCount = 1
+        )
+        assertEquals(SpreadDisplay(label = "Zählt im Januar 2027", isGreyedOut = true), display(moved, "2026-12"))
+        assertEquals(1_000L, displayedMonthlyAmountCents(moved, "2027-01", fixedById))
+        assertEquals(SpreadDisplay(bookedNote = "Gebucht am 30.12.2026"), display(moved, "2027-01"))
     }
 
     @Test
