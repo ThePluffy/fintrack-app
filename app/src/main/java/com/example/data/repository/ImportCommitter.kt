@@ -95,6 +95,7 @@ class ImportCommitter(private val repository: FinanceRepository) {
         listOfNotNull(
             reconcilePrebookedLiveTransfers(),
             markCertainOwnTransfers(),
+            markOneSidedTransfers(),
             markPayPalBankMovements(),
             markCertainPayPalTransfers(),
             offsetCashDeposits()
@@ -160,6 +161,22 @@ class ImportCommitter(private val repository: FinanceRepository) {
         repository.insertTransactions(pairs.flatMap { OwnTransferMatcher.toTransfers(it) })
         return UndoStep(if (pairs.size == 1) "1 Umbuchung zwischen deinen Konten erkannt" else "${pairs.size} Umbuchungen zwischen deinen Konten erkannt") {
             repository.insertTransactions(pairs.flatMap { listOf(it.outgoing, it.incoming) }.map { it.copy(isTransferReviewed = true) })
+        }
+    }
+
+    /** Own transfers of which only one account delivered its booking: the other account changes too (undoable). */
+    private suspend fun markOneSidedTransfers(): UndoStep? {
+        val transfers = OwnTransferMatcher.findOneSidedTransfers(repository.getAccountsOnce(), repository.getAllTransactionsOnce())
+        if (transfers.isEmpty()) return null
+        val addedIds = repository.atomically {
+            repository.insertTransactions(transfers.map { it.updated })
+            repository.insertTransactions(transfers.mapNotNull { it.addedSending })
+        }
+        return UndoStep(if (transfers.size == 1) "1 Umbuchung zwischen deinen Konten erkannt" else "${transfers.size} Umbuchungen zwischen deinen Konten erkannt") {
+            repository.atomically {
+                addedIds.forEach { repository.deleteTransactionById(it) }
+                repository.insertTransactions(transfers.map { it.original.copy(isTransferReviewed = true) })
+            }
         }
     }
 

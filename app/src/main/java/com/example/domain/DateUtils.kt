@@ -142,6 +142,12 @@ object DateUtils {
         return String.format(Locale.GERMANY, "%02d.%02d.%04d", d, m, y)
     }
 
+    /** Last moment of the day [dateKey] (yyyyMMdd) in Berlin. */
+    fun endOfDayMillis(dateKey: Int): Long = berlinCalendar().apply {
+        clear()
+        set(dateKey / 10_000, dateKey / 100 % 100 - 1, dateKey % 100, 23, 59, 59)
+    }.timeInMillis
+
     fun daysBetweenDateKeys(dateKeyA: Int, dateKeyB: Int): Int {
         fun toUtcMiddayMillis(dk: Int): Long {
             val y = dk / 10000

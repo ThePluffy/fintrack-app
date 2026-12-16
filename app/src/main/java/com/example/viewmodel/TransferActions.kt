@@ -35,9 +35,16 @@ class TransferActions(private val core: ViewModelCore) {
         }
     }
 
-    /** Turns the other side of [tx] back into a normal booking and returns its previous state for undo. */
+    /**
+     * Turns the other side of [tx] back into a normal booking and returns its previous state for undo. A side the app
+     * only added because the statement was missing disappears with the booking it was added for.
+     */
     suspend fun releaseTransferPartner(tx: TransactionEntity): TransactionEntity? {
         val transactions = repository.getAllTransactionsOnce()
+        OwnTransferMatcher.partnerOf(tx, transactions)?.takeIf { OwnTransferMatcher.isAddedSide(it) }?.let { added ->
+            repository.deleteTransactionById(added.id)
+            return added
+        }
         val released = OwnTransferMatcher.releasedPartner(tx, transactions) ?: return null
         repository.upsertTransaction(released)
         return transactions.firstOrNull { it.id == released.id }

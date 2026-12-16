@@ -5,7 +5,6 @@ import com.example.data.model.BalanceAnchorSource
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.model.isProratedFixedShare
-import com.example.data.model.isTransferCounterpart
 
 /**
  * Live account balances: which bookings move money, transfers between own accounts, and real balances anchored
@@ -64,28 +63,6 @@ object AccountBalanceCalculations {
     }
 
     /**
-     * The stored receiving side ([isTransferCounterpart]) of each sending transfer in [relevant], paired like
-     * [OwnTransferMatcher.partnerOf] so that balances and editing use the same pair; each one is used once.
-     * Whether the receiving account already contained the money depends on when *that* account learned of it
-     * (e.g. its CSV was imported before the sender's), not on when the sending booking was stored.
-     */
-    private fun receivingRowsOf(relevant: List<TransactionEntity>): Map<TransactionEntity, TransactionEntity> {
-        val open = relevant.filter { it.isTransferCounterpart }
-            .sortedWith(compareBy<TransactionEntity> { it.dateKey }.thenBy { it.id })
-            .toMutableList()
-        val result = java.util.IdentityHashMap<TransactionEntity, TransactionEntity>()
-        if (open.isEmpty()) return result
-        relevant.filter { it.type == TransactionType.TRANSFER && it.transferAccountId != null }
-            .sortedWith(compareBy<TransactionEntity> { it.dateKey }.thenBy { it.id })
-            .forEach { tx ->
-                val partner = OwnTransferMatcher.partnerOf(tx, open) ?: return@forEach
-                result[tx] = partner
-                open.removeAt(open.indexOfFirst { it === partner })
-            }
-        return result
-    }
-
-    /**
      * Computes the net balance delta (in cents) of all balance-relevant bookings per account up to [todayKey].
      * Auto-generated Fixposten placeholders that are already covered by a real booking are ignored
      * (otherwise e.g. an annual insurance would be deducted once in full AND monthly as placeholder), and so are
@@ -107,7 +84,9 @@ object AccountBalanceCalculations {
             deltas[accountId] = (deltas[accountId] ?: 0L) + cents
         }
         val relevant = balanceRelevantTransactions(transactions, todayKey)
-        val receivingRows = receivingRowsOf(relevant)
+        // Whether the receiving account already contained the money depends on when *that* account learned of it
+        // (e.g. its CSV was imported before the sender's), not on when the sending booking was stored.
+        val receivingRows = OwnTransferMatcher.receivingRowsOf(relevant)
         for (tx in relevant) {
             when (tx.type) {
                 TransactionType.INCOME, TransactionType.REFUND -> if (counts(tx, tx.accountId, false)) add(tx.accountId, tx.amountCents)
@@ -152,7 +131,7 @@ object AccountBalanceCalculations {
         var count = 0
         var sum = 0L
         val relevant = balanceRelevantTransactions(transactions, todayKey)
-        val receivingRows = receivingRowsOf(relevant)
+        val receivingRows = OwnTransferMatcher.receivingRowsOf(relevant)
         for (tx in relevant) {
             val cents = when {
                 tx.accountId == accountId && tx.type in setOf(TransactionType.INCOME, TransactionType.REFUND) -> tx.amountCents
