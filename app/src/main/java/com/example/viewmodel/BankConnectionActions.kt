@@ -127,6 +127,7 @@ class BankConnectionActions(
             summary.undoSteps.forEach { core.pushUndo(it.label, it.revert) }
             if (summary.importedCount > 0) {
                 transferActions.markCertainTransfers()
+                core.applyPayPalPurposes()
                 summary.months.sorted().forEach { core.checkAndNotifyBudgets(it) }
             }
             when {

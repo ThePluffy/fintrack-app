@@ -4,18 +4,22 @@ package com.example.bank
  * A banking app whose push notifications can be booked live (see [BankNotificationParser]).
  *
  * Only the main banking apps are listed. TAN/approval apps (pushTAN, photoTAN, SecureGo …) are deliberately
- * absent – their notifications are confirmations, never bookings. Wallet apps (Google Wallet, Curve) and PayPal
- * are absent too, because their payments also show up in the funding bank and would be counted twice.
+ * absent – their notifications are confirmations, never bookings. Wallet apps (Google Wallet, Curve) are absent too,
+ * because their payments also show up in the funding bank and would be counted twice. For the same reason PayPal is
+ * listed with [purposeOnly]: its notifications only complete bookings, see [PayPalNotificationPurposes].
  */
 data class LiveCaptureBank(
     val id: String,
     val displayName: String,
-    val packageNames: List<String>
+    val packageNames: List<String>,
+    /** Notifications never create a booking, they only add the purpose to bookings of the chosen account. */
+    val purposeOnly: Boolean = false
 )
 
 object LiveCaptureBanks {
 
     const val TRADE_REPUBLIC_ID = "traderepublic"
+    const val PAYPAL_ID = "paypal"
 
     // Package ids checked against Google Play (December 2026).
     val ALL: List<LiveCaptureBank> = listOf(
@@ -51,7 +55,8 @@ object LiveCaptureBanks {
         LiveCaptureBank("scalable", "Scalable Capital", listOf("capital.scalable.droid")),
         LiveCaptureBank("barclays", "Barclays Kreditkarte", listOf("com.barclaycard.germany")),
         LiveCaptureBank("amex", "American Express", listOf("com.americanexpress.android.acctsvcs.de")),
-        LiveCaptureBank("advanzia", "Advanzia (Gebührenfrei Mastercard)", listOf("com.advanzia.mobile"))
+        LiveCaptureBank("advanzia", "Advanzia (Gebührenfrei Mastercard)", listOf("com.advanzia.mobile")),
+        LiveCaptureBank(PAYPAL_ID, "PayPal", listOf("com.paypal.android.p2pmobile"), purposeOnly = true)
     )
 
     private val byPackage: Map<String, LiveCaptureBank> =
@@ -66,8 +71,11 @@ object LiveCaptureBanks {
 
     fun byId(id: String?): LiveCaptureBank? = id?.let { byId[it] }
 
-    /** Lower-case bank names; a notification titled just "N26" or "Sparkasse" carries no merchant. */
-    val lowerCaseNames: Set<String> = ALL.flatMap { bank ->
+    /**
+     * Lower-case bank names; a notification titled just "N26" or "Sparkasse" carries no merchant. PayPal is one:
+     * a bank's card payment to "PayPal" has to keep that name.
+     */
+    val lowerCaseNames: Set<String> = ALL.filterNot { it.purposeOnly }.flatMap { bank ->
         listOf(bank.displayName.lowercase()) + bank.displayName.split(" / ", " (").map { it.trim(' ', ')').lowercase() }
     }.filter { it.length >= 2 }.toSet()
 }

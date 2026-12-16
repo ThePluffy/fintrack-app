@@ -48,6 +48,7 @@
         <package android:name="com.barclaycard.germany" />
         <package android:name="com.americanexpress.android.acctsvcs.de" />
         <package android:name="com.advanzia.mobile" />
+        <package android:name="com.paypal.android.p2pmobile" />
     </queries>
 
     <application

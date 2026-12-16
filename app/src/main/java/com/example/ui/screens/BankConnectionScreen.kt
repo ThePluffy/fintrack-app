@@ -219,7 +219,8 @@ private fun LiveCaptureCard(
     }
     val visibleBanks = if (showAllBanks || relevantBanks.isEmpty()) LiveCaptureBanks.ALL else relevantBanks
     val active = hasNotificationAccess && settings.liveCaptureEnabled
-    val activeBankCount = targetByBank.values.count { it != null }
+    val activeBankCount = LiveCaptureBanks.ALL.count { !it.purposeOnly && targetByBank[it.id] != null }
+    val isPurposeSourceActive = LiveCaptureBanks.ALL.any { it.purposeOnly && targetByBank[it.id] != null }
 
     FinanceCard(modifier = Modifier.testTag("tr_live_sync_card")) {
         Row(
@@ -233,11 +234,12 @@ private fun LiveCaptureCard(
                     text = when {
                         !hasNotificationAccess -> "Benachrichtigungszugriff noch nicht erteilt"
                         !settings.liveCaptureEnabled -> "Pausiert · Schalter aktivieren für Live-Buchungen"
+                        activeBankCount == 0 && isPurposeSourceActive -> "Aktiv · PayPal ergänzt nur Verwendungszwecke"
                         activeBankCount == 0 -> "Aktiv · wähle unten für mindestens eine Bank ein Konto"
                         else -> "Aktiv · Zahlungen & Überweisungen von $activeBankCount Bank(en) werden sofort lokal erfasst"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (active && activeBankCount > 0) ext.positive else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (active && (activeBankCount > 0 || isPurposeSourceActive)) ext.positive else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Switch(
@@ -301,8 +303,17 @@ private fun LiveCaptureCard(
                     )
                 }
                 if (expanded) {
+                    if (bank.purposeOnly) {
+                        Text(
+                            "Wähle dein PayPal-Konto. Die Mitteilungen der PayPal-App werden nicht gebucht, damit nichts doppelt zählt. " +
+                                "Sie ergänzen nur den Verwendungszweck, sobald dieselbe Zahlung per Bankabruf oder CSV kommt.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
                     ChoiceDropdown(
-                        label = "Zielkonto",
+                        label = if (bank.purposeOnly) "PayPal-Konto" else "Zielkonto",
                         placeholder = "Konto wählen",
                         options = buildList<DropdownOption<Long?>> {
                             // Trade Republic has no "Aus": it always falls back to an account named "Trade Republic"

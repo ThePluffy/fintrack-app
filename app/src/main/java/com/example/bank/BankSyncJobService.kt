@@ -36,6 +36,7 @@ class BankSyncJobService : JobService() {
                     // Before the alerts: a transfer between own accounts uses up no budget
                     committer.markCertainTransfers()
                     val preferences = UserPreferencesRepository(applicationContext)
+                    PayPalNotificationPurposes(repository, preferences).apply()
                     summary.months.sorted().forEach { BudgetAlerts.checkAndNotify(applicationContext, repository, preferences, it) }
                     FinanzKompassWidgetProvider.updateAllWidgets(applicationContext)
                 }

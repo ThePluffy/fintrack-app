@@ -38,7 +38,8 @@ import kotlin.math.abs
 
 /**
  * Listens locally on the device for payment and yield notifications of the banking apps in [LiveCaptureBanks]
- * and books them in real time onto the local account chosen for that bank.
+ * and books them in real time onto the local account chosen for that bank. Notifications of PayPal only add the
+ * purpose to bookings ([PayPalNotificationPurposes]).
  *
  * The class keeps its historic name on purpose: Android ties the granted notification access to this component
  * name, so renaming it would silently revoke the access on every installed device.
@@ -186,6 +187,19 @@ class TradeRepublicNotificationService : NotificationListenerService() {
             val allAccounts = repository.getAccountsOnce()
             if (allAccounts.isEmpty()) return@withLock 0
             val targetAccount = resolveTargetAccount(bank, settings, allAccounts) ?: return@withLock 0
+
+            if (bank.purposeOnly) {
+                PayPalNotificationPurposes(repository, preferences).receive(
+                    PayPalNotification(
+                        identity = identityHash(notificationIdentity ?: "$title|$text|$postTimeMillis"),
+                        title = title.orEmpty(),
+                        text = text.orEmpty(),
+                        subText = subText.orEmpty(),
+                        postTimeMillis = postTimeMillis
+                    )
+                )
+                return@withLock 0 // nothing booked
+            }
 
             // Own top-ups/payouts against a reference Girokonto exist only for the broker-like Trade Republic account
             val isTradeRepublic = bank.id == LiveCaptureBanks.TRADE_REPUBLIC_ID

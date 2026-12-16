@@ -401,6 +401,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
                 startupStep("Händlernamen") { refreshStoredMerchantNames() }
                 startupStep("Live-Duplikate") { mergeStoredLiveCaptureDuplicates() }
                 startupStep("Umbuchungen") { transferActions.markCertainTransfers() }
+                startupStep("PayPal") { core.applyPayPalPurposes() }
                 startupStep("Erinnerungen") {
                     val settings = preferences.getSettingsOnce()
                     NotificationHelper.ensureChannels(getApplication())

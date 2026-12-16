@@ -4,6 +4,7 @@ import android.app.Application
 import com.example.ai.FinanceAiService
 import com.example.bank.BankStore
 import com.example.bank.BankSyncManager
+import com.example.bank.PayPalNotificationPurposes
 import com.example.bank.PsuHeaders
 import com.example.data.db.AppDatabase
 import com.example.data.prefs.UserPreferencesRepository
@@ -101,6 +102,19 @@ class ViewModelCore(
         }
         val msg = if (result.isSuccess) "Rückgängig gemacht: ${last.label}" else "Rückgängig fehlgeschlagen: ${last.label}"
         snackbarEvents.tryEmit(SnackbarEvent(msg, canUndo = false))
+    }
+
+    // --- PayPal ---
+
+    /** Adds the notes of PayPal notifications to bookings just imported. A failure never fails the import. */
+    suspend fun applyPayPalPurposes() {
+        try {
+            PayPalNotificationPurposes(repository, preferences).apply()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppErrorLogger.logError("PayPal", "Verwendungszwecke konnten nicht ergänzt werden (${e.javaClass.simpleName})", e)
+        }
     }
 
     // --- Budget Threshold Notifications ---

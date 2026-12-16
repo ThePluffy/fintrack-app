@@ -39,7 +39,10 @@ class BalanceTakeoverActions(
                 try {
                     val summary = bankSync.sync(SyncTrigger.MANUAL)
                     summary.undoSteps.forEach { core.pushUndo(it.label, it.revert) }
-                    if (summary.importedCount > 0) transferActions.markCertainTransfers()
+                    if (summary.importedCount > 0) {
+                        transferActions.markCertainTransfers()
+                        core.applyPayPalPurposes()
+                    }
                     notice = summary.errors.distinct().joinToString("\n")
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e

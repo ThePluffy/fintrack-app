@@ -569,6 +569,7 @@ class CsvImportActions(
                     }
                 }
                 transferActions.markCertainTransfers()
+                core.applyPayPalPurposes()
                 result.latestYearMonth?.let { latestYm ->
                     // Never silently pull the user back into a finished past month when importing older history.
                     if (latestYm >= core.selectedYearMonth.value) {

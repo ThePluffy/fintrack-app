@@ -67,7 +67,9 @@ Unter **Einstellungen → Bankverbindung & Live-Übertragung** kann FinTrack die
 3. Gebucht werden Kartenzahlungen, Überweisungen, Zahlungseingänge, Erstattungen, Bargeldabhebungen, Zinsen und Dividenden; abgelehnte oder vorgemerkte Zahlungen, TAN- und Sicherheitsmeldungen, Kontostandsmeldungen, Wertpapierkäufe und Sparpläne werden ignoriert.
 4. Bei **Trade Republic** werden eigene Ein- und Auszahlungen sofort als Umbuchung zum (optional wählbaren) **Referenz-Girokonto** gebucht.
 
-Kommt dieselbe Buchung später per CSV-Import oder Bankabruf, erkennt FinTrack sie (Bankdatum 1 Tag vor bis 4 Tage nach der Benachrichtigung) und führt beide zusammen. TAN-Apps, Wallets und PayPal sind bewusst nicht dabei.
+Kommt dieselbe Buchung später per CSV-Import oder Bankabruf, erkennt FinTrack sie (Bankdatum 1 Tag vor bis 4 Tage nach der Benachrichtigung) und führt beide zusammen. TAN-Apps und Wallets sind bewusst nicht dabei.
+
+**PayPal:** Der Bankabruf liefert zu PayPal-Zahlungen oft nur den Namen. Wählst du in der Liste bei **PayPal** dein PayPal-Konto, ergänzt FinTrack den Verwendungszweck aus den Benachrichtigungen der PayPal-App, sobald dieselbe Zahlung (Betrag, Richtung, Name, Datum) per Bankabruf oder CSV kommt. Aus der Benachrichtigung selbst wird nichts gebucht, damit nichts doppelt zählt.
 
 ### 5. Optionale KI-Funktionen kostenlos aktivieren
 Damit für niemanden laufende Serverkosten entstehen, nutzt FinTrack das **Bring-Your-Own-Key-Prinzip**:

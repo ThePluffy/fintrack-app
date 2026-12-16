@@ -116,7 +116,8 @@ private val helpSections = listOf(
             "Gebucht werden Kartenzahlungen, Überweisungen, Zahlungseingänge, Erstattungen, Bargeldabhebungen, Zinsen und Dividenden. Ignoriert werden u. a. abgelehnte und vorgemerkte Zahlungen, TAN- und Sicherheitsmeldungen, reine Kontostandsmeldungen, Wertpapierkäufe und Sparpläne.",
             "Trade Republic: Eigene Ein- und Auszahlungen werden sofort als Umbuchung zum Referenz-Girokonto gebucht (wählbar, sonst automatisch).",
             "Kommt dieselbe Buchung später per CSV oder Bankabruf, erkennt FinTrack sie (Bankdatum 1 Tag vor bis 4 Tage nach der Benachrichtigung) und führt beide zusammen.",
-            "TAN-Apps, Wallets und PayPal sind bewusst nicht dabei, damit nichts doppelt gezählt wird."
+            "PayPal: Wählst du in der Liste dein PayPal-Konto, ergänzt FinTrack den Verwendungszweck aus den Benachrichtigungen der PayPal-App, sobald dieselbe Zahlung per Bankabruf oder CSV kommt. Gebucht wird daraus nichts, damit nichts doppelt zählt.",
+            "TAN-Apps und Wallets sind bewusst nicht dabei."
         )
     ),
     HelpSection(

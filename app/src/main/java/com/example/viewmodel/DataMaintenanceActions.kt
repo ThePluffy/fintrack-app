@@ -174,6 +174,7 @@ class DataMaintenanceActions(
         val bankSnapshot = bankStore.load()
         val previousBudgetKeys = preferences.getNotifiedBudgetKeys()
         val previousSettings = preferences.getSettingsOnce()
+        val previousPayPalNotifications = preferences.getPayPalNotifications()
         repository.clearAllAndReseed()
         bankStatus.resetImports(keepAssignments = false)
         preferences.clearNotifiedBudgetKeys()
@@ -182,6 +183,7 @@ class DataMaintenanceActions(
         preferences.setTradeRepublicAccountId(null)
         preferences.setTradeRepublicReferenceAccountId(null)
         preferences.setLiveCaptureBankAccounts(emptyMap())
+        preferences.setPayPalNotifications("")
         core.selectedYearMonth.value = DateUtils.currentYearMonth()
         core.pushUndo("Alle Daten zurückgesetzt") {
             settingsActions.restoreFullSnapshot(snapshot)
@@ -191,6 +193,7 @@ class DataMaintenanceActions(
             preferences.setTradeRepublicAccountId(previousSettings.tradeRepublicAccountId)
             preferences.setTradeRepublicReferenceAccountId(previousSettings.tradeRepublicReferenceAccountId)
             preferences.setLiveCaptureBankAccounts(previousSettings.liveCaptureBankAccounts)
+            preferences.setPayPalNotifications(previousPayPalNotifications)
         }
     }
 

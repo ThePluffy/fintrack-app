@@ -60,7 +60,7 @@ object BankNotificationParser {
     )
 
     /** "-12,50 €", "€24.99", "12,50 EUR", "EUR -12,50", "−8,00 €" (typographic minus). */
-    private val euroAmountRegex = Regex(
+    internal val euroAmountRegex = Regex(
         """([+\-−]?\s*(?:(?:€|\bEUR)\s*[+\-−]?\s*\d(?:[\d.,]*\d)?|\d[\d.,]*\s*(?:€|EUR\b)))""",
         RegexOption.IGNORE_CASE
     )

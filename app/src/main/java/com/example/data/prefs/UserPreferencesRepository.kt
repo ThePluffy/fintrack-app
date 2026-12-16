@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.bank.AndroidKeystoreBox
+import com.example.bank.LiveCaptureBanks
 import com.example.bank.SecretBox
 import com.example.system.AppErrorLogger
 import com.example.ui.theme.ThemeMode
@@ -100,6 +101,7 @@ class UserPreferencesRepository(
         val TR_IMPORTED_COUNT = intPreferencesKey("tr_imported_count")
         val TR_RECENT_NOTIFICATION_KEYS = stringPreferencesKey("tr_recent_notification_keys")
         val LIVE_CAPTURE_BANK_ACCOUNTS = stringPreferencesKey("live_capture_bank_accounts")
+        val PAYPAL_NOTIFICATIONS = stringPreferencesKey("paypal_notifications")
         val TX_SORT_MODE = stringPreferencesKey("tx_sort_mode")
         val TX_HIDE_ANNUAL = booleanPreferencesKey("tx_hide_annual")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
@@ -304,7 +306,16 @@ class UserPreferencesRepository(
             val current = decodeBankAccounts(prefs[Keys.LIVE_CAPTURE_BANK_ACCOUNTS])
             val updated = if (accountId == null || accountId <= 0L) current - bankId else current + (bankId to accountId)
             prefs[Keys.LIVE_CAPTURE_BANK_ACCOUNTS] = encodeBankAccounts(updated)
+            // Switched off: the texts kept for later bookings aren't needed any more
+            if (LiveCaptureBanks.PAYPAL_ID !in updated) prefs.remove(Keys.PAYPAL_NOTIFICATIONS)
         }
+    }
+
+    /** Recent payment notifications of the PayPal app, see [com.example.bank.PayPalNotificationPurposes]. */
+    suspend fun getPayPalNotifications(): String = context.dataStore.data.first()[Keys.PAYPAL_NOTIFICATIONS].orEmpty()
+
+    suspend fun setPayPalNotifications(encoded: String) {
+        context.dataStore.edit { it[Keys.PAYPAL_NOTIFICATIONS] = encoded }
     }
 
     suspend fun setLiveCaptureBankAccounts(accounts: Map<String, Long>) {
