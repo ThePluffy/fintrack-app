@@ -201,7 +201,13 @@ data class FixedItemEntity(
      * Months can't be expressed in days: 90 days before 30.06. is 01.04., three months are 31.03.
      */
     @ColumnInfo(defaultValue = "0")
-    val cancellationNoticeMonths: Int = 0
+    val cancellationNoticeMonths: Int = 0,
+    /**
+     * Services, prices and clauses read from the uploaded contract ("topic: content" lines). Kept apart from
+     * [tariffDetails]: clause wording must not count as an individual benefit of the user.
+     */
+    @ColumnInfo(defaultValue = "")
+    val contractExtract: String = ""
 ) {
     fun monthlyEquivalentCents(): Long = BillingInterval.monthlyEquivalent(amountCents, interval)
 }

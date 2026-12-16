@@ -24,6 +24,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,6 +59,10 @@ import com.example.ui.theme.LocalFinanceColors
 fun FixedItemEditDialog(
     existing: FixedItemEntity?,
     prefillFromContract: UploadedContractAnalysis? = null,
+    /** [existing] already contains the data of its contract document, which is not saved yet. */
+    isFilledFromDocument: Boolean = false,
+    /** Reads the contract document of this Fixposten, null when that isn't possible. */
+    onReadContract: (() -> Unit)? = null,
     initialType: String = existing?.type ?: FixedItemType.EXPENSE,
     categories: List<CategoryEntity>,
     accounts: List<AccountEntity>,
@@ -79,7 +84,8 @@ fun FixedItemEditDialog(
         startYearMonthInput: String,
         tariffDetails: String,
         switchDisadvantages: String,
-        isBestTariff: Boolean
+        isBestTariff: Boolean,
+        contractExtract: String
     ) -> Unit
 ) {
     val ext = LocalFinanceColors.current
@@ -115,11 +121,16 @@ fun FixedItemEditDialog(
         mutableStateOf(existing?.providerName ?: prefillFromContract?.providerName.orEmpty())
     }
     // Notice period in months ("3 Monate zum Laufzeitende") or in days; the same field holds the number
-    var noticeInMonths by remember(existing, prefillFromContract) { mutableStateOf((existing?.cancellationNoticeMonths ?: 0) > 0) }
+    var noticeInMonths by remember(existing, prefillFromContract) {
+        mutableStateOf((existing?.cancellationNoticeMonths ?: prefillFromContract?.cancellationNoticeMonths ?: 0) > 0)
+    }
     var noticeDaysText by remember(existing, prefillFromContract) {
         mutableStateOf(
             (existing?.cancellationNoticeMonths?.takeIf { it > 0 }
-                ?: existing?.cancellationNoticeDays ?: prefillFromContract?.cancellationNoticeDays ?: 30).toString()
+                ?: existing?.cancellationNoticeDays
+                ?: prefillFromContract?.cancellationNoticeMonths?.takeIf { it > 0 }
+                ?: prefillFromContract?.cancellationNoticeDays?.takeIf { it >= 0 }
+                ?: 30).toString()
         )
     }
     var endDate by remember(existing, prefillFromContract) {
@@ -131,6 +142,10 @@ fun FixedItemEditDialog(
     var switchDisadvantages by remember(existing, prefillFromContract) {
         mutableStateOf(existing?.switchDisadvantages ?: prefillFromContract?.switchDisadvantages.orEmpty())
     }
+    var contractExtract by remember(existing, prefillFromContract) {
+        mutableStateOf(existing?.contractExtract ?: prefillFromContract?.contractExtract.orEmpty())
+    }
+    val hasExtract = remember(existing, prefillFromContract) { contractExtract.isNotBlank() }
     var isBestTariff by remember(existing, prefillFromContract) {
         mutableStateOf(existing?.let { IndividualTariff.isConfirmedBest(it) } ?: false)
     }
@@ -171,6 +186,13 @@ fun FixedItemEditDialog(
                         },
                         style = MaterialTheme.typography.titleLarge
                     )
+                    if (isFilledFromDocument) {
+                        Text(
+                            "Die Angaben aus dem Dokument sind eingetragen. Bitte prüfen und speichern.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.accentText
+                        )
+                    }
                     if (prefillFromContract != null &&
                         prefillFromContract.hasCheaperOption &&
                         prefillFromContract.estimatedMonthlySavingsCents > 0L &&
@@ -364,6 +386,29 @@ fun FixedItemEditDialog(
                             minLines = 2,
                             modifier = Modifier.fillMaxWidth().testTag("fixed_switch_disadvantages")
                         )
+                        if (hasExtract) {
+                            OutlinedTextField(
+                                value = contractExtract,
+                                onValueChange = { contractExtract = it },
+                                label = { Text("Auszug aus dem Vertrag") },
+                                supportingText = { Text("Geht beim Tarif-Check mit an Google. Was dort nicht hin soll, löschen.") },
+                                minLines = 3,
+                                maxLines = 10,
+                                modifier = Modifier.fillMaxWidth().testTag("fixed_contract_extract")
+                            )
+                        }
+                        if (onReadContract != null) {
+                            OutlinedButton(
+                                onClick = onReadContract,
+                                modifier = Modifier.fillMaxWidth().testTag("fixed_read_contract_btn")
+                            ) { Text("Vertrag einlesen (PDF / Foto)") }
+                            Text(
+                                "Das Dokument geht zum Auslesen an Google und wird nicht gespeichert. " +
+                                    "Speichere andere Änderungen hier vorher.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(
                                 checked = isBestTariff,
@@ -416,7 +461,8 @@ fun FixedItemEditDialog(
                                     startText,
                                     tariffDetails,
                                     switchDisadvantages,
-                                    type == FixedItemType.EXPENSE && isContract && isBestTariff
+                                    type == FixedItemType.EXPENSE && isContract && isBestTariff,
+                                    contractExtract
                                 )
                             } else {
                                 showValidationErrors = true

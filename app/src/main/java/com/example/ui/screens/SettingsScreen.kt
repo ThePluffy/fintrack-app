@@ -357,7 +357,7 @@ private fun SettingsMainContent(
             title = { Text("Monatlichen Tarif-Check einschalten?") },
             text = {
                 Text(
-                    "Einmal im Monat schickt FinTrack im Hintergrund deine Verträge (Anbieter, Beträge, Tarifdetails) " +
+                    "Einmal im Monat schickt FinTrack im Hintergrund deine Verträge (Anbieter, Beträge, Tarifdetails, Vertragsauszug) " +
                         "und dein Lebenssituations-Profil an Google Gemini und meldet günstigere Tarife. " +
                         "Ausschalten kannst du das hier jederzeit."
                 )

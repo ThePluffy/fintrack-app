@@ -2,6 +2,9 @@ package com.example.domain
 
 import com.example.data.model.FixedItemEntity
 import com.example.data.model.FixedItemType
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** Result of the tariff check for one contract, as delivered by the AI. */
 data class TariffFinding(
@@ -14,8 +17,13 @@ data class TariffFinding(
     /** What the user loses by switching (special no-claims class, loyalty discount …). */
     val lostBenefits: String = "",
     /** Price after switching, WITHOUT the lost benefits. 0 = unknown. */
-    val newTariffMonthlyCents: Long = 0L
+    val newTariffMonthlyCents: Long = 0L,
+    /** Pages the price was found on by the online search, empty = estimated by the AI. */
+    val priceSources: List<String> = emptyList()
 )
+
+/** Current offers for one contract, found with the Google search. */
+data class ContractOffers(val text: String, val sources: List<String>)
 
 /** A question about one contract; the answer is stored with the contract. */
 data class ContractQuestion(val key: String, val question: String, val placeholder: String)
@@ -77,6 +85,10 @@ object IndividualTariff {
     private const val CONFIRMATION_VALID_MILLIS = 365L * 24 * 60 * 60 * 1000
     private const val CONTRACT_KEY_PREFIX = "contract:"
 
+    /** Every search costs time and quota: only the most expensive contracts are looked up. */
+    private const val MAX_OFFER_SEARCHES = 8
+    const val ESTIMATED_PRICE_NOTE = "Preis geschätzt, ohne aktuelle Online-Suche."
+
     private fun words(pattern: String) = Regex("(?<![\\p{L}\\p{N}])($pattern)", RegexOption.IGNORE_CASE)
 
     private val kindPatterns = listOf(
@@ -134,6 +146,7 @@ object IndividualTariff {
         fun oneLine(text: String) = text.trim().replace(Regex("\\s*\\n\\s*"), "; ")
         append("Individuelle Tarifdaten: ${oneLine(item.tariffDetails).ifBlank { "unbekannt" }}")
         if (item.switchDisadvantages.isNotBlank()) append(" | Entfällt bei Wechsel: ${oneLine(item.switchDisadvantages)}")
+        if (item.contractExtract.isNotBlank()) append(" | Auszug aus dem Vertrag: ${oneLine(item.contractExtract)}")
         if (isConfirmedBest(item, now)) append(" | Vom Nutzer als günstigster individueller Tarif bestätigt: KEINEN Wechsel empfehlen")
     }
 
@@ -155,7 +168,7 @@ object IndividualTariff {
     )
 
     /** Question labels as [withAnswer] stores them (without question mark). */
-    private val questionLabels = (carQuestions + energyQuestions + personalQuestions).map { it.second.trimEnd('?') }
+    val questionLabels: List<String> = (carQuestions + energyQuestions + personalQuestions).map { it.second.trimEnd('?') }
 
     /** Data that must be known before a comparison makes sense. Answered ones are part of the stored details. */
     fun openQuestions(item: FixedItemEntity, now: Long = System.currentTimeMillis()): List<ContractQuestion> {
@@ -190,6 +203,48 @@ object IndividualTariff {
         return item.copy(tariffDetails = (lines + "$label: ${answer.trim()}").joinToString("\n"))
     }
 
+    /**
+     * Details read from a contract document together with what is already stored: the document replaces lines with the
+     * same label, everything else (e.g. answers of the user) stays.
+     */
+    fun mergeDetails(stored: String, fromDocument: String): String {
+        fun label(line: String) = line.substringBefore(':', "").trim().removePrefix("- ").lowercase()
+        val new = fromDocument.lines().map { it.trim() }.filter { it.isNotBlank() }
+        val newLabels = new.map(::label).filter { it.isNotBlank() }.toSet()
+        val kept = stored.lines().map { it.trim() }.filter { it.isNotBlank() && it !in new && label(it) !in newLabels }
+        return (new + kept).joinToString("\n")
+    }
+
+    // --- Online search for current offers ---
+
+    /** Contracts for which looking up current offers makes sense, the most expensive ones first. */
+    fun contractsToSearch(
+        items: List<FixedItemEntity>,
+        yearMonth: String,
+        now: Long = System.currentTimeMillis()
+    ): List<FixedItemEntity> = items
+        .filter {
+            it.isContract && isCheckable(it, yearMonth) && !isConfirmedBest(it, now) &&
+                // Without the individual data a found price would be rejected anyway ([rejectionReason])
+                !(kindOf(it).needsDetails && it.tariffDetails.isBlank())
+        }
+        .sortedByDescending { it.monthlyEquivalentCents() }
+        .take(MAX_OFFER_SEARCHES)
+
+    /** Sources of the offer the AI compared with, empty if that offer isn't among the [offers] really found. */
+    fun sourcesOf(offerName: String, offers: ContractOffers?): List<String> {
+        val provider = offerName.trim().split(Regex("[\\s,|–-]+")).firstOrNull { it.isNotBlank() } ?: return emptyList()
+        return offers?.sources.orEmpty().takeIf { offers?.text?.contains(provider, ignoreCase = true) == true }.orEmpty()
+    }
+
+    private fun priceNote(finding: TariffFinding, now: Long): String =
+        if (finding.priceSources.isEmpty()) {
+            ESTIMATED_PRICE_NOTE
+        } else {
+            "Preis aus Google-Suche (${finding.priceSources.joinToString(", ")}), " +
+                "Stand ${SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(Date(now))}."
+        }
+
     // --- Evaluation ---
 
     /**
@@ -206,6 +261,7 @@ object IndividualTariff {
         val summary = buildString {
             append(finding.recommendation.trim())
             if (finding.lostBenefits.isNotBlank()) append(" Entfällt beim Wechsel (bereits eingerechnet): ${finding.lostBenefits.trim()}.")
+            append(" ${priceNote(finding, now)}")
         }
         AcceptedTariff(item, savingsCents(finding, item), summary)
     }
@@ -253,8 +309,12 @@ object IndividualTariff {
         finding.newTariffMonthlyCents > 0L && finding.lostBenefits.isNotBlank() &&
             savingsCents(finding, item) * 100 >= item.monthlyEquivalentCents() * MIN_SAVING_PERCENT_WITH_BENEFITS
 
-    private fun itemFor(finding: TariffFinding, items: List<FixedItemEntity>): FixedItemEntity? {
-        val title = finding.fixedItemTitle.trim()
+    private fun itemFor(finding: TariffFinding, items: List<FixedItemEntity>): FixedItemEntity? =
+        itemByTitle(finding.fixedItemTitle, items)
+
+    /** The contract the AI means with [rawTitle], null if that isn't clear. */
+    fun itemByTitle(rawTitle: String, items: List<FixedItemEntity>): FixedItemEntity? {
+        val title = rawTitle.trim()
         if (title.isBlank()) return null
         val expenses = items.filter { it.type == FixedItemType.EXPENSE }
         return expenses.firstOrNull { it.title.equals(title, ignoreCase = true) }

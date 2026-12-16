@@ -22,6 +22,31 @@ import org.json.JSONObject
 import kotlinx.coroutines.flow.StateFlow
 
 /**
+ * This Fixposten with the data of its contract document, to be checked by the user before saving. Title, day, category,
+ * account and start stay; what the document doesn't mention keeps its stored value.
+ */
+internal fun FixedItemEntity.withContractData(analysis: UploadedContractAnalysis): FixedItemEntity = copy(
+    amountCents = if (analysis.amountCents > 0L) analysis.amountCents else amountCents,
+    interval = if (analysis.amountCents > 0L) analysis.interval else interval,
+    isContract = true,
+    providerName = analysis.providerName.trim().ifBlank { providerName },
+    cancellationNoticeMonths = when {
+        analysis.cancellationNoticeMonths > 0 -> analysis.cancellationNoticeMonths
+        analysis.cancellationNoticeDays >= 0 -> 0
+        else -> cancellationNoticeMonths
+    },
+    cancellationNoticeDays = if (analysis.cancellationNoticeMonths <= 0 && analysis.cancellationNoticeDays >= 0) {
+        analysis.cancellationNoticeDays
+    } else {
+        cancellationNoticeDays
+    },
+    contractEndDate = analysis.contractEndDate.trim().ifBlank { contractEndDate },
+    tariffDetails = IndividualTariff.mergeDetails(tariffDetails, analysis.individualDetails),
+    switchDisadvantages = IndividualTariff.mergeDetails(switchDisadvantages, analysis.switchDisadvantages),
+    contractExtract = analysis.contractExtract.ifBlank { contractExtract }
+)
+
+/**
  * Insurance checks, life profile and tariff alerts, the AI contract upload and the contract / insurance check
  * of [FinanzKompassViewModel].
  */
@@ -111,13 +136,16 @@ class ContractActions(
 
     // --- Contract Upload & Tariff / Life-Situation Insurance Check ---
 
-    fun analyzeUploadedContract(fileBytes: ByteArray, mimeType: String, fileName: String) {
+    fun analyzeUploadedContract(fileBytes: ByteArray, mimeType: String, fileName: String, targetFixedItemId: Long?) {
         core.scope.launch {
             core.aiState.value = core.aiState.value.copy(
                 isAnalyzingContract = true,
                 contractUploadError = null,
-                uploadedContractAnalysis = null
+                uploadedContractAnalysis = null,
+                contractUploadTargetId = targetFixedItemId
             )
+            // The screen with the Fixposten shows no progress of its own
+            if (targetFixedItemId != null) core.emitMessage("Vertrag wird gelesen, das kann ein paar Minuten dauern.")
             val categories = withContext(Dispatchers.IO) { repository.getCategoriesOnce() }
             val profile = withContext(Dispatchers.IO) { repository.getLifeProfileOnce() }
             val result = withContext(Dispatchers.IO) {
@@ -147,7 +175,8 @@ class ContractActions(
     fun clearUploadedContractAnalysis() {
         core.aiState.value = core.aiState.value.copy(
             uploadedContractAnalysis = null,
-            contractUploadError = null
+            contractUploadError = null,
+            contractUploadTargetId = null
         )
     }
 
@@ -168,7 +197,8 @@ class ContractActions(
         startYearMonthInput: String,
         tariffDetails: String,
         switchDisadvantages: String,
-        isBestTariff: Boolean
+        isBestTariff: Boolean,
+        contractExtract: String
     ) {
         core.launchIo {
             val entity = FixedItemEntity(
@@ -191,7 +221,8 @@ class ContractActions(
                 isActive = true,
                 tariffDetails = tariffDetails.trim(),
                 switchDisadvantages = switchDisadvantages.trim(),
-                bestTariffConfirmedAt = if (isBestTariff) System.currentTimeMillis() else 0L
+                bestTariffConfirmedAt = if (isBestTariff) System.currentTimeMillis() else 0L,
+                contractExtract = contractExtract.trim()
             )
             // The same contract again (e.g. to add its individual data) must not become a second Fixposten
             val sameContract = repository.getFixedItemsOnce().firstOrNull {
@@ -242,7 +273,8 @@ class ContractActions(
                     TariffAlertEntity(
                         fixedItemId = savedId,
                         title = "Günstigerer Tarif: ${entity.title}",
-                        summary = analysis.assessmentSummary,
+                        // Reading the document involves no online search
+                        summary = "${analysis.assessmentSummary.trim()} ${IndividualTariff.ESTIMATED_PRICE_NOTE}".trim(),
                         estimatedMonthlySavingsCents = analysis.estimatedMonthlySavingsCents,
                         createdAt = now
                     )
@@ -270,6 +302,7 @@ class ContractActions(
             startYearMonth = existing.startYearMonth,
             tariffDetails = uploaded.tariffDetails.ifBlank { existing.tariffDetails },
             switchDisadvantages = uploaded.switchDisadvantages.ifBlank { existing.switchDisadvantages },
+            contractExtract = uploaded.contractExtract.ifBlank { existing.contractExtract },
             bestTariffConfirmedAt = maxOf(existing.bestTariffConfirmedAt, uploaded.bestTariffConfirmedAt)
         )
         repository.upsertFixedItem(updated)

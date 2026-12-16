@@ -266,6 +266,8 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
         }
     }
 
+    // Survives the file picker: the activity may be recreated meanwhile
+    var contractUploadTargetId by rememberSaveable { mutableStateOf<Long?>(null) }
     val contractUploadLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -275,7 +277,9 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                 if (payload != null) {
                     // Wait until Activity returns to foreground so Android Data Saver doesn't block DNS/network
                     activityLifecycleOwner.lifecycle.withResumed { }
-                    viewModel.analyzeUploadedContract(payload.first, payload.second, payload.third)
+                    viewModel.analyzeUploadedContract(
+                        payload.first, payload.second, payload.third, contractUploadTargetId
+                    )
                 } else {
                     AppErrorLogger.logError("Vertrags-Upload", "Vertragsdatei konnte nicht gelesen werden")
                     viewModel.emitMessage("Vertragsdatei konnte nicht gelesen werden.")
@@ -284,9 +288,11 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
         }
     }
 
-    val launchContractUpload: () -> Unit = {
+    val launchContractUploadFor: (Long?) -> Unit = { fixedItemId ->
+        contractUploadTargetId = fixedItemId
         contractUploadLauncher.launch(arrayOf("application/pdf", "image/*"))
     }
+    val launchContractUpload: () -> Unit = { launchContractUploadFor(null) }
 
     val exportCsvLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv")
@@ -828,6 +834,10 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                 viewModel = viewModel,
                 editingFixedItem = editingFixedItem,
                 newFixedItemType = newFixedItemType,
+                onReadContract = { item ->
+                    editingFixedItem = null
+                    launchContractUploadFor(item.id)
+                },
                 onClearEditingFixedItem = { editingFixedItem = null },
                 onClearNewFixedItemType = { newFixedItemType = null }
             )

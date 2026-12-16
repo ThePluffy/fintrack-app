@@ -151,6 +151,7 @@ object BackupSerializer {
                     put("bestTariffConfirmedAt", f.bestTariffConfirmedAt)
                     put("isCancelled", f.isCancelled)
                     put("cancellationNoticeMonths", f.cancellationNoticeMonths)
+                    put("contractExtract", f.contractExtract)
                 })
             }
         })
@@ -393,7 +394,8 @@ object BackupSerializer {
         switchDisadvantages = o.optString("switchDisadvantages", ""),
         bestTariffConfirmedAt = o.optLong("bestTariffConfirmedAt", 0L),
         isCancelled = o.optBoolean("isCancelled", false),
-        cancellationNoticeMonths = o.optInt("cancellationNoticeMonths", 0)
+        cancellationNoticeMonths = o.optInt("cancellationNoticeMonths", 0),
+        contractExtract = o.optString("contractExtract", "")
     )
 
     private fun parseTransaction(o: JSONObject, now: Long) = TransactionEntity(

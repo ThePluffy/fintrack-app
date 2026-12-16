@@ -462,8 +462,8 @@ internal fun GeminiApiKeyCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text("Online-Suche über Google", style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "Die KI darf unbekannte Händler mit der Google-Suche nachschlagen. Aus: Die KI ordnet nur " +
-                        "mit ihrem eigenen Wissen zu.",
+                    "Die KI darf unbekannte Händler und beim Tarif-Check aktuelle Tarifpreise mit der Google-Suche " +
+                        "nachschlagen. Aus: Die KI nutzt nur ihr eigenes Wissen, Vergleichspreise sind dann geschätzt.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

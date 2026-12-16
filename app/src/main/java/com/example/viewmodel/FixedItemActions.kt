@@ -43,7 +43,8 @@ class FixedItemActions(
         startYearMonthInput: String,
         tariffDetails: String,
         switchDisadvantages: String,
-        isBestTariff: Boolean
+        isBestTariff: Boolean,
+        contractExtract: String
     ) {
         core.launchIo {
             // "Gültig ab": blank = no restriction (the dialog pre-fills new items with the current month)
@@ -80,7 +81,8 @@ class FixedItemActions(
                     !isBestTariff -> 0L
                     existing != null && IndividualTariff.isConfirmedBest(existing) -> existing.bestTariffConfirmedAt
                     else -> System.currentTimeMillis()
-                }
+                },
+                contractExtract = contractExtract.trim()
             )
             val savedId = repository.upsertFixedItem(entity)
             if (isBestTariff) clearTariffHints(entity.copy(id = savedId))

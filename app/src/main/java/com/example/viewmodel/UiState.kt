@@ -146,6 +146,8 @@ data class AiAuxiliaryState(
     val budgetSuggestionsError: String? = null,
     val isAnalyzingContract: Boolean = false,
     val uploadedContractAnalysis: UploadedContractAnalysis? = null,
+    /** Existing Fixposten the document belongs to, null when it may become a new one. */
+    val contractUploadTargetId: Long? = null,
     val contractUploadError: String? = null,
     val isParsingCsv: Boolean = false,
     val csvPreview: CsvParseResult? = null,

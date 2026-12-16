@@ -437,7 +437,8 @@ private fun AiStep(
         OnboardingSwitchCard(
             title = "Online-Suche über Google",
             text = "Unbekannte Händler werden mit der Google-Suche nachgeschlagen, auch automatisch nach einem Import. " +
-                "Dabei gehen der Händlername und der Verwendungszweck ohne IBAN und Referenznummern an Google.",
+                "Dabei gehen der Händlername und der Verwendungszweck ohne IBAN und Referenznummern an Google. " +
+                "Der Tarif-Check sucht damit aktuelle Preise zu deinen Verträgen.",
             checked = choices.webSearchEnabled,
             testTag = "onboarding_web_search_switch",
             onCheckedChange = { onChoicesChange(choices.copy(webSearchEnabled = it)) }

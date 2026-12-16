@@ -4,6 +4,7 @@
 package com.example.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import com.example.ai.AiBudgetSuggestion
 import com.example.ai.ScannedReceiptResult
 import com.example.data.model.AccountEntity
@@ -34,6 +35,7 @@ import com.example.ui.sheets.TransactionEditDialog
 import com.example.viewmodel.AiAuxiliaryState
 import com.example.viewmodel.FinanzKompassUiState
 import com.example.viewmodel.FinanzKompassViewModel
+import com.example.viewmodel.withContractData
 
 /**
  * Booking form for a new or an edited booking (also prefilled from a receipt scan or as refund of an expense).
@@ -293,15 +295,27 @@ internal fun FixedItemDialogHost(
     viewModel: FinanzKompassViewModel,
     editingFixedItem: FixedItemEntity?,
     newFixedItemType: String?,
+    onReadContract: (FixedItemEntity) -> Unit,
     onClearEditingFixedItem: () -> Unit,
     onClearNewFixedItemType: () -> Unit
 ) {
     val uploadedContract = aiState.uploadedContractAnalysis
     if (editingFixedItem != null || newFixedItemType != null || uploadedContract != null) {
+        // Document read for an existing Fixposten: its editor opens with the data of the document filled in
+        val uploadTarget = uploadedContract?.takeIf { editingFixedItem == null }?.let {
+            (state.fixedExpenseItems + state.fixedIncomeItems).firstOrNull { item -> item.id == aiState.contractUploadTargetId }
+        }
+        val storedItem = editingFixedItem ?: uploadTarget
+        val shownItem = remember(storedItem, uploadTarget, uploadedContract) {
+            if (uploadedContract != null) uploadTarget?.withContractData(uploadedContract) ?: storedItem else storedItem
+        }
         FixedItemEditDialog(
-            existing = editingFixedItem,
-            initialType = editingFixedItem?.type ?: newFixedItemType ?: FixedItemType.EXPENSE,
-            prefillFromContract = if (editingFixedItem == null) uploadedContract else null,
+            existing = shownItem,
+            initialType = shownItem?.type ?: newFixedItemType ?: FixedItemType.EXPENSE,
+            prefillFromContract = if (storedItem == null) uploadedContract else null,
+            isFilledFromDocument = uploadTarget != null,
+            onReadContract = editingFixedItem?.takeIf { state.settings.aiFeaturesEnabled && !aiState.isAnalyzingContract }
+                ?.let { item -> { onReadContract(item) } },
             categories = state.categories,
             accounts = state.accounts.map { it.account },
             onDismiss = {
@@ -310,12 +324,13 @@ internal fun FixedItemDialogHost(
                 if (uploadedContract != null) viewModel.clearUploadedContractAnalysis()
             },
             onDelete = { item ->
-                viewModel.deleteFixedItem(item)
+                viewModel.deleteFixedItem(storedItem ?: item)
+                if (uploadTarget != null) viewModel.clearUploadedContractAnalysis()
                 onClearEditingFixedItem()
             },
             onSave = { title, type, cents, interval, day, catId, accId, isContract, provider, noticeDays, noticeMonths, endDate, startInput,
-                tariffDetails, switchDisadvantages, isBestTariff ->
-                if (editingFixedItem == null && uploadedContract != null) {
+                tariffDetails, switchDisadvantages, isBestTariff, contractExtract ->
+                if (storedItem == null && uploadedContract != null) {
                     viewModel.saveUploadedContractAsFixedItem(
                         analysis = uploadedContract,
                         title = title,
@@ -333,11 +348,12 @@ internal fun FixedItemDialogHost(
                         startYearMonthInput = startInput,
                         tariffDetails = tariffDetails,
                         switchDisadvantages = switchDisadvantages,
-                        isBestTariff = isBestTariff
+                        isBestTariff = isBestTariff,
+                        contractExtract = contractExtract
                     )
                 } else {
                     viewModel.saveFixedItem(
-                        existing = editingFixedItem,
+                        existing = storedItem,
                         title = title,
                         type = type,
                         amountCents = cents,
@@ -353,8 +369,10 @@ internal fun FixedItemDialogHost(
                         startYearMonthInput = startInput,
                         tariffDetails = tariffDetails,
                         switchDisadvantages = switchDisadvantages,
-                        isBestTariff = isBestTariff
+                        isBestTariff = isBestTariff,
+                        contractExtract = contractExtract
                     )
+                    if (uploadTarget != null) viewModel.clearUploadedContractAnalysis()
                 }
                 onClearEditingFixedItem()
                 onClearNewFixedItemType()

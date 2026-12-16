@@ -748,12 +748,13 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         startYearMonthInput: String = "",
         tariffDetails: String = existing?.tariffDetails.orEmpty(),
         switchDisadvantages: String = existing?.switchDisadvantages.orEmpty(),
-        isBestTariff: Boolean = existing?.let { IndividualTariff.isConfirmedBest(it) } ?: false
+        isBestTariff: Boolean = existing?.let { IndividualTariff.isConfirmedBest(it) } ?: false,
+        contractExtract: String = existing?.contractExtract.orEmpty()
     ) =
         fixedItemActions.saveFixedItem(
             existing, title, type, amountCents, interval, dayOfMonth, categoryId, accountId, isContract,
             providerName, cancellationNoticeDays, cancellationNoticeMonths, contractEndDate, startYearMonthInput,
-            tariffDetails, switchDisadvantages, isBestTariff
+            tariffDetails, switchDisadvantages, isBestTariff, contractExtract
         )
     fun confirmBestTariff(fixedItemId: Long, reason: String) = fixedItemActions.confirmBestTariff(fixedItemId, reason)
     fun markContractCancelled(fixedItemId: Long) = fixedItemActions.markContractCancelled(fixedItemId)
@@ -828,8 +829,13 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         contractActions.updateInsuranceStatus(insurance, newStatus)
     fun saveLifeProfile(profile: UserLifeProfileEntity) = contractActions.saveLifeProfile(profile)
     fun dismissTariffAlert(alertId: Long) = contractActions.dismissTariffAlert(alertId)
-    fun analyzeUploadedContract(fileBytes: ByteArray, mimeType: String, fileName: String) =
-        contractActions.analyzeUploadedContract(fileBytes, mimeType, fileName)
+    /** [targetFixedItemId]: the existing Fixposten the document belongs to, null for a new contract. */
+    fun analyzeUploadedContract(
+        fileBytes: ByteArray,
+        mimeType: String,
+        fileName: String,
+        targetFixedItemId: Long? = null
+    ) = contractActions.analyzeUploadedContract(fileBytes, mimeType, fileName, targetFixedItemId)
     fun clearUploadedContractAnalysis() = contractActions.clearUploadedContractAnalysis()
     fun saveUploadedContractAsFixedItem(
         analysis: UploadedContractAnalysis,
@@ -848,12 +854,13 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         startYearMonthInput: String = "",
         tariffDetails: String = analysis.individualDetails,
         switchDisadvantages: String = analysis.switchDisadvantages,
-        isBestTariff: Boolean = false
+        isBestTariff: Boolean = false,
+        contractExtract: String = analysis.contractExtract
     ) =
         contractActions.saveUploadedContractAsFixedItem(
             analysis, title, type, amountCents, interval, dayOfMonth, categoryId, accountId, isContract,
             providerName, cancellationNoticeDays, cancellationNoticeMonths, contractEndDate, startYearMonthInput,
-            tariffDetails, switchDisadvantages, isBestTariff
+            tariffDetails, switchDisadvantages, isBestTariff, contractExtract
         )
     fun cancelContractCheck() = contractActions.cancelContractCheck()
     fun runContractAndInsuranceCheck() = contractActions.runContractAndInsuranceCheck()

@@ -32,13 +32,21 @@ internal fun supportsMinimalThinking(model: String): Boolean = model in MINIMAL_
 internal const val PER_MODEL_TIMEOUT_TEXT_MS = 20_000L
 internal const val PER_MODEL_TIMEOUT_FILE_MS = 30_000L
 
+/** A whole contract is read thoroughly and answered with a long extract: that takes longer than a receipt. */
+internal const val PER_MODEL_TIMEOUT_CONTRACT_MS = 60_000L
+
 /** Total time for recognizing one merchant (web search and normal request together). */
 const val MERCHANT_LOOKUP_TIMEOUT_MS = 20_000L
 
 /** Time limit of one model within a request that may take [totalMs]; leaves room for at least one fallback. */
-internal fun perModelTimeoutMs(totalMs: Long, hasFile: Boolean, singleAttempt: Boolean): Long {
+internal fun perModelTimeoutMs(
+    totalMs: Long,
+    hasFile: Boolean,
+    singleAttempt: Boolean,
+    fileCapMs: Long = PER_MODEL_TIMEOUT_FILE_MS
+): Long {
     if (singleAttempt) return totalMs
-    val cap = if (hasFile) PER_MODEL_TIMEOUT_FILE_MS else PER_MODEL_TIMEOUT_TEXT_MS
+    val cap = if (hasFile) fileCapMs else PER_MODEL_TIMEOUT_TEXT_MS
     return minOf(cap, totalMs * 6 / 10)
 }
 
