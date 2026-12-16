@@ -3,8 +3,10 @@
 
 package com.example.ui.screens
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,10 +17,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material3.DropdownMenu
@@ -37,7 +42,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,18 +67,15 @@ private const val GREYED_OUT_ALPHA = 0.6f
 @Composable
 internal fun TransactionRowCard(
     tx: TransactionEntity,
-    selectedYearMonth: String,
+    /** Month the list shows, null while searching over all months */
+    listYearMonth: String?,
     /** What was paid, or only this month's share of a payment from another month (see [rowAmountCents]) */
     displayAmountCents: Long,
-    categoryName: String?,
     isAnnualBudget: Boolean,
     savingsGoalName: String? = null,
     iconKey: String,
     colorHex: String,
-    accountName: String,
-    transferAccountName: String?,
     viewedFromReceivingAccount: Boolean = false,
-    linkedFixedTitle: String?,
     /** Set for bookings spread over several months, in the month they were paid */
     spread: SpreadDisplay? = null,
     linkedExpense: TransactionEntity?,
@@ -183,140 +189,113 @@ internal fun TransactionRowCard(
                     }
                 }
 
-                val metaText = buildString {
-                    append(DateUtils.formatDateGerman(tx.dateKey))
-                    append(" · ")
-                    when {
-                        tx.isTransferCounterpart -> append("Umbuchung · Eingang auf $accountName")
-                        isTransfer -> append("Umbuchung · $accountName → ${transferAccountName ?: "Konto"}")
-                        isRefund -> append("Rückzahlung · ${categoryName ?: accountName}")
-                        tx.fixedItemId != null -> append("Fixposten${if (!linkedFixedTitle.isNullOrBlank()) ": $linkedFixedTitle" else ""} · ${categoryName ?: accountName}")
-                        else -> append("${categoryName ?: "Ohne Kategorie"} · $accountName")
-                    }
+                val refundSpread = if (isRefund) {
+                    refundShare?.spreadExpense?.let(BookingImpactCalculations::allocationSpread)
+                } else null
+                val refundSpreadLabel = refundSpread?.let { (start, months) ->
+                    "Verteilt wie die Ausgabe über $months Monate (ab ${DateUtils.formatMonthYearGerman(start)})"
                 }
-                Text(
-                    text = metaText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                val refundCountsWhenBooked = refundSpread == null ||
+                    tx.yearMonth in BookingImpactCalculations.spreadMonths(refundSpread)
 
-                val refundSpread = refundShare?.spreadExpense?.let(BookingImpactCalculations::allocationSpread)
-                if (isRefund && refundSpread != null) {
+                // Only the day, links and spreads are symbols: the details are in the edit sheet
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "Verteilt wie die Ausgabe über ${refundSpread.second} Monate (ab ${DateUtils.formatMonthYearGerman(refundSpread.first)})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ext.accentText
-                    )
-                } else if (isRefund && !tx.refundTargetYearMonth.isNullOrBlank() && tx.refundTargetYearMonth != tx.yearMonth) {
-                    val targetLabel = if (selectedYearMonth == tx.refundTargetYearMonth) {
-                        "Gebucht am ${DateUtils.formatDateGerman(tx.dateKey)} · hier angerechnet"
-                    } else {
-                        "Angerechnet in ${DateUtils.formatMonthYearGerman(tx.refundTargetYearMonth)}"
-                    }
-                    Text(
-                        text = targetLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ext.accentText
-                    )
-                }
-
-                if (isRefund && linkedExpense != null) {
-                    Text(
-                        text = "Verknüpft mit ${linkedExpense.merchantName} (${DateUtils.formatDateGerman(linkedExpense.dateKey)})",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = rowDateLabel(tx, listYearMonth),
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 1
                     )
+                    if (isRefund && linkedExpense != null) {
+                        RowHint(
+                            icon = Icons.Rounded.Link,
+                            description = "Verknüpft mit ${linkedExpense.merchantName} (${DateUtils.formatDateGerman(linkedExpense.dateKey)})",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (costOfIncome != null) {
+                        RowHint(
+                            icon = Icons.Rounded.Link,
+                            description = "Kosten von ${costOfIncome.merchantName} (${DateUtils.formatDateGerman(costOfIncome.dateKey)})",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (isIncome && incomeCostCents > 0L) {
+                        RowHint(
+                            icon = Icons.Rounded.Link,
+                            description = "−${CurrencyUtils.formatEuro(incomeCostCents)} Kosten · netto " +
+                                CurrencyUtils.formatEuro((tx.amountCents - incomeCostCents).coerceAtLeast(0L)),
+                            tint = ext.accentText
+                        )
+                    }
+                    if (spread != null && !isGreyedOut) {
+                        RowHint(
+                            icon = Icons.Rounded.CalendarMonth,
+                            description = spread.label,
+                            tint = ext.accentText,
+                            modifier = Modifier.testTag("tx_spread_hint_${tx.id}")
+                        )
+                    }
+                    if (refundSpreadLabel != null && refundCountsWhenBooked) {
+                        RowHint(icon = Icons.Rounded.CalendarMonth, description = refundSpreadLabel, tint = ext.accentText)
+                    }
+                    if (!isRefund && !isIncome && refundedTotalCents > 0L) {
+                        val refunded = "−${CurrencyUtils.formatEuro(refundedTotalCents)}"
+                        RowHint(
+                            icon = Icons.Rounded.Replay,
+                            description = "$refunded erstattet",
+                            tint = ext.positive,
+                            amount = refunded
+                        )
+                    }
+                    if (!isRefund && !isIncome && totalIouCents > 0L) {
+                        val isOpen = openIouCents > 0L
+                        val lent = CurrencyUtils.formatEuro(if (isOpen) openIouCents else totalIouCents)
+                        RowHint(
+                            icon = Icons.Rounded.Groups,
+                            description = "Verliehen: $lent ${if (isOpen) "offen" else "zurückbekommen"}",
+                            tint = if (isOpen) ext.accentText else ext.positive,
+                            amount = lent
+                        )
+                    }
+                    if ((isIncome || isRefund) && !settledIouNames.isNullOrBlank()) {
+                        RowHint(
+                            icon = Icons.Rounded.Groups,
+                            description = "Verliehenes Geld zurück: $settledIouNames",
+                            tint = ext.positive
+                        )
+                    }
+                    val excessCents = refundShare?.excessCents ?: 0L
+                    if (isRefund && excessCents > 0L) {
+                        val excess = CurrencyUtils.formatEuro(excessCents)
+                        RowHint(
+                            icon = Icons.Rounded.Add,
+                            description = "Davon $excess mehr als die Ausgabe – zählt als Einnahme",
+                            tint = ext.positive,
+                            amount = excess
+                        )
+                    }
                 }
-                if (isRefund && (refundShare?.excessCents ?: 0L) > 0L) {
-                    Text(
-                        text = "Davon ${CurrencyUtils.formatEuro(refundShare!!.excessCents)} mehr als die Ausgabe – zählt als Einnahme",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ext.positive
-                    )
+
+                // Text only where the booking counts in another month, nothing else in the list shows that
+                val otherMonthLabel = when {
+                    spread != null -> spread.label.takeIf { isGreyedOut }
+                    refundSpreadLabel != null -> refundSpreadLabel.takeIf { !refundCountsWhenBooked }
+                    isRefund && !tx.refundTargetYearMonth.isNullOrBlank() &&
+                        tx.refundTargetYearMonth != tx.yearMonth && tx.refundTargetYearMonth != listYearMonth ->
+                        "Angerechnet in ${DateUtils.formatMonthYearGerman(tx.refundTargetYearMonth)}"
+                    else -> null
                 }
-                if (spread != null) {
+                if (otherMonthLabel != null) {
                     Text(
-                        text = spread.label,
+                        text = otherMonthLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isGreyedOut) MaterialTheme.colorScheme.onSurfaceVariant else ext.accentText,
-                        modifier = Modifier.testTag("tx_spread_label_${tx.id}")
+                        modifier = Modifier.testTag("tx_other_month_label_${tx.id}")
                     )
-                }
-
-                if (!isRefund && !isIncome && refundedTotalCents > 0L) {
-                    Spacer(Modifier.height(3.dp))
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = ext.positive.copy(alpha = 0.14f)
-                    ) {
-                        Text(
-                            text = "−${CurrencyUtils.formatEuro(refundedTotalCents)} erstattet",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ext.positive,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-
-                if (!isRefund && !isIncome && totalIouCents > 0L) {
-                    Spacer(Modifier.height(3.dp))
-                    val iouColor = if (openIouCents > 0L) ext.accentText else ext.positive
-                    val iouLabel = if (openIouCents > 0L) {
-                        "Verliehen: ${CurrencyUtils.formatEuro(openIouCents)} offen"
-                    } else {
-                        "Verliehen: ${CurrencyUtils.formatEuro(totalIouCents)} zurückbekommen"
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = iouColor.copy(alpha = 0.14f)
-                    ) {
-                        Text(
-                            text = iouLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = iouColor,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-
-                if (isIncome && incomeCostCents > 0L) {
-                    Text(
-                        text = "−${CurrencyUtils.formatEuro(incomeCostCents)} Kosten · netto " +
-                            CurrencyUtils.formatEuro((tx.amountCents - incomeCostCents).coerceAtLeast(0L)),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ext.accentText
-                    )
-                }
-                if (costOfIncome != null) {
-                    Text(
-                        text = "Kosten von ${costOfIncome.merchantName} (${DateUtils.formatDateGerman(costOfIncome.dateKey)})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                if ((isIncome || isRefund) && !settledIouNames.isNullOrBlank()) {
-                    Spacer(Modifier.height(3.dp))
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = ext.positive.copy(alpha = 0.14f)
-                    ) {
-                        Text(
-                            text = "Verliehenes Geld zurück: $settledIouNames",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ext.positive,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
                 }
 
                 if (tx.categoryId == null && !isTransfer) {
@@ -434,6 +413,33 @@ internal fun TransactionRowCard(
                     )
                 }
             }
+        }
+    }
+}
+
+/** Symbol next to the day, with the [amount] if there is one; screen readers get the full [description]. */
+@Composable
+private fun RowHint(
+    icon: ImageVector,
+    description: String,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    amount: String? = null
+) {
+    Row(
+        modifier = modifier.clearAndSetSemantics { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
+        if (amount != null) {
+            Spacer(Modifier.width(3.dp))
+            Text(
+                text = amount,
+                style = MaterialTheme.typography.labelSmall,
+                color = tint,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
         }
     }
 }

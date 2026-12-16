@@ -72,6 +72,7 @@ private val helpSections = listOf(
         listOf(
             "Filter: „Ungeprüft“, Ausgaben, Einnahmen, Rückzahlungen, Umbuchungen und Fixposten. Dazu kommen Suche, Sortierung sowie Konto- und Kategoriefilter.",
             "Die Liste zeigt nur, was im Monat wirklich gebucht wurde. Offene Fixposten und umgelegte Beträge aus anderen Monaten stehen ganz unten hinter „Nicht in diesem Monat gebucht“.",
+            "Symbole neben dem Tag: Kette = mit einer anderen Buchung verknüpft, Kalender = auf mehrere Monate verteilt, Pfeil = erstattet, Personen = verliehenes Geld. Einzelheiten stehen in der Buchung.",
             "Das ⋮-Menü einer Buchung bietet „Bekomme ich zurück (verliehen)“, „Als Rückzahlung markieren“, „Kategorie ändern“ und „Bearbeiten“. Verstecken und Löschen stehen ganz unten im Bearbeiten-Dialog.",
             "Verliehenes Geld: Trage bei der Ausgabe ein, wie viel du zurückbekommst, auf Wunsch mit Namen. Das kann auch nur ein Teil sein, z. B. 20 € von einem gemeinsamen Essen. Dieser Betrag zählt nicht als deine Ausgabe. Markierst du den Eingang später als Rückzahlung, wählst du dort das verliehene Geld aus. Kommt weniger zurück, bleibt der Rest offen.",
             "Rückzahlungen (Retouren, Erstattungen) werden mit der ursprünglichen Ausgabe verrechnet. Du wählst, in welchem Monat sie zählen.",

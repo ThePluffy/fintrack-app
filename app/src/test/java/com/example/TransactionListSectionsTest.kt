@@ -17,6 +17,7 @@ import com.example.ui.screens.isShownInTransactionList
 import com.example.ui.screens.latestBookingOfFixedItem
 import com.example.ui.screens.partitionTransactionSections
 import com.example.ui.screens.rowAmountCents
+import com.example.ui.screens.rowDateLabel
 import com.example.ui.screens.signedRowCents
 import com.example.ui.screens.sortTransactions
 import com.example.ui.screens.spreadDisplay
@@ -81,6 +82,16 @@ class TransactionListSectionsTest {
         val withTransfers = partitionTransactionSections(list, "2026-11", showTransfers = true)
         assertEquals(listOf(2L), withTransfers.pending.map { it.id })
         assertEquals(listOf(1L, 3L, 4L, 5L), withTransfers.regular.map { it.id })
+    }
+
+    @Test
+    fun `row shows only the day in its own month and the full date everywhere else`() {
+        val booking = tx(1, yearMonth = "2026-11", day = 6)
+        assertEquals("6.", rowDateLabel(booking, "2026-11"))
+        assertEquals("06.11.2026", rowDateLabel(booking, "2026-12"))
+        assertEquals("06.11.2026", rowDateLabel(booking, "2025-11"))
+        // Search over all months
+        assertEquals("06.11.2026", rowDateLabel(booking, null))
     }
 
     private val tuition = FixedItemEntity(id = 7L, title = "Kursgebühr", amountCents = 36_700L, interval = BillingInterval.SEMI_ANNUAL)

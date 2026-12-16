@@ -65,6 +65,12 @@ internal fun rowAmountCents(
     tx.amountCents
 }
 
+/** Date in the row of [tx]: only the day ("16.") in its own month, the full date where the day alone is ambiguous. */
+internal fun rowDateLabel(tx: TransactionEntity, listYearMonth: String?): String {
+    val dateYearMonth = DateUtils.formatYearMonthKey(tx.dateKey / 10_000, tx.dateKey / 100 % 100)
+    return if (dateYearMonth == listYearMonth) "${tx.dateKey % 100}." else DateUtils.formatDateGerman(tx.dateKey)
+}
+
 /**
  * What a row showing [amountCents] adds to a total: income and refunds positive, expenses negative, transfers nothing.
  * Lent money ([frontedCents]) and paid back lent money ([repaidCents]) are no own spending or income.

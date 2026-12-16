@@ -374,7 +374,6 @@ fun TransactionsScreen(
     // One booking row – shared by the regular list and the not-booked group
     val txRow: @Composable (TransactionEntity) -> Unit = { tx ->
         val cat = catMap[tx.categoryId]
-        val accName = accMap[tx.accountId]?.account?.name ?: "Konto"
 
         val isAnnualBudget = isAnnualBooking(tx, cat)
         val savingsGoalName = tx.savingsGoalId?.let { savingsGoalById[it]?.name }
@@ -394,7 +393,6 @@ fun TransactionsScreen(
             ?.distinct()
             ?.takeIf { it.isNotEmpty() }
             ?.joinToString(", ")
-        val linkedFixedTitle = tx.fixedItemId?.let { fixedById[it]?.title }
         val incomeCostCents = linkedCostMaps.costByIncome[tx.id] ?: 0L
         val costOfIncome = tx.costOfIncomeTxId
             ?.takeIf { linkedCostMaps.coveredByExpense.containsKey(tx.id) }
@@ -411,9 +409,8 @@ fun TransactionsScreen(
 
         TransactionRowCard(
             tx = tx,
-            selectedYearMonth = state.selectedYearMonth,
+            listYearMonth = listYearMonth,
             displayAmountCents = rowAmountCents(tx, listYearMonth, refundShares),
-            categoryName = cat?.name,
             isAnnualBudget = isAnnualBudget,
             savingsGoalName = savingsGoalName,
             iconKey = cat?.iconKey ?: when {
@@ -428,10 +425,7 @@ fun TransactionsScreen(
                 tx.type == TransactionType.TRANSFER -> "#0EA5E9"
                 else -> "#857AF5"
             },
-            accountName = accName,
-            transferAccountName = tx.transferAccountId?.let { accMap[it]?.account?.name },
             viewedFromReceivingAccount = viewedFromReceivingAccount,
-            linkedFixedTitle = linkedFixedTitle,
             spread = if (isPaidInOtherMonth(tx, listYearMonth)) null else spreadDisplay(tx, fixedById),
             linkedExpense = linkedExpense,
             refundedTotalCents = refundedTotalCents,
