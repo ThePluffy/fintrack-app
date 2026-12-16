@@ -18,6 +18,7 @@ import com.example.ui.screens.latestBookingOfFixedItem
 import com.example.ui.screens.partitionTransactionSections
 import com.example.ui.screens.rowAmountCents
 import com.example.ui.screens.rowDateLabel
+import com.example.ui.screens.rowPurposeText
 import com.example.ui.screens.signedRowCents
 import com.example.ui.screens.sortTransactions
 import com.example.ui.screens.spreadDisplay
@@ -92,6 +93,36 @@ class TransactionListSectionsTest {
         assertEquals("06.11.2026", rowDateLabel(booking, "2025-11"))
         // Search over all months
         assertEquals("06.11.2026", rowDateLabel(booking, null))
+    }
+
+    private fun purposeText(purpose: String, merchant: String = "Shop", cents: Long = 1_200L) =
+        rowPurposeText(tx(1, purpose = purpose).copy(merchantName = merchant, amountCents = cents))
+
+    @Test
+    fun `row shows what the booking was for`() {
+        assertEquals("Miete Dezember", purposeText("Miete Dezember"))
+        assertEquals("Brötchen", purposeText("Bäckerei Korn · Brötchen", merchant = "Bäckerei Korn"))
+        assertEquals("Gehalt Mai", purposeText("Arbeitgeber GmbH Gehalt Mai · Gutschrift", merchant = "Arbeitgeber GmbH"))
+        assertEquals("Pizza · Getränke", purposeText("Allgemeine Zahlung · Pizza · Getränke · pizza"))
+        // Another word that only starts like the name stays whole
+        assertEquals("Shopping", purposeText("Shopping"))
+    }
+
+    @Test
+    fun `row leaves out references, booking types, repeated texts and own notes`() {
+        assertNull(purposeText(""))
+        assertNull(purposeText("Shop · Kartenzahlung · card_transaction"))
+        assertNull(purposeText("Kartenzahlung · Du hast 12,00 € bei Shop bezahlt"))
+        assertNull(purposeText("Geldeingang 2.500,00 € erhalten", cents = 250_000L))
+        assertNull(purposeText("Live-Umbuchung von Giro"))
+        assertEquals("Möbel", purposeText("Möbel · Urspr. 30,00 € · 20,00 € abgetrennt"))
+        assertEquals("Karte", purposeText("Karte · Urspr. 150,00 € · 100,00 € aus Bargeld abgezogen"))
+        assertEquals("Beitrag", purposeText("Beitrag DE89 3704 0044 0532 0130 00 End-to-End-Ref.: NOTPROVIDED"))
+        assertNull(rowPurposeText(tx(2, auto = true, purpose = autoFixedPurpose(BillingInterval.MONTHLY))))
+        assertNull(purposeText("Shop · Paid €2,500.00 at Shop", cents = 250_000L))
+        assertEquals("Filiale 12", purposeText("Filiale 12"))
+        // An amount that isn't the one of the row says something
+        assertEquals("Anteil 5,00 €", purposeText("Anteil 5,00 €"))
     }
 
     private val tuition = FixedItemEntity(id = 7L, title = "Kursgebühr", amountCents = 36_700L, interval = BillingInterval.SEMI_ANNUAL)

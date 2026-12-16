@@ -198,16 +198,18 @@ internal fun TransactionRowCard(
                 val refundCountsWhenBooked = refundSpread == null ||
                     tx.yearMonth in BookingImpactCalculations.spreadMonths(refundSpread)
 
-                // Only the day, links and spreads are symbols: the details are in the edit sheet
+                // Only the day and what it was for, links and spreads are symbols: the details are in the edit sheet
+                val purposeText = remember(tx) { rowPurposeText(tx) }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = rowDateLabel(tx, listYearMonth),
+                        text = listOfNotNull(rowDateLabel(tx, listYearMonth), purposeText).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (isRefund && linkedExpense != null) {
                         RowHint(
