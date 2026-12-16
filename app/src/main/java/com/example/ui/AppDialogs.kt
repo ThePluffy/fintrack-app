@@ -170,7 +170,7 @@ internal fun BudgetDialogs(
                     state.monthlyBudgets.sumOf { it.budget.limitCents }
                 ).coerceAtLeast(0L)
             val maxNetIncrease = if (sug.period == BudgetPeriod.ANNUAL) {
-                state.freeYearMoneyCents.coerceAtLeast(0L) + monthlyHeadroom * 12L
+                state.annualPoolBreakdown.distributableCents.coerceAtLeast(0L) + monthlyHeadroom * 12L
             } else {
                 monthlyHeadroom
             }
@@ -257,7 +257,7 @@ internal fun BudgetDialogs(
     if (showAllocateFreeYearDialog) {
         val allBudgets = (state.monthlyBudgets + state.annualBudgets).map { it.budget }
         AllocateFreeYearMoneyDialog(
-            freeYearMoneyCents = state.freeYearMoneyCents.coerceAtLeast(0L),
+            freeYearMoneyCents = state.annualPoolBreakdown.distributableCents.coerceAtLeast(0L),
             budgets = allBudgets,
             onDismiss = { onCloseAllocateFreeYear() },
             onConfirm = { targetBudget, partCents ->

@@ -137,7 +137,7 @@ die nur ein Objekt braucht, sind dort `private`.
 | Buchung | `TransactionEntity` | Eine Kontobewegung. `type` ist `EXPENSE`, `INCOME`, `REFUND` (Rückzahlung) oder `TRANSFER` (Umbuchung). |
 | Fixkosten / Verträge | `FixedItemEntity` | Regelmäßige Einnahmen und Ausgaben mit Intervall und ggf. Kündigungsfrist. |
 | Monats-/Jahresbudget | `BudgetEntity` mit `BudgetPeriod.MONTHLY` / `ANNUAL` | Geplanter Betrag je Kategorie. |
-| Freies Geld (Jahrespool) | `AnnualPoolBreakdown`, `freeYearMoneyCents` | Was übers Jahr nach Fixkosten und Budgets übrig bleibt. |
+| Freies Geld (Jahrespool) | `AnnualPoolBreakdown`, `freeYearMoneyCents` | Was übers Jahr nach Fixkosten und Budgets übrig bleibt. Buchungen in Sparkategorien (`isSavingsCategory`) sind keine Ausgabe: Sie stehen in `investedSavingsCents`, umlegen lässt sich nur `distributableCents`. |
 | Teil umlegen | `BudgetAllocationEntity` | Ein Teil des freien Geldes, der einem Budget zugeschlagen wird. |
 | Verliehenes Geld | `IouShareEntity` | Teil einer Ausgabe, den andere zurückzahlen. Er zählt weder als Ausgabe noch beim Zurückkommen als Einnahme. |
 | Rückzahlung | `TransactionType.REFUND` | Erstattung, die mit der ursprünglichen Ausgabe verrechnet wird. |

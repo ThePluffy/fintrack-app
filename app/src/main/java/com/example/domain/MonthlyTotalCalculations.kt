@@ -110,6 +110,7 @@ object MonthlyTotalCalculations {
         iouShares: List<IouShareEntity> = emptyList()
     ): List<AnnualExpenseCategory> {
         val budgetedCatIds = budgets.filter { it.period == BudgetPeriod.ANNUAL }.map { it.categoryId }.toSet()
+        val savingsCatIds = savingsCategoryIds(categories)
         return annualCategoryBookings(Period.Year(year), transactions, iouShares, annualScopedCategoryIds(categories, budgets))
             .mapNotNull { (catId, bookings) ->
                 val net = netOf(catId, bookings)
@@ -122,7 +123,8 @@ object MonthlyTotalCalculations {
                     netExpenseCents = signedNetExpenseCents(listOf(net)),
                     bookings = bookings.sortedWith(
                         compareByDescending<AnnualExpenseBooking> { it.tx.dateKey }.thenByDescending { it.tx.id }
-                    )
+                    ),
+                    isSavings = catId in savingsCatIds
                 )
             }
             .sortedByDescending { it.netExpenseCents }
@@ -142,6 +144,15 @@ object MonthlyTotalCalculations {
         is Period.Month -> BookingImpactCalculations.incomeImpactForMonth(tx, yearMonth, repaidCents)
         is Period.Year -> BookingImpactCalculations.incomeImpactForYear(tx, year, repaidCents)
     }
+
+    private val savingsCategoryNames = setOf("sparen", "sparplan", "sparpläne", "etf-sparplan", "etf-sparpläne", "geldanlage")
+
+    /** Category for money put aside or invested, recognised by its name ("Sparen", "Sparplan", "Geldanlage"). */
+    fun isSavingsCategory(category: CategoryEntity): Boolean =
+        !category.isIncome && category.name.trim().lowercase() in savingsCategoryNames
+
+    internal fun savingsCategoryIds(categories: List<CategoryEntity>): Set<Long> =
+        categories.filter(::isSavingsCategory).mapTo(HashSet()) { it.id }
 
     /**
      * Categories whose variable bookings belong to the annual pool rather than the monthly budget

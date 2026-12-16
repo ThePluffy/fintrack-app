@@ -514,6 +514,29 @@ class CalculationsCharacterizationTest {
     }
 
     @Test
+    fun `savings plans are no expense but can't be moved to a budget either`() {
+        val categories = listOf(
+            CategoryEntity(id = 5, name = "Sparen", budgetPeriod = BudgetPeriod.ANNUAL),
+            CategoryEntity(id = 6, name = "Urlaub", budgetPeriod = BudgetPeriod.ANNUAL)
+        )
+        val transactions = listOf(
+            tx(id = 1, cents = 25_000, ym = "2026-02", categoryId = 5),
+            tx(id = 2, cents = 400, type = TransactionType.INCOME, ym = "2026-02", categoryId = 5),
+            tx(id = 3, cents = 10_000, ym = "2026-02", categoryId = 6)
+        )
+        val pool = AnnualPoolCalculations.computeAnnualPoolBreakdown(
+            2026, listOf(fixed(1, 30_000, FixedItemType.INCOME)), transactions, emptyList(), emptyList(), categories, emptyList(), "2026-02"
+        )
+        assertEquals(20_000L, pool.freeYearMoneyCents)
+        assertEquals(10_000L, pool.annualCategoryExpensesCents)
+        assertEquals(24_600L, pool.investedSavingsCents)
+        assertEquals(-4_600L, pool.distributableCents)
+        val list = MonthlyTotalCalculations.annualExpenseCategories(2026, transactions, categories, emptyList())
+        assertEquals(listOf(Triple(5L, true, 24_600L), Triple(6L, false, 10_000L)), list.map { Triple(it.categoryId, it.isSavings, it.netExpenseCents) })
+        assertTrue(listOf("Sparkasse", "Sport").none { MonthlyTotalCalculations.isSavingsCategory(CategoryEntity(name = it)) })
+    }
+
+    @Test
     fun `annual categories that only earned money are not listed as expenses, more refunds than expenses are`() {
         val categories = listOf(
             CategoryEntity(id = 5, name = "Verkäufe", budgetPeriod = BudgetPeriod.ANNUAL, isIncome = true),

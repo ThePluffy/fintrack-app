@@ -24,7 +24,8 @@ object AnnualPoolCalculations {
      * Computes "Freies Geld dieses Jahr" and its transparent annual breakdown:
      * = Sum of monthly surpluses in the selected year (Monthly Income - Fixed - Monthly Variable Expenses + Monthly Refunds - Saved Amount)
      * + net variable incomes allocated to ANNUAL scope or an ANNUAL category (e.g. Zinsen, Verkäufe (Jahr))
-     * - net expenses in ANNUAL categories (e.g. Urlaub) across the selected year
+     * - net expenses in ANNUAL categories (e.g. Urlaub) across the selected year, except savings categories: money put
+     *   into a savings plan is not spent
      * - partial allocations already transferred onto specific budgets!
      * Saved amounts (MonthlySavingsEntity) are deliberately PROTECTED and NOT part of free annual money.
      * The result is negative when the year cost more than it brought in.
@@ -72,9 +73,12 @@ object AnnualPoolCalculations {
         )
         val annualScopedVariableIncome = annualCatNets.values.sumOf { it.netIncomeCents } +
             annualScopedIncomeOutsideAnnualCategories(year, transactions, iouShares, annualCatIds)
-        val netAnnualCategoryExpenses = MonthlyTotalCalculations.signedNetExpenseCents(annualCatNets.values)
+        val savingsCatIds = MonthlyTotalCalculations.savingsCategoryIds(categories)
+        val (savingsNets, expenseNets) = annualCatNets.entries.partition { it.key in savingsCatIds }
+        val investedSavings = MonthlyTotalCalculations.signedNetExpenseCents(savingsNets.map { it.value })
+        val netAnnualCategoryExpenses = MonthlyTotalCalculations.signedNetExpenseCents(expenseNets.map { it.value })
         val netUnbudgetedAnnual = MonthlyTotalCalculations.signedNetExpenseCents(
-            annualCatNets.filterKeys { it !in annualBudgetedCatIds }.values
+            expenseNets.filter { it.key !in annualBudgetedCatIds }.map { it.value }
         )
         val transferredToBudgets = allocations.filter { it.year == year }.sumOf { it.amountCents }
 
@@ -89,7 +93,8 @@ object AnnualPoolCalculations {
             annualScopedIncomeCents = annualScopedVariableIncome,
             annualCategoryExpensesCents = netAnnualCategoryExpenses,
             unbudgetedAnnualExpensesCents = netUnbudgetedAnnual,
-            negativeBudgetCreditsCents = negativeBudgetCredits
+            negativeBudgetCreditsCents = negativeBudgetCredits,
+            investedSavingsCents = investedSavings
         )
     }
 

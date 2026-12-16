@@ -481,6 +481,27 @@ fun BudgetsScreen(
                             if (pool.unbudgetedAnnualExpensesCents != 0L) {
                                 AnnualExpenseRow("Ausgaben ohne Jahresbudget", pool.unbudgetedAnnualExpensesCents)
                             }
+                            if (pool.investedSavingsCents > 0L) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("annual_pool_invested_savings"),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Vom freien Geld schon angelegt",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = CurrencyUtils.formatEuro(pool.investedSavingsCents),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = ext.accentText,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
                             if (state.annualExpenses.isNotEmpty()) {
                                 TextButton(
                                     onClick = onOpenAnnualExpenses,
@@ -536,7 +557,7 @@ fun BudgetsScreen(
                 ) {
                     FilledTonalButton(
                         onClick = onOpenAllocateFreeYearMoney,
-                        enabled = state.freeYearMoneyCents > 0L && (state.monthlyBudgets.isNotEmpty() || state.annualBudgets.isNotEmpty()),
+                        enabled = state.annualPoolBreakdown.distributableCents > 0L && (state.monthlyBudgets.isNotEmpty() || state.annualBudgets.isNotEmpty()),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("allocate_free_year_btn")

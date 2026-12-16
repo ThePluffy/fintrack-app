@@ -78,8 +78,16 @@ data class AnnualPoolBreakdown(
     val annualCategoryExpensesCents: Long = 0L,
     val unbudgetedAnnualExpensesCents: Long = 0L,
     /** Credit rolled over from monthly budgets that ended negative (e.g. refunds exceeding expenses). */
-    val negativeBudgetCreditsCents: Long = 0L
+    val negativeBudgetCreditsCents: Long = 0L,
+    /**
+     * Put into savings plans and the like ([MonthlyTotalCalculations.isSavingsCategory]). Still the user's money, so it
+     * stays part of [freeYearMoneyCents] and is no expense.
+     */
+    val investedSavingsCents: Long = 0L
 ) {
+    /** Free money that can still be moved to a budget: without what is already invested. */
+    val distributableCents: Long get() = freeYearMoneyCents - investedSavingsCents.coerceAtLeast(0L)
+
     /** Part of [annualCategoryExpensesCents] in categories with an annual budget. */
     val budgetedAnnualExpensesCents: Long get() = annualCategoryExpensesCents - unbudgetedAnnualExpensesCents
 }
@@ -87,13 +95,17 @@ data class AnnualPoolBreakdown(
 /** Share of [tx] that counts in a year: own expense, refund or income that offsets the expenses. */
 data class AnnualExpenseBooking(val tx: TransactionEntity, val amountCents: Long)
 
-/** What was spent in a year in one annual category. All [netExpenseCents] add up to the pool's annual expenses. */
+/**
+ * What was spent in a year in one annual category. All [netExpenseCents] add up to the pool's annual expenses, those of
+ * savings categories ([isSavings]) to its [AnnualPoolBreakdown.investedSavingsCents].
+ */
 data class AnnualExpenseCategory(
     val categoryId: Long,
     val hasAnnualBudget: Boolean,
     val netExpenseCents: Long,
     /** Newest first. */
-    val bookings: List<AnnualExpenseBooking>
+    val bookings: List<AnnualExpenseBooking>,
+    val isSavings: Boolean = false
 )
 
 data class MonthlyTrendPoint(

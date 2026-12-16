@@ -60,7 +60,8 @@ fun AnnualExpensesScreen(
 ) {
     KeyboardAwareBackHandler(onClose = onBack)
     val categoryById = remember(categories) { categories.associateBy { it.id } }
-    val (withBudget, withoutBudget) = remember(expenses) { expenses.partition { it.hasAnnualBudget } }
+    val (savings, spent) = remember(expenses) { expenses.partition { it.isSavings } }
+    val (withBudget, withoutBudget) = remember(spent) { spent.partition { it.hasAnnualBudget } }
 
     Scaffold(
         topBar = {
@@ -87,13 +88,13 @@ fun AnnualExpensesScreen(
                 FinanceCard {
                     Text("Insgesamt ausgegeben", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = CurrencyUtils.formatEuro(expenses.sumOf { it.netExpenseCents }),
+                        text = CurrencyUtils.formatEuro(spent.sumOf { it.netExpenseCents }),
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.testTag("annual_expenses_total")
                     )
                     Text(
-                        text = if (expenses.isEmpty()) {
+                        text = if (spent.isEmpty()) {
                             "In diesem Jahr gibt es noch keine Ausgaben in Jahreskategorien (z. B. Urlaub)."
                         } else {
                             "Alle Ausgaben in Jahreskategorien. Sie gehen vom freien Geld des Jahres ab, nicht vom Monat."
@@ -105,6 +106,7 @@ fun AnnualExpensesScreen(
             }
             expenseGroup("Mit Jahresbudget", withBudget, categoryById, onOpenBooking)
             expenseGroup("Ohne Jahresbudget", withoutBudget, categoryById, onOpenBooking)
+            expenseGroup("Angelegt, nicht ausgegeben", savings, categoryById, onOpenBooking)
         }
     }
 }

@@ -345,7 +345,7 @@ class BudgetActions(
                 appendLine("Fixkosten/Monat: ${CurrencyUtils.formatEuro(state.overview.fixedExpensesCents)}")
                 appendLine("Summe bestehender Monatsbudgets: ${CurrencyUtils.formatEuro(existingMonthlySum)}")
                 appendLine("Verbleibender unbudgetierter Einkommens-Spielraum im Monat: ${CurrencyUtils.formatEuro(unallocatedMonthlyIncome)}")
-                appendLine("Freies Jahresgeld: ${CurrencyUtils.formatEuro(state.freeYearMoneyCents)}")
+                appendLine("Freies Jahresgeld: ${CurrencyUtils.formatEuro(state.annualPoolBreakdown.distributableCents)}")
                 appendLine("Bestehende Monatsbudgets: ${state.monthlyBudgets.joinToString { "${it.budget.name} (Kategorie: ${it.category?.name ?: it.budget.name}, Limit: ${CurrencyUtils.formatEuro(it.effectiveLimitCents)}, verbraucht ${it.percentInt}%)" }.ifBlank { "keine" }}")
                 appendLine("Bestehende Jahresbudgets: ${state.annualBudgets.joinToString { "${it.budget.name} (Kategorie: ${it.category?.name ?: it.budget.name}, Limit: ${CurrencyUtils.formatEuro(it.effectiveLimitCents)})" }.ifBlank { "keine" }}")
                 val refundShares = BookingImpactCalculations.buildRefundShares(state.allTransactions, state.iouShares)
@@ -389,7 +389,7 @@ class BudgetActions(
                     existingBudgets = allExistingBudgets,
                     monthlyIncomeCents = state.overview.totalMonthlyIncomeCents,
                     monthlyFixedExpensesCents = state.overview.fixedExpensesCents,
-                    freeYearMoneyCents = state.freeYearMoneyCents
+                    freeYearMoneyCents = state.annualPoolBreakdown.distributableCents
                 )
                 core.aiState.value = core.aiState.value.copy(
                     isLoadingBudgetSuggestions = false,
