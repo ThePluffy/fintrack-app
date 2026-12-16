@@ -1,7 +1,7 @@
 // Buchungen tab: TransactionsScreen with its list state, filtering, sorting, highlight jumps and dialogs.
 // Split-out parts in this package: TransactionListLogic.kt (types and pure list helpers),
 // TransactionListControls.kt (header row, search, filter chips, + button), TransactionListSections.kt
-// (pending group, group headers, empty state), TransactionRowCard.kt and TransactionFilterDialog.kt.
+// (not-booked group, group headers, empty state), TransactionRowCard.kt and TransactionFilterDialog.kt.
 
 package com.example.ui.screens
 
@@ -26,7 +26,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,7 +56,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TX_LIST_HEADER_KEY = "tx_list_header"
-private const val TX_GROUP_PENDING_KEY = "tx_group_pending"
+private const val TX_EMPTY_KEY = "tx_empty"
+private const val TX_NOT_BOOKED_KEY = "tx_not_booked"
 
 @Composable
 fun TransactionsScreen(
@@ -198,6 +198,8 @@ fun TransactionsScreen(
     }
 
     val isSearching = searchQuery.trim().isNotEmpty()
+    /** Month whose bookings are listed, null while searching over all months. */
+    val listYearMonth = state.selectedYearMonth.takeUnless { isSearching && searchAllMonths }
     val coverageKeys = remember(state.allTransactions) {
         FixedItemCalculations.realFixedCoverageKeys(state.allTransactions)
     }
@@ -211,12 +213,12 @@ fun TransactionsScreen(
         }
     }
 
-    val filtered = remember(sourceTransactions, selectedFilter, selectedCategoryIds, variableOnlyFilter, hideAnnual, activeAccountFilterId, searchQuery, catMap, fixedById, state.selectedYearMonth, settledSharesByIncomeId) {
+    val filtered = remember(sourceTransactions, selectedFilter, selectedCategoryIds, variableOnlyFilter, hideAnnual, activeAccountFilterId, searchQuery, catMap, listYearMonth, refundShares, settledSharesByIncomeId) {
         val q = searchQuery.trim().lowercase()
         // "12,50" / "12.50" / "12" also find bookings by amount
         val queryCents = if (q.isEmpty()) null else CurrencyUtils.parseEuroInputToCents(q)?.takeIf { it > 0L }
         sourceTransactions.filter { tx ->
-            val shownAmt = displayedMonthlyAmountCents(tx, state.selectedYearMonth, fixedById, refundShares)
+            val shownAmt = rowAmountCents(tx, listYearMonth, refundShares)
             val matchesFilter = when (selectedFilter) {
                 TxFilter.ALL -> true
                 TxFilter.UNREVIEWED -> tx.categoryId == null && tx.type != TransactionType.TRANSFER
@@ -253,19 +255,8 @@ fun TransactionsScreen(
         }
     }
 
-    val searchNetCents = remember(filtered, isSearching, searchAllMonths, fixedById, state.selectedYearMonth) {
-        if (!isSearching) 0L else {
-            filtered.sumOf { tx ->
-                // Over all months the real payments count (an annual 600 € payment is 600 €, not its monthly share)
-                val amt = if (searchAllMonths) tx.amountCents
-                else displayedMonthlyAmountCents(tx, state.selectedYearMonth, fixedById, refundShares)
-                when (tx.type) {
-                    TransactionType.INCOME, TransactionType.REFUND -> amt
-                    TransactionType.EXPENSE -> -amt
-                    else -> 0L
-                }
-            }
-        }
+    val searchNetCents = remember(filtered, isSearching, listYearMonth, refundShares) {
+        if (!isSearching) 0L else filtered.sumOf { signedRowCents(it, rowAmountCents(it, listYearMonth, refundShares)) }
     }
 
     fun categoryLabel(id: Long?): String = catMap[id]?.name ?: "Ohne Kategorie"
@@ -276,17 +267,29 @@ fun TransactionsScreen(
             .distinct()
             .sortedWith(compareBy<Long?> { it == null }.thenBy { categoryLabel(it).lowercase() })
     }
-    // Pending Fixposten bookings on top (collapsible); transfers only with their filter or while searching
-    val sections = remember(filtered, selectedFilter, isSearching, sortMode, state.selectedYearMonth, fixedById) {
+    // Real bookings first; open Fixposten and shares of earlier payments are hidden behind one line at the end.
+    // Transfers only with their filter or while searching
+    val sections = remember(filtered, selectedFilter, isSearching, sortMode, listYearMonth, refundShares) {
         val raw = partitionTransactionSections(
             filtered,
+            listYearMonth = listYearMonth,
             showTransfers = selectedFilter == TxFilter.TRANSFERS || isSearching
         )
-        raw.copy(pending = sortTransactions(raw.pending, sortMode, state.selectedYearMonth, fixedById, refundShares))
+        raw.copy(
+            pending = sortTransactions(raw.pending, sortMode),
+            spread = sortTransactions(raw.spread, sortMode) { rowAmountCents(it, listYearMonth, refundShares) }
+        )
     }
-    val groups: List<Pair<Long?, List<TransactionEntity>>> = remember(sections, sortMode, catMap, state.selectedYearMonth, fixedById) {
+    val notBookedParts = remember(sections, listYearMonth, refundShares) {
+        listOf("Offene Fixposten" to sections.pending, "Umgelegte Beträge" to sections.spread)
+            .filter { (_, txs) -> txs.isNotEmpty() }
+            .map { (title, txs) ->
+                NotBookedPart(title, txs, txs.sumOf { signedRowCents(it, rowAmountCents(it, listYearMonth, refundShares)) })
+            }
+    }
+    val groups: List<Pair<Long?, List<TransactionEntity>>> = remember(sections, sortMode, catMap) {
         if (sortMode != TxSortMode.CATEGORY) {
-            listOf(null to sortTransactions(sections.regular, sortMode, state.selectedYearMonth, fixedById, refundShares))
+            listOf(null to sortTransactions(sections.regular, sortMode))
         } else {
             // Stable grouping: inside a category the bookings keep their date order
             sections.regular.groupBy { it.categoryId }.toList()
@@ -295,25 +298,30 @@ fun TransactionsScreen(
         }
     }
 
-    var pendingExpanded by rememberSaveable { mutableStateOf(false) }
+    // Month whose not-booked part was opened, so it is closed again in every other month
+    var notBookedOpenFor by remember { mutableStateOf<String?>(null) }
     // Booking that was jumped to (e.g. from the Fixkosten tab), briefly outlined
     var highlightedTxId by remember { mutableStateOf<Long?>(null) }
     var pendingHighlightRequest by remember { mutableStateOf<Long?>(null) }
-    val showPendingRows = pendingExpanded || isSearching || sections.pending.any { it.id == highlightedTxId }
+    // Search hits and bookings to review must not be overlooked behind the line
+    val notBookedAlwaysOpen = isSearching || selectedFilter == TxFilter.UNREVIEWED
+    val notBookedExpanded = notBookedAlwaysOpen || notBookedOpenFor == state.selectedYearMonth
+    val showEmptyCard = sections.regular.isEmpty() && (notBookedParts.isEmpty() || !notBookedAlwaysOpen)
 
     // LazyColumn keys in render order, used to find the index of a booking to scroll to.
-    // The pending bookings live inside the single group item, so they map to its key.
+    // The not-booked entries live inside the single group item, so they map to its key.
     val renderedKeys: List<Any> = buildList {
         add(TX_LIST_HEADER_KEY)
-        if (sections.size == 0) return@buildList
-        if (sections.pending.isNotEmpty()) add(TX_GROUP_PENDING_KEY)
+        if (showEmptyCard) add(TX_EMPTY_KEY)
         groups.forEach { (categoryId, groupTxs) ->
             if (sortMode == TxSortMode.CATEGORY) add("cat_header_$categoryId")
             groupTxs.forEach { add(it.id) }
         }
+        if (notBookedParts.isNotEmpty()) add(TX_NOT_BOOKED_KEY)
     }
     val currentRenderedKeys by rememberUpdatedState(renderedKeys)
-    val currentPendingIds by rememberUpdatedState(sections.pending.mapTo(HashSet()) { it.id })
+    val currentNotBookedIds by rememberUpdatedState((sections.pending + sections.spread).mapTo(HashSet()) { it.id })
+    val currentYearMonth by rememberUpdatedState(state.selectedYearMonth)
 
     LaunchedEffect(requestedHighlightTxId) {
         val targetId = requestedHighlightTxId ?: return@LaunchedEffect
@@ -336,21 +344,37 @@ fun TransactionsScreen(
         // The month switch arrives asynchronously from the ViewModel – wait until the booking is in the list
         val index = withTimeoutOrNull(3_000L) {
             snapshotFlow {
-                val key: Any = if (targetId in currentPendingIds) TX_GROUP_PENDING_KEY else targetId
+                val key: Any = if (targetId in currentNotBookedIds) TX_NOT_BOOKED_KEY else targetId
                 currentRenderedKeys.indexOf(key)
             }.first { it >= 0 }
         }
-        if (index != null) listState.animateScrollToItem(index)
+        if (index != null) {
+            if (targetId in currentNotBookedIds) notBookedOpenFor = currentYearMonth
+            listState.animateScrollToItem(index)
+        }
         delay(2_500L)
         if (highlightedTxId == targetId) highlightedTxId = null
         pendingHighlightRequest = null
     }
 
-    // One booking row – shared by the pending, regular and transfer sections
+    val toggleNotBooked: () -> Unit = {
+        if (notBookedExpanded) {
+            notBookedOpenFor = null
+        } else {
+            notBookedOpenFor = state.selectedYearMonth
+            // The rows open below the screen edge: bring the line to the top once they are there
+            coroutineScope.launch {
+                delay(NOT_BOOKED_ANIMATION_MS.toLong())
+                val index = currentRenderedKeys.indexOf(TX_NOT_BOOKED_KEY)
+                if (index >= 0) listState.animateScrollToItem(index)
+            }
+        }
+    }
+
+    // One booking row – shared by the regular list and the not-booked group
     val txRow: @Composable (TransactionEntity) -> Unit = { tx ->
         val cat = catMap[tx.categoryId]
         val accName = accMap[tx.accountId]?.account?.name ?: "Konto"
-        val shownMonthlyAmountCents = displayedMonthlyAmountCents(tx, state.selectedYearMonth, fixedById, refundShares)
 
         val isAnnualBudget = isAnnualBooking(tx, cat)
         val savingsGoalName = tx.savingsGoalId?.let { savingsGoalById[it]?.name }
@@ -388,7 +412,7 @@ fun TransactionsScreen(
         TransactionRowCard(
             tx = tx,
             selectedYearMonth = state.selectedYearMonth,
-            displayAmountCents = shownMonthlyAmountCents,
+            displayAmountCents = rowAmountCents(tx, listYearMonth, refundShares),
             categoryName = cat?.name,
             isAnnualBudget = isAnnualBudget,
             savingsGoalName = savingsGoalName,
@@ -408,7 +432,7 @@ fun TransactionsScreen(
             transferAccountName = tx.transferAccountId?.let { accMap[it]?.account?.name },
             viewedFromReceivingAccount = viewedFromReceivingAccount,
             linkedFixedTitle = linkedFixedTitle,
-            spread = spreadDisplay(tx, state.selectedYearMonth, fixedById),
+            spread = if (isPaidInOtherMonth(tx, listYearMonth)) null else spreadDisplay(tx, fixedById),
             linkedExpense = linkedExpense,
             refundedTotalCents = refundedTotalCents,
             refundShare = refundShares[tx.id],
@@ -450,7 +474,7 @@ fun TransactionsScreen(
 
                     TransactionListActionsRow(
                         selectedYearMonth = state.selectedYearMonth,
-                        bookingCount = sections.size,
+                        bookingCount = sections.regular.size,
                         sortMode = sortMode,
                         showSortMenu = showSortMenu,
                         onShowSortMenuChange = { showSortMenu = it },
@@ -517,47 +541,39 @@ fun TransactionsScreen(
                 }
             }
 
-            if (sections.size == 0) {
-                item {
+            if (showEmptyCard) {
+                item(key = TX_EMPTY_KEY) {
                     EmptyTransactionsCard()
                 }
-            } else {
-                if (sections.pending.isNotEmpty()) {
-                    // Header and pending bookings form one item, so an outlined box can enclose the whole group
-                    item(key = TX_GROUP_PENDING_KEY) {
-                        val pendingNetCents = sections.pending.sumOf { tx ->
-                            val amt = displayedMonthlyAmountCents(tx, state.selectedYearMonth, fixedById, refundShares)
-                            if (tx.type == TransactionType.INCOME) amt else -amt
-                        }
-                        PendingTransactionsGroup(
-                            pending = sections.pending,
-                            pendingNetCents = pendingNetCents,
-                            showPendingRows = showPendingRows,
-                            highlightedTxId = highlightedTxId,
-                            onToggle = { pendingExpanded = !showPendingRows },
-                            txRow = txRow
+            }
+            groups.forEach { (categoryId, groupTxs) ->
+                if (sortMode == TxSortMode.CATEGORY) {
+                    item(key = "cat_header_$categoryId") {
+                        ListGroupHeader(
+                            title = "${categoryLabel(categoryId)} (${groupTxs.size})",
+                            totalCents = groupTxs.sumOf {
+                                signedRowCents(
+                                    tx = it,
+                                    amountCents = it.amountCents,
+                                    frontedCents = iouShareMaps.first[it.id] ?: 0L,
+                                    repaidCents = iouShareMaps.second[it.id] ?: 0L
+                                )
+                            }
                         )
                     }
                 }
-                groups.forEach { (categoryId, groupTxs) ->
-                    if (sortMode == TxSortMode.CATEGORY) {
-                        item(key = "cat_header_$categoryId") {
-                            CategoryGroupHeader(
-                                name = categoryLabel(categoryId),
-                                count = groupTxs.size,
-                                totalCents = groupTxs.sumOf {
-                                    BookingImpactCalculations.signedImpactForMonth(
-                                        tx = it,
-                                        yearMonth = state.selectedYearMonth,
-                                        frontedCents = iouShareMaps.first[it.id] ?: 0L,
-                                        repaidCents = iouShareMaps.second[it.id] ?: 0L,
-                                        refundShare = refundShares[it.id]
-                                    )
-                                }
-                            )
-                        }
-                    }
-                    items(groupTxs, key = { it.id }) { tx -> txRow(tx) }
+                items(groupTxs, key = { it.id }) { tx -> txRow(tx) }
+            }
+            if (notBookedParts.isNotEmpty()) {
+                item(key = TX_NOT_BOOKED_KEY) {
+                    NotBookedGroup(
+                        title = if (listYearMonth == null) "Noch nicht gebucht" else "Nicht in diesem Monat gebucht",
+                        parts = notBookedParts,
+                        expanded = notBookedExpanded,
+                        highlightedTxId = highlightedTxId,
+                        onToggle = toggleNotBooked.takeUnless { notBookedAlwaysOpen },
+                        txRow = txRow
+                    )
                 }
             }
         }

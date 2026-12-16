@@ -71,11 +71,11 @@ private val helpSections = listOf(
         "Buchungen",
         listOf(
             "Filter: „Ungeprüft“, Ausgaben, Einnahmen, Rückzahlungen, Umbuchungen und Fixposten. Dazu kommen Suche, Sortierung sowie Konto- und Kategoriefilter.",
-            "„Ausstehende Buchungen“ sind geplante Fixposten, die von der Bank noch nicht bestätigt wurden.",
+            "Die Liste zeigt nur, was im Monat wirklich gebucht wurde. Offene Fixposten und umgelegte Beträge aus anderen Monaten stehen ganz unten hinter „Nicht in diesem Monat gebucht“.",
             "Das ⋮-Menü einer Buchung bietet „Bekomme ich zurück (verliehen)“, „Als Rückzahlung markieren“, „Kategorie ändern“ und „Bearbeiten“. Verstecken und Löschen stehen ganz unten im Bearbeiten-Dialog.",
             "Verliehenes Geld: Trage bei der Ausgabe ein, wie viel du zurückbekommst, auf Wunsch mit Namen. Das kann auch nur ein Teil sein, z. B. 20 € von einem gemeinsamen Essen. Dieser Betrag zählt nicht als deine Ausgabe. Markierst du den Eingang später als Rückzahlung, wählst du dort das verliehene Geld aus. Kommt weniger zurück, bleibt der Rest offen.",
             "Rückzahlungen (Retouren, Erstattungen) werden mit der ursprünglichen Ausgabe verrechnet. Du wählst, in welchem Monat sie zählen.",
-            "Eine verteilte Buchung („Aufs Jahr umgelegt“) steht in jedem Monat, in dem sie zählt, mit dem Anteil pro Monat und dem ganzen Betrag in Grau. Zählt sie im Monat der Zahlung noch nicht, ist sie dort ausgegraut.",
+            "Eine umgelegte Buchung steht im Monat der Zahlung mit dem bezahlten Betrag, in den anderen Monaten unter „Umgelegte Beträge“ mit ihrem Anteil. Zählt sie im Monat der Zahlung noch nicht, ist sie dort ausgegraut.",
             "Im Bearbeiten-Dialog: „Kategorie für diesen Anbieter merken“ und Kosten aufs Jahr oder einen variablen Zeitraum verteilen. Seltener Gebrauchtes liegt unter „Weitere Optionen“: Rückzahlungen der Ausgabe, mit Fixkosten verknüpfen, „Nachzahlung – auf mehrere Monate verteilen“ und Kosten abziehen für Einnahmen sowie „Teil einer Buchung ändern / aufteilen“ (z. B. beim Einkauf Bargeld abgehoben).",
             "Bargeld: Umbuchung „Geld abheben (→ Bargeld)“ oder „Bargeld → Konto“. Das Bargeld-Konto wird bei Bedarf automatisch angelegt.",
             "Versteckte Buchungen zählen nicht zum Saldo. Du holst sie unter „Einstellungen → Versteckte Buchungen“ zurück."

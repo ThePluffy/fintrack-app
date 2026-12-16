@@ -1,5 +1,5 @@
 // One booking row of the Buchungen list (amount, badges, refund / IOU / cost hints, overflow menu).
-// Used by TransactionsScreen.kt for pending, regular and transfer bookings.
+// Used by TransactionsScreen.kt for all bookings, also the ones that are not booked yet.
 
 package com.example.ui.screens
 
@@ -59,6 +59,7 @@ private const val GREYED_OUT_ALPHA = 0.6f
 internal fun TransactionRowCard(
     tx: TransactionEntity,
     selectedYearMonth: String,
+    /** What was paid, or only this month's share of a payment from another month (see [rowAmountCents]) */
     displayAmountCents: Long,
     categoryName: String?,
     isAnnualBudget: Boolean,
@@ -69,7 +70,7 @@ internal fun TransactionRowCard(
     transferAccountName: String?,
     viewedFromReceivingAccount: Boolean = false,
     linkedFixedTitle: String?,
-    /** Set for bookings spread over several months (monthly share, or greyed out in a payment month that doesn't count) */
+    /** Set for bookings spread over several months, in the month they were paid */
     spread: SpreadDisplay? = null,
     linkedExpense: TransactionEntity?,
     refundedTotalCents: Long,
@@ -237,19 +238,12 @@ internal fun TransactionRowCard(
                         color = ext.positive
                     )
                 }
-                if (spread?.label != null) {
+                if (spread != null) {
                     Text(
                         text = spread.label,
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isGreyedOut) MaterialTheme.colorScheme.onSurfaceVariant else ext.accentText,
                         modifier = Modifier.testTag("tx_spread_label_${tx.id}")
-                    )
-                }
-                if (spread?.bookedNote != null) {
-                    Text(
-                        text = spread.bookedNote,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
@@ -356,12 +350,10 @@ internal fun TransactionRowCard(
             }
 
             Column(horizontalAlignment = Alignment.End) {
-                // Counts 0 in this month, but the row still tells what was paid
-                val shownCents = if (isGreyedOut) tx.amountCents else displayAmountCents
                 val displayAmount = when {
                     isIncome || isRefund || tx.isTransferCounterpart || viewedFromReceivingAccount ->
-                        CurrencyUtils.formatEuro(shownCents, showPlus = true)
-                    else -> "-${CurrencyUtils.formatEuro(shownCents)}"
+                        CurrencyUtils.formatEuro(displayAmountCents, showPlus = true)
+                    else -> "-${CurrencyUtils.formatEuro(displayAmountCents)}"
                 }
                 val amountColor = when {
                     isGreyedOut -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -375,20 +367,6 @@ internal fun TransactionRowCard(
                     color = amountColor,
                     fontWeight = FontWeight.SemiBold
                 )
-                if (spread?.isMonthlyShare == true) {
-                    Text(
-                        text = "pro Monat",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (spread?.totalNote != null) {
-                    Text(
-                        text = spread.totalNote,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
 
             Box {
