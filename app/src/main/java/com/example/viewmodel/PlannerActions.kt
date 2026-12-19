@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 /**
  * What-if planner sandbox of [FinanzKompassViewModel]: planner items, horizon, the computed projection and the saved
@@ -50,6 +51,27 @@ class PlannerActions(
     /** Saved scenario the plan is compared with, null for the real data. */
     private val _compareScenario = MutableStateFlow<PlannerScenarioEntity?>(null)
     val compareScenario: StateFlow<PlannerScenarioEntity?> = _compareScenario.asStateFlow()
+
+    init {
+        // A data reset, a backup restore or an undo replaces the saved scenarios underneath the planner: it must
+        // neither compare with nor save to one that is gone, and compares with the stored version of the other
+        core.scope.launch {
+            var listedBefore = emptySet<Long>()
+            scenarios.collect { list ->
+                val byId = list.associateBy { it.id }
+                // Only one that was listed and is gone now: a scenario just saved may not be listed yet
+                val active = _activeScenarioId.value
+                if (active != null && active in listedBefore && active !in byId) _activeScenarioId.value = null
+                listedBefore = byId.keys
+                val compared = _compareScenario.value ?: return@collect
+                val stored = byId[compared.id]
+                if (stored != compared) {
+                    _compareScenario.value = stored
+                    recomputePlannerOutputs()
+                }
+            }
+        }
+    }
 
     // --- What-If Planner Sandbox ---
 
@@ -108,7 +130,7 @@ class PlannerActions(
         val newItem = PlannerItem(
             id = "custom_${System.currentTimeMillis()}",
             title = title.trim(),
-            amountCents = amountCents.coerceAtLeast(100L),
+            amountCents = amountCents.coerceAtLeast(1L),
             divisor = divisor.coerceIn(1, 12),
             isIncome = isIncome,
             isBudget = isBudget,
