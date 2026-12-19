@@ -28,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -75,7 +76,8 @@ fun BudgetsScreen(
     onOpenMonthEndSavingsDialog: () -> Unit,
     onOpenAnnualExpenses: () -> Unit,
     onAddSavingsGoal: () -> Unit,
-    onEditSavingsGoal: (SavingsGoalEntity) -> Unit
+    onEditSavingsGoal: (SavingsGoalEntity) -> Unit,
+    onSetCarryDeficit: (yearMonth: String, enabled: Boolean) -> Unit = { _, _ -> }
 ) {
     val ext = LocalFinanceColors.current
     val activeYear = DateUtils.yearOf(state.selectedYearMonth)
@@ -158,6 +160,32 @@ fun BudgetsScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                if (pfm.previousMonthDeficitCents > 0L) {
+                    val previousMonth = DateUtils.formatMonthYearGerman(DateUtils.addMonths(state.selectedYearMonth, -1))
+                    val deficit = CurrencyUtils.formatEuro(pfm.previousMonthDeficitCents)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (pfm.carryDeficitEnabled) {
+                                "−$deficit aus $previousMonth übernommen"
+                            } else {
+                                "Minus aus $previousMonth ($deficit) nicht übernommen"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (pfm.carryDeficitEnabled) ext.negative else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = pfm.carryDeficitEnabled,
+                            onCheckedChange = { onSetCarryDeficit(state.selectedYearMonth, it) },
+                            modifier = Modifier.testTag("budgets_carry_deficit_switch")
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(10.dp))

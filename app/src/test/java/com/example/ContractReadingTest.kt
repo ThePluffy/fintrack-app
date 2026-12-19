@@ -198,7 +198,7 @@ class ContractReadingTest {
                 assertEquals("Strom" to "", c.getString(0) to c.getString(1))
             }
         }
-        assertEquals(16, AppDatabase.ALL_MIGRATIONS.last().endVersion)
+        assertEquals(17, AppDatabase.ALL_MIGRATIONS.last().endVersion)
         assertNull(AppDatabase.ALL_MIGRATIONS.toList().zipWithNext().firstOrNull { (a, b) -> a.endVersion != b.startVersion })
     }
 }

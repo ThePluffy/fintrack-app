@@ -184,7 +184,9 @@ class SettingsActions(
             insuranceChecks = repository.getInsuranceChecksOnce(),
             lifeProfile = repository.getLifeProfileOnce(),
             tariffAlerts = repository.getAllTariffAlertsOnce(),
-            iouShares = repository.getIouSharesOnce()
+            iouShares = repository.getIouSharesOnce(),
+            monthSettings = repository.getMonthSettingsOnce(),
+            plannerScenarios = repository.getPlannerScenariosOnce()
         )
     }
 
@@ -202,7 +204,9 @@ class SettingsActions(
             insuranceChecks = payload.insuranceChecks,
             lifeProfile = payload.lifeProfile,
             tariffAlerts = payload.tariffAlerts,
-            iouShares = payload.iouShares
+            iouShares = payload.iouShares,
+            monthSettings = payload.monthSettings,
+            plannerScenarios = payload.plannerScenarios
         )
     }
 

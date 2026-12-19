@@ -12,7 +12,9 @@ import com.example.data.model.FixedItemType
 import com.example.data.model.InsuranceCheckEntity
 import com.example.data.model.IouShareEntity
 import com.example.data.model.MerchantRuleEntity
+import com.example.data.model.MonthSettingEntity
 import com.example.data.model.MonthlySavingsEntity
+import com.example.data.model.PlannerScenarioEntity
 import com.example.data.model.SavingsGoalEntity
 import com.example.data.model.TariffAlertEntity
 import com.example.data.model.TransactionEntity
@@ -43,6 +45,8 @@ class FinanceRepository(private val dao: FinanzKompassDao, private val database:
     val transactions: Flow<List<TransactionEntity>> = dao.observeAllTransactions()
     val merchantRules: Flow<List<MerchantRuleEntity>> = dao.observeMerchantRules()
     val monthlySavings: Flow<List<MonthlySavingsEntity>> = dao.observeMonthlySavings()
+    val monthSettings: Flow<List<MonthSettingEntity>> = dao.observeMonthSettings()
+    val plannerScenarios: Flow<List<PlannerScenarioEntity>> = dao.observePlannerScenarios()
     val savingsGoals: Flow<List<SavingsGoalEntity>> = dao.observeSavingsGoals()
     val insuranceChecks: Flow<List<InsuranceCheckEntity>> = dao.observeInsuranceChecks()
     val lifeProfile: Flow<UserLifeProfileEntity?> = dao.observeLifeProfile()
@@ -61,6 +65,8 @@ class FinanceRepository(private val dao: FinanzKompassDao, private val database:
     suspend fun getAllTransactionsOnce() = dao.getAllTransactionsOnce()
     suspend fun getMerchantRulesOnce() = dao.getMerchantRulesOnce()
     suspend fun getMonthlySavingsOnce() = dao.getMonthlySavingsOnce()
+    suspend fun getMonthSettingsOnce() = dao.getMonthSettingsOnce()
+    suspend fun getPlannerScenariosOnce() = dao.getPlannerScenariosOnce()
     suspend fun getSavingsGoalsOnce() = dao.getSavingsGoalsOnce()
     suspend fun getInsuranceChecksOnce() = dao.getInsuranceChecksOnce()
     suspend fun getLifeProfileOnce() = dao.getLifeProfileOnce() ?: UserLifeProfileEntity(id = 1)
@@ -110,6 +116,11 @@ class FinanceRepository(private val dao: FinanzKompassDao, private val database:
 
     suspend fun upsertMonthlySavings(entry: MonthlySavingsEntity) = dao.upsertMonthlySavings(entry)
     suspend fun deleteMonthlySavings(yearMonth: String) = dao.deleteMonthlySavings(yearMonth)
+
+    suspend fun upsertMonthSetting(entry: MonthSettingEntity) = dao.upsertMonthSetting(entry)
+
+    suspend fun upsertPlannerScenario(scenario: PlannerScenarioEntity): Long = dao.upsertPlannerScenario(scenario)
+    suspend fun deletePlannerScenario(id: Long) = dao.deletePlannerScenario(id)
 
     suspend fun upsertSavingsGoal(goal: SavingsGoalEntity): Long = dao.upsertSavingsGoal(goal)
     suspend fun deleteSavingsGoal(goal: SavingsGoalEntity) = dao.deleteSavingsGoal(goal)
@@ -252,7 +263,9 @@ class FinanceRepository(private val dao: FinanzKompassDao, private val database:
         insuranceChecks: List<InsuranceCheckEntity>,
         lifeProfile: UserLifeProfileEntity?,
         tariffAlerts: List<TariffAlertEntity> = emptyList(),
-        iouShares: List<IouShareEntity> = emptyList()
+        iouShares: List<IouShareEntity> = emptyList(),
+        monthSettings: List<MonthSettingEntity> = emptyList(),
+        plannerScenarios: List<PlannerScenarioEntity> = emptyList()
     ) {
         dao.replaceAllData(
             accounts = accounts,
@@ -267,7 +280,9 @@ class FinanceRepository(private val dao: FinanzKompassDao, private val database:
             insuranceChecks = insuranceChecks,
             lifeProfile = lifeProfile,
             tariffAlerts = tariffAlerts,
-            iouShares = iouShares
+            iouShares = iouShares,
+            monthSettings = monthSettings,
+            plannerScenarios = plannerScenarios
         )
     }
 }

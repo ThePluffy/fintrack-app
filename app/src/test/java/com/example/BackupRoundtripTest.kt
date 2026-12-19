@@ -54,6 +54,22 @@ class BackupRoundtripTest {
     }
 
     @Test
+    fun `month settings and planner scenarios survive a backup roundtrip and are empty in older backups`() {
+        val settings = listOf(com.example.data.model.MonthSettingEntity("2026-12", carryDeficit = false))
+        val scenarios = listOf(
+            com.example.data.model.PlannerScenarioEntity(id = 3, name = "Umzug", itemsJson = "[]", horizonMonths = 24, updatedAt = 5L)
+        )
+        val json = BackupSerializer.exportFullJson(payload().copy(monthSettings = settings, plannerScenarios = scenarios))
+        val restored = BackupSerializer.parseFullJson(json)
+        assertEquals(settings, restored.monthSettings)
+        assertEquals(scenarios, restored.plannerScenarios)
+
+        val old = JSONObject(json).apply { remove("monthSettings"); remove("plannerScenarios") }
+        val restoredOld = BackupSerializer.parseFullJson(old.toString())
+        assertEquals(0, restoredOld.monthSettings.size + restoredOld.plannerScenarios.size)
+    }
+
+    @Test
     fun `older backups without start month derive it from the earliest linked booking`() {
         val json = JSONObject(BackupSerializer.exportFullJson(payload()))
         json.getJSONArray("fixedItems").getJSONObject(0).remove("startYearMonth")

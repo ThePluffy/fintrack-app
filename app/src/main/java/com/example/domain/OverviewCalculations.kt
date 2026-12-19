@@ -34,6 +34,7 @@ object OverviewCalculations {
             .sumOf { it.monthlyEquivalentCents() }
         val monthlyBudgets = budgets.filter { it.period == BudgetPeriod.MONTHLY }
         val plannedMonthlyBudgets = monthlyBudgets.sumOf { it.limitCents }
+        val carry = overview.carriedDeficitCents
         val extraAllocatedMonthly = allocations
             .filter { alloc -> monthlyBudgets.any { BudgetCalculations.allocationAppliesTo(alloc, it, selectedYearMonth) } }
             .sumOf { it.amountCents }
@@ -44,8 +45,46 @@ object OverviewCalculations {
             extraAllocatedMonthlyCents = extraAllocatedMonthly,
             budgetSpentCents = overview.budgetSpentCents,
             unbudgetedSpentCents = overview.unbudgetedVariableExpensesCents,
-            excessRefundCents = overview.unbudgetedExcessRefundCents
+            excessRefundCents = overview.unbudgetedExcessRefundCents,
+            carriedDeficitCents = carry
         )
+    }
+
+    /** How far back a minus can be carried from month to month. */
+    private const val MAX_CARRY_MONTHS = 12
+
+    /** Minus of a month and what of it reaches the next one. */
+    data class Carry(
+        /** Minus at the end of the month before [selectedYearMonth], with what it took over itself (>= 0). */
+        val previousMonthDeficitCents: Long,
+        /** What [selectedYearMonth] takes over: [previousMonthDeficitCents], or 0 when its switch is off. */
+        val carriedCents: Long
+    )
+
+    /**
+     * Minus that [selectedYearMonth] takes over from the month before: what that month spent beyond its money
+     * ([availableOf], before any carry) plus what it took over itself, so a minus runs on until a month makes up
+     * for it. Only completed months (before [currentYearMonth]) hand a minus on, months in [carryOffMonths] take
+     * nothing over. "Freies Geld" of the year is not touched: the minus is part of it already.
+     */
+    fun computeCarry(
+        selectedYearMonth: String,
+        currentYearMonth: String,
+        firstYearMonth: String?,
+        carryOffMonths: Set<String>,
+        availableOf: (String) -> Long
+    ): Carry {
+        if (firstYearMonth == null || firstYearMonth >= selectedYearMonth) return Carry(0L, 0L)
+        val earliest = DateUtils.addMonths(selectedYearMonth, -MAX_CARRY_MONTHS)
+        var ym = maxOf(firstYearMonth, earliest)
+        var carryInto = 0L
+        var deficit = 0L
+        while (ym < selectedYearMonth) {
+            deficit = if (ym < currentYearMonth) (carryInto - availableOf(ym)).coerceAtLeast(0L) else 0L
+            ym = DateUtils.addMonths(ym, 1)
+            carryInto = if (ym in carryOffMonths) 0L else deficit
+        }
+        return Carry(previousMonthDeficitCents = deficit, carriedCents = carryInto)
     }
 
     /**
@@ -61,7 +100,8 @@ object OverviewCalculations {
         transactions: List<TransactionEntity>,
         allocations: List<BudgetAllocationEntity>,
         todayDateKey: Int = DateUtils.currentDateKey(),
-        iouShares: List<IouShareEntity> = emptyList()
+        iouShares: List<IouShareEntity> = emptyList(),
+        carriedDeficitCents: Long = 0L
     ): OverviewSummary {
         val remainingDays = DateUtils.remainingDaysInFinancialMonth(selectedYearMonth, financialMonthStartDay, todayDateKey)
         val totalIncome = MonthlyTotalCalculations.computeMonthlyIncomeCents(
@@ -82,7 +122,8 @@ object OverviewCalculations {
             selectedYearMonth, transactions, categories, budgets, iouShares
         )
         val outside = spendingOutsideBudgets(monthlyNets, monthlyProgress.map { it.budget.categoryId }.toSet())
-        val available = totalIncome - fixedExp - budgetSpent - outside.signedNetCents + outside.budgetedExcessRefundCents
+        val available = totalIncome - fixedExp - budgetSpent - outside.signedNetCents + outside.budgetedExcessRefundCents -
+            carriedDeficitCents
 
         // Net annual-category expenses occurring in the selected month (informational badge only)
         val annualMonthNets = MonthlyTotalCalculations.annualCategoryNets(
@@ -93,7 +134,7 @@ object OverviewCalculations {
         )
 
         val spentBudgets = monthlyProgress.filter { it.netSpentCents > 0L }
-        val segments = barSegments(fixedExp, spentBudgets, outside, available)
+        val segments = barSegments(fixedExp, spentBudgets, outside, available, carriedDeficitCents, selectedYearMonth)
         return OverviewSummary(
             selectedYearMonth = selectedYearMonth,
             remainingDays = remainingDays,
@@ -113,7 +154,8 @@ object OverviewCalculations {
             unbudgetedExcessRefundCents = outside.allExcessRefundCents,
             dailyAvailableCents = dailyAllowanceCents(
                 selectedYearMonth, remainingDays, available, fixedItems, todayDateKey, financialMonthStartDay
-            )
+            ),
+            carriedDeficitCents = carriedDeficitCents
         )
     }
 
@@ -157,9 +199,17 @@ object OverviewCalculations {
         fixedExp: Long,
         spentBudgets: List<BudgetProgress>,
         outside: SpendingOutsideBudgets,
-        available: Long
+        available: Long,
+        carriedDeficitCents: Long = 0L,
+        selectedYearMonth: String = ""
     ): List<BarSegment> {
         val segments = mutableListOf<BarSegment>()
+        if (carriedDeficitCents > 0L) {
+            val previous = DateUtils.formatMonthYearGerman(DateUtils.addMonths(selectedYearMonth, -1))
+            segments.add(
+                BarSegment(id = "carry", label = "Minus aus $previous", amountCents = carriedDeficitCents, colorHex = "#EF4444", targetTab = 1)
+            )
+        }
         if (fixedExp > 0L) {
             segments.add(BarSegment(id = "fixed", label = "Fixkosten", amountCents = fixedExp, colorHex = "#857AF5", targetTab = 2))
         }

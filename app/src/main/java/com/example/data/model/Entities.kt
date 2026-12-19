@@ -294,6 +294,23 @@ data class MonthlySavingsEntity(
     val confirmedAt: Long = System.currentTimeMillis()
 )
 
+/** Per-month choice: whether the minus of the month before is carried into this month (default yes). */
+@Entity(tableName = "month_settings")
+data class MonthSettingEntity(
+    @PrimaryKey val yearMonth: String,
+    val carryDeficit: Boolean = true
+)
+
+/** A saved what-if plan: its planner items as JSON and the period it was looked at. */
+@Entity(tableName = "planner_scenarios")
+data class PlannerScenarioEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val itemsJson: String,
+    val horizonMonths: Int = 12,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
 @Entity(tableName = "savings_goals")
 data class SavingsGoalEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,

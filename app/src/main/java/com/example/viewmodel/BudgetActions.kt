@@ -5,6 +5,7 @@ import com.example.data.model.BudgetEntity
 import com.example.data.model.BudgetPeriod
 import com.example.data.model.CategoryEntity
 import com.example.data.model.IncomeAllocationScope
+import com.example.data.model.MonthSettingEntity
 import com.example.data.model.MonthlySavingsEntity
 import com.example.data.model.SavingsGoalEntity
 import com.example.domain.BookingImpactCalculations
@@ -225,6 +226,11 @@ class BudgetActions(
                 repository.upsertBudgetAllocation(allocation)
             }
         }
+    }
+
+    /** Whether [yearMonth] takes over the minus of the month before. */
+    fun setCarryDeficit(yearMonth: String, enabled: Boolean) {
+        core.launchIo { repository.upsertMonthSetting(MonthSettingEntity(yearMonth = yearMonth, carryDeficit = enabled)) }
     }
 
     fun saveMonthlySavingsDecision(yearMonth: String, savedCents: Long, targetGoalId: Long?) {

@@ -15,7 +15,9 @@ import com.example.data.model.FixedItemEntity
 import com.example.data.model.InsuranceCheckEntity
 import com.example.data.model.IouShareEntity
 import com.example.data.model.MerchantRuleEntity
+import com.example.data.model.MonthSettingEntity
 import com.example.data.model.MonthlySavingsEntity
+import com.example.data.model.PlannerScenarioEntity
 import com.example.data.model.SavingsGoalEntity
 import com.example.data.model.TariffAlertEntity
 import com.example.data.model.TransactionEntity
@@ -216,6 +218,35 @@ interface FinanzKompassDao {
     @Query("DELETE FROM monthly_savings")
     suspend fun clearMonthlySavings()
 
+    // Month settings
+    @Query("SELECT * FROM month_settings ORDER BY yearMonth ASC")
+    fun observeMonthSettings(): Flow<List<MonthSettingEntity>>
+
+    @Query("SELECT * FROM month_settings ORDER BY yearMonth ASC")
+    suspend fun getMonthSettingsOnce(): List<MonthSettingEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMonthSetting(entry: MonthSettingEntity)
+
+    @Query("DELETE FROM month_settings")
+    suspend fun clearMonthSettings()
+
+    // Planner scenarios
+    @Query("SELECT * FROM planner_scenarios ORDER BY name COLLATE NOCASE ASC")
+    fun observePlannerScenarios(): Flow<List<PlannerScenarioEntity>>
+
+    @Query("SELECT * FROM planner_scenarios ORDER BY name COLLATE NOCASE ASC")
+    suspend fun getPlannerScenariosOnce(): List<PlannerScenarioEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlannerScenario(scenario: PlannerScenarioEntity): Long
+
+    @Query("DELETE FROM planner_scenarios WHERE id = :id")
+    suspend fun deletePlannerScenario(id: Long)
+
+    @Query("DELETE FROM planner_scenarios")
+    suspend fun clearPlannerScenarios()
+
     // Savings Goals
     @Query("SELECT * FROM savings_goals ORDER BY id ASC")
     fun observeSavingsGoals(): Flow<List<SavingsGoalEntity>>
@@ -315,6 +346,8 @@ interface FinanzKompassDao {
         clearFixedItems()
         clearMerchantRules()
         clearMonthlySavings()
+        clearMonthSettings()
+        clearPlannerScenarios()
         clearSavingsGoals()
         clearInsuranceChecks()
         clearLifeProfile()
@@ -350,7 +383,9 @@ interface FinanzKompassDao {
         insuranceChecks: List<InsuranceCheckEntity>,
         lifeProfile: UserLifeProfileEntity?,
         tariffAlerts: List<TariffAlertEntity>,
-        iouShares: List<IouShareEntity> = emptyList()
+        iouShares: List<IouShareEntity> = emptyList(),
+        monthSettings: List<MonthSettingEntity> = emptyList(),
+        plannerScenarios: List<PlannerScenarioEntity> = emptyList()
     ) {
         clearAllTablesData()
         accounts.forEach { upsertAccount(it) }
@@ -366,6 +401,8 @@ interface FinanzKompassDao {
         insuranceChecks.forEach { upsertInsuranceCheck(it) }
         if (lifeProfile != null) upsertLifeProfile(lifeProfile)
         tariffAlerts.forEach { upsertTariffAlert(it) }
+        monthSettings.forEach { upsertMonthSetting(it) }
+        plannerScenarios.forEach { upsertPlannerScenario(it) }
         AppDatabase.seedDefaultsIfEmpty(this)
     }
 }

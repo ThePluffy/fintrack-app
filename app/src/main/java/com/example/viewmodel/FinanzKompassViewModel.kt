@@ -20,6 +20,7 @@ import com.example.data.model.FixedItemType
 import com.example.data.model.InsuranceCheckEntity
 import com.example.data.model.IouShareEntity
 import com.example.data.model.MerchantRuleEntity
+import com.example.data.model.MonthSettingEntity
 import com.example.data.model.MonthlySavingsEntity
 import com.example.data.model.SavingsGoalEntity
 import com.example.data.model.TariffAlertEntity
@@ -153,9 +154,10 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             repository.savingsGoals,
             repository.insuranceChecks,
             repository.iouShares
-        ) { goals, insurances, iouShares -> Triple(goals, insurances, iouShares) }
-    ) { (transactions, rules, savings), (goals, insurances, iouShares) ->
-        SecondaryDataBundle(transactions, rules, savings, goals, insurances, iouShares)
+        ) { goals, insurances, iouShares -> Triple(goals, insurances, iouShares) },
+        repository.monthSettings
+    ) { (transactions, rules, savings), (goals, insurances, iouShares), monthSettings ->
+        SecondaryDataBundle(transactions, rules, savings, goals, insurances, iouShares, monthSettings)
     }
 
     // Core data flow group 3
@@ -241,8 +243,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         val currentMonthSaving = sec.savings.firstOrNull { it.yearMonth == activeYm }
 
         // Including hidden bookings (the calculator skips them): a removed auto-booking means "not due this month"
-        val overview = OverviewCalculations.computeOverviewSummary(
-            selectedYearMonth = activeYm,
+        fun overviewOf(ym: String, carriedDeficitCents: Long = 0L) = OverviewCalculations.computeOverviewSummary(
+            selectedYearMonth = ym,
             financialMonthStartDay = meta.settings.financialMonthStartDay,
             fixedItems = core.fixedItems,
             budgets = core.budgets,
@@ -250,14 +252,27 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             transactions = calcTransactions,
             allocations = core.allocations,
             todayDateKey = meta.todayDateKey,
-            iouShares = sec.iouShares
+            iouShares = sec.iouShares,
+            carriedDeficitCents = carriedDeficitCents
         )
+        // A minus of the month before is taken over unless the user switched it off for this month
+        val carryOffMonths = sec.monthSettings.filter { !it.carryDeficit }.mapTo(HashSet()) { it.yearMonth }
+        val carry = OverviewCalculations.computeCarry(
+            selectedYearMonth = activeYm,
+            currentYearMonth = currentYm,
+            firstYearMonth = availableMonths.firstOrNull(),
+            carryOffMonths = carryOffMonths
+        ) { ym -> overviewOf(ym).availableCents }
+        val overview = overviewOf(activeYm, carry.carriedCents)
         val plannedFreeMoney = OverviewCalculations.computePlannedFreeMoneySummary(
             selectedYearMonth = activeYm,
             fixedItems = core.fixedItems,
             overview = overview,
             budgets = core.budgets,
             allocations = core.allocations
+        ).copy(
+            previousMonthDeficitCents = carry.previousMonthDeficitCents,
+            carryDeficitEnabled = activeYm !in carryOffMonths
         )
 
         // Auto-generated Fixposten placeholders that are already covered by a real booking (e.g. an annual
@@ -716,6 +731,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     fun allocateFreeYearMoneyToBudget(budget: BudgetEntity, partAmountCents: Long, note: String = "") =
         budgetActions.allocateFreeYearMoneyToBudget(budget, partAmountCents, note)
     fun removeBudgetAllocation(allocation: BudgetAllocationEntity) = budgetActions.removeBudgetAllocation(allocation)
+    fun setCarryDeficit(yearMonth: String, enabled: Boolean) = budgetActions.setCarryDeficit(yearMonth, enabled)
     fun saveMonthlySavingsDecision(yearMonth: String, savedCents: Long, targetGoalId: Long? = null) =
         budgetActions.saveMonthlySavingsDecision(yearMonth, savedCents, targetGoalId)
     fun saveSavingsGoal(
@@ -997,7 +1013,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         val savings: List<MonthlySavingsEntity>,
         val goals: List<SavingsGoalEntity>,
         val insurances: List<InsuranceCheckEntity>,
-        val iouShares: List<IouShareEntity>
+        val iouShares: List<IouShareEntity>,
+        val monthSettings: List<MonthSettingEntity>
     )
 
     private data class MetaDataBundle(

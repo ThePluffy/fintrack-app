@@ -691,7 +691,8 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                                             onOpenMonthEndSavingsDialog = { showMonthEndSavingsDialog = true },
                                             onOpenAnnualExpenses = { overlayScreen = ActiveOverlayScreen.ANNUAL_EXPENSES },
                                             onAddSavingsGoal = { showNewSavingsGoalDialog = true },
-                                            onEditSavingsGoal = { goal -> editingSavingsGoal = goal }
+                                            onEditSavingsGoal = { goal -> editingSavingsGoal = goal },
+                                            onSetCarryDeficit = viewModel::setCarryDeficit
                                         )
 
                                         2 -> FixedCostsScreen(

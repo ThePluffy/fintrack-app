@@ -10,7 +10,9 @@ import com.example.data.model.FixedItemEntity
 import com.example.data.model.InsuranceCheckEntity
 import com.example.data.model.IouShareEntity
 import com.example.data.model.MerchantRuleEntity
+import com.example.data.model.MonthSettingEntity
 import com.example.data.model.MonthlySavingsEntity
+import com.example.data.model.PlannerScenarioEntity
 import com.example.data.model.SavingsGoalEntity
 import com.example.data.model.TariffAlertEntity
 import com.example.data.model.TransactionEntity
@@ -33,7 +35,9 @@ data class FullBackupPayload(
     val insuranceChecks: List<InsuranceCheckEntity>,
     val lifeProfile: UserLifeProfileEntity?,
     val tariffAlerts: List<TariffAlertEntity> = emptyList(),
-    val iouShares: List<IouShareEntity> = emptyList()
+    val iouShares: List<IouShareEntity> = emptyList(),
+    val monthSettings: List<MonthSettingEntity> = emptyList(),
+    val plannerScenarios: List<PlannerScenarioEntity> = emptyList()
 )
 
 object BackupSerializer {
@@ -253,6 +257,21 @@ object BackupSerializer {
             }
         })
 
+        root.put("monthSettings", JSONArray().apply {
+            payload.monthSettings.forEach { m ->
+                put(JSONObject().apply { put("yearMonth", m.yearMonth); put("carryDeficit", m.carryDeficit) })
+            }
+        })
+
+        root.put("plannerScenarios", JSONArray().apply {
+            payload.plannerScenarios.forEach { s ->
+                put(JSONObject().apply {
+                    put("id", s.id); put("name", s.name); put("itemsJson", s.itemsJson)
+                    put("horizonMonths", s.horizonMonths); put("updatedAt", s.updatedAt)
+                })
+            }
+        })
+
         payload.lifeProfile?.let { p ->
             root.put("lifeProfile", JSONObject().apply {
                 put("housingType", p.housingType); put("employmentStatus", p.employmentStatus)
@@ -304,7 +323,17 @@ object BackupSerializer {
             insuranceChecks = root.mapObjects("insuranceChecks") { o, _ -> parseInsuranceCheck(o) },
             lifeProfile = root.optJSONObject("lifeProfile")?.let(::parseLifeProfile),
             tariffAlerts = root.mapObjects("tariffAlerts") { o, _ -> parseTariffAlert(o) }, // missing in older backups
-            iouShares = root.mapObjects("iouShares") { o, _ -> parseIouShare(o, now) }
+            iouShares = root.mapObjects("iouShares") { o, _ -> parseIouShare(o, now) },
+            // Both missing in older backups
+            monthSettings = root.mapObjects("monthSettings") { o, _ ->
+                MonthSettingEntity(yearMonth = o.getString("yearMonth"), carryDeficit = o.optBoolean("carryDeficit", true))
+            },
+            plannerScenarios = root.mapObjects("plannerScenarios") { o, _ ->
+                PlannerScenarioEntity(
+                    id = o.optLong("id"), name = o.getString("name"), itemsJson = o.optString("itemsJson", "[]"),
+                    horizonMonths = o.optInt("horizonMonths", 12), updatedAt = o.optLong("updatedAt", now)
+                )
+            }
         )
     }
 

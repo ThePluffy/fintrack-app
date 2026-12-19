@@ -66,7 +66,9 @@ data class OverviewSummary(
     /** Net excess refunds beyond expenses in unbudgeted/budgeted monthly categories that increase [availableCents]. */
     val unbudgetedExcessRefundCents: Long = 0L,
     /** Safe-to-spend amount per remaining day (including today) for the active/future month (>= 0). */
-    val dailyAvailableCents: Long = 0L
+    val dailyAvailableCents: Long = 0L,
+    /** Minus of the month before that this month takes over (>= 0), already deducted from [availableCents]. */
+    val carriedDeficitCents: Long = 0L
 ) {
     /** Everything spent this month beyond the fixed costs: inside and outside of budgets */
     val variableExpensesCents: Long get() = budgetSpentCents + unbudgetedVariableExpensesCents
@@ -129,7 +131,12 @@ data class PlannedFreeMoneySummary(
     val extraAllocatedMonthlyCents: Long = 0L,
     val budgetSpentCents: Long = 0L,
     val unbudgetedSpentCents: Long = 0L,
-    val excessRefundCents: Long = 0L
+    val excessRefundCents: Long = 0L,
+    /** Minus of the month before that this month takes over (>= 0). */
+    val carriedDeficitCents: Long = 0L,
+    /** Whether a minus of the month before could be taken over: the switch is shown then, also when it is off. */
+    val previousMonthDeficitCents: Long = 0L,
+    val carryDeficitEnabled: Boolean = true
 ) {
     val plannedFreeCents: Long get() = plannedFixedIncomeCents - plannedFixedExpensesCents
     /** Positive when monthly budget limits exceed [plannedFreeCents] ("drüber"), negative when below ("drunter"). */
@@ -141,7 +148,7 @@ data class PlannedFreeMoneySummary(
     val netVariableSpentCents: Long
         get() = (budgetSpentCents + unbudgetedSpentCents - excessRefundCents).coerceAtLeast(0L)
     val remainingPlannedFreeCents: Long
-        get() = plannedFreeCents - budgetSpentCents - unbudgetedSpentCents + excessRefundCents
+        get() = plannedFreeCents - budgetSpentCents - unbudgetedSpentCents + excessRefundCents - carriedDeficitCents
 }
 
 data class YearToDateSummary(

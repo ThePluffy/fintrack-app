@@ -18,7 +18,9 @@ import com.example.data.model.InsurancePriority
 import com.example.data.model.InsuranceStatus
 import com.example.data.model.IouShareEntity
 import com.example.data.model.MerchantRuleEntity
+import com.example.data.model.MonthSettingEntity
 import com.example.data.model.MonthlySavingsEntity
+import com.example.data.model.PlannerScenarioEntity
 import com.example.data.model.SavingsGoalEntity
 import com.example.data.model.TariffAlertEntity
 import com.example.data.model.TransactionEntity
@@ -39,9 +41,11 @@ import com.example.domain.DateUtils
         InsuranceCheckEntity::class,
         UserLifeProfileEntity::class,
         TariffAlertEntity::class,
-        IouShareEntity::class
+        IouShareEntity::class,
+        MonthSettingEntity::class,
+        PlannerScenarioEntity::class
     ],
-    version = 16,
+    version = 17,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -300,6 +304,13 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `month_settings` (`yearMonth` TEXT NOT NULL, `carryDeficit` INTEGER NOT NULL, PRIMARY KEY(`yearMonth`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `planner_scenarios` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `itemsJson` TEXT NOT NULL, `horizonMonths` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)")
+            }
+        }
+
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -315,7 +326,8 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_12_13,
             MIGRATION_13_14,
             MIGRATION_14_15,
-            MIGRATION_15_16
+            MIGRATION_15_16,
+            MIGRATION_16_17
         )
 
         fun getInstance(context: Context): AppDatabase {
