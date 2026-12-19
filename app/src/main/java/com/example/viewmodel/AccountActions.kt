@@ -68,51 +68,58 @@ class AccountActions(
      */
     fun deleteAccount(accountOnScreen: AccountEntity, moveBookingsToAccountId: Long?) {
         core.launchIo {
-            val allAccounts = repository.getAccountsOnce()
-            // Work with the stored account: the screen's copy may be outdated (balance, name), and undo restores it
-            val account = allAccounts.firstOrNull { it.id == accountOnScreen.id } ?: return@launchIo
-            if (allAccounts.size <= 1) {
-                core.emitMessage("Das letzte Konto kann nicht gelöscht werden.")
-                return@launchIo
-            }
-            val targetAccount = moveBookingsToAccountId
-                ?.takeIf { it != account.id }
-                ?.let { id -> allAccounts.firstOrNull { it.id == id } }
-            val linkedTxs = repository.getAllTransactionsOnce().filter {
-                it.accountId == account.id || it.transferAccountId == account.id
-            }
-            if (linkedTxs.isNotEmpty() && targetAccount == null) {
-                val bookings = "${linkedTxs.size} Buchung${if (linkedTxs.size == 1) "" else "en"}"
-                core.emitMessage("„${account.name}“ hat noch $bookings – bitte ein Zielkonto zum Umbuchen wählen.")
-                return@launchIo
-            }
+            // No bank sync in between: it would book to the deleted account or save its old bank mapping back
+            bankStatus.withoutBankActivity { deleteAccountNow(accountOnScreen, moveBookingsToAccountId) }
+        }
+    }
 
-            // 1. - 3. All database changes land together or not at all
-            val linkedFixed = repository.atomically {
-                // 1. + 2. Bookings and balance move to the target account
-                if (targetAccount != null) {
-                    val mergedBalanceAnchor = mergedBalanceAnchor(account, targetAccount)
-                    moveBookings(linkedTxs, account.id, targetAccount.id)
-                    moveBalance(account, targetAccount, mergedBalanceAnchor)
-                }
-                // 3. Fixposten: re-point to the target account (or fall back to the default account)
-                val linkedFixed = repository.getFixedItemsOnce().filter { it.accountId == account.id }
-                linkedFixed.forEach { repository.upsertFixedItem(it.copy(accountId = targetAccount?.id)) }
-                repository.deleteAccount(account)
-                linkedFixed
-            }
-            // 4. PSD2 bank connection mapping, Trade Republic and live capture settings (stored outside the database,
-            // so only once the database changes are in)
-            val bankSnapshot = bankSync.onLocalAccountDeleted(account.id, targetAccount?.id)
-            if (bankSnapshot != null) bankStatus.refresh()
-            val settingsBefore = moveAccountSettings(account.id, targetAccount?.id)
+    private suspend fun deleteAccountNow(accountOnScreen: AccountEntity, moveBookingsToAccountId: Long?) {
+        val allAccounts = repository.getAccountsOnce()
+        // Work with the stored account: the screen's copy may be outdated (balance, name), and undo restores it
+        val account = allAccounts.firstOrNull { it.id == accountOnScreen.id } ?: return
+        if (allAccounts.size <= 1) {
+            core.emitMessage("Das letzte Konto kann nicht gelöscht werden.")
+            return
+        }
+        val targetAccount = moveBookingsToAccountId
+            ?.takeIf { it != account.id }
+            ?.let { id -> allAccounts.firstOrNull { it.id == id } }
+        val linkedTxs = repository.getAllTransactionsOnce().filter {
+            it.accountId == account.id || it.transferAccountId == account.id
+        }
+        if (linkedTxs.isNotEmpty() && targetAccount == null) {
+            val bookings = "${linkedTxs.size} Buchung${if (linkedTxs.size == 1) "" else "en"}"
+            core.emitMessage("„${account.name}“ hat noch $bookings – bitte ein Zielkonto zum Umbuchen wählen.")
+            return
+        }
 
-            val label = if (targetAccount != null && linkedTxs.isNotEmpty()) {
-                "Konto „${account.name}“ gelöscht · ${linkedTxs.size} Buchungen → „${targetAccount.name}“"
-            } else {
-                "Konto „${account.name}“ gelöscht"
+        // 1. - 3. All database changes land together or not at all
+        val linkedFixed = repository.atomically {
+            // 1. + 2. Bookings and balance move to the target account
+            if (targetAccount != null) {
+                val mergedBalanceAnchor = mergedBalanceAnchor(account, targetAccount)
+                moveBookings(linkedTxs, account.id, targetAccount.id)
+                moveBalance(account, targetAccount, mergedBalanceAnchor)
             }
-            core.pushUndo(label) {
+            // 3. Fixposten: re-point to the target account (or fall back to the default account)
+            val linkedFixed = repository.getFixedItemsOnce().filter { it.accountId == account.id }
+            linkedFixed.forEach { repository.upsertFixedItem(it.copy(accountId = targetAccount?.id)) }
+            repository.deleteAccount(account)
+            linkedFixed
+        }
+        // 4. PSD2 bank connection mapping, Trade Republic and live capture settings (stored outside the database,
+        // so only once the database changes are in)
+        val bankSnapshot = bankSync.onLocalAccountDeleted(account.id, targetAccount?.id)
+        if (bankSnapshot != null) bankStatus.refresh()
+        val settingsBefore = moveAccountSettings(account.id, targetAccount?.id)
+
+        val label = if (targetAccount != null && linkedTxs.isNotEmpty()) {
+            "Konto „${account.name}“ gelöscht · ${linkedTxs.size} Buchungen → „${targetAccount.name}“"
+        } else {
+            "Konto „${account.name}“ gelöscht"
+        }
+        core.pushUndo(label) {
+            bankStatus.withoutBankActivity {
                 repository.upsertAccount(account)
                 targetAccount?.let { repository.upsertAccount(it) }
                 linkedTxs.forEach { repository.upsertTransaction(it) }

@@ -6,6 +6,7 @@ import com.example.system.AppErrorLogger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * The bank connection state shown in the UI and the lock that keeps bank actions in order. Shared by the bank
@@ -17,6 +18,13 @@ class BankStatus(private val core: ViewModelCore) {
 
     /** One bank action (or the full reset) at a time, see [BankConnectionActions]. */
     val actionLock = Mutex()
+
+    /**
+     * Runs [block] while no bank action and no bank sync (also the background job) runs: for writes that replace
+     * the bookings, the accounts or the stored bank state, which a sync would otherwise mix with old data.
+     */
+    suspend fun <T> withoutBankActivity(block: suspend () -> T): T =
+        actionLock.withLock { core.bankSync.exclusive { block() } }
 
     /** Loads the stored bank state into [state] and (un)schedules the background sync. */
     fun refresh() {

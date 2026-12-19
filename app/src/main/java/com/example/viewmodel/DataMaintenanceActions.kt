@@ -149,7 +149,20 @@ class DataMaintenanceActions(
         core.launchIo { deleteAllTransactionsOnlyNow() }
     }
 
-    suspend fun deleteAllTransactionsOnlyNow() {
+    /**
+     * Runs [block] while no bank action, bank sync (also the background job) or CSV import writes: they would
+     * book to accounts that no longer exist or save the old bank state back. False when an import is running.
+     */
+    private suspend fun withoutBankOrImport(block: suspend () -> Unit): Boolean {
+        if (csvImportActions.isCommitting) {
+            core.emitMessage("Ein Import läuft noch. Bitte danach erneut versuchen.")
+            return false
+        }
+        bankStatus.withoutBankActivity(block)
+        return true
+    }
+
+    suspend fun deleteAllTransactionsOnlyNow() = withoutBankOrImport {
         val backup = repository.getAllTransactionsOnce()
         val iouBackup = repository.getIouSharesOnce()
         val bankSnapshot = bankStore.load()
@@ -158,10 +171,13 @@ class DataMaintenanceActions(
         bankStatus.resetImports(keepAssignments = true)
         preferences.clearNotifiedBudgetKeys()
         core.pushUndo("Alle Buchungen (${backup.size}) gelöscht") {
-            if (backup.isNotEmpty()) repository.insertTransactions(backup)
-            if (iouBackup.isNotEmpty()) repository.upsertIouShares(iouBackup)
-            bankStatus.restore(bankSnapshot)
-            preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
+            // Also the undo writes the old bank state back
+            bankStatus.withoutBankActivity {
+                if (backup.isNotEmpty()) repository.insertTransactions(backup)
+                if (iouBackup.isNotEmpty()) repository.upsertIouShares(iouBackup)
+                bankStatus.restore(bankSnapshot)
+                preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
+            }
         }
     }
 
@@ -169,7 +185,7 @@ class DataMaintenanceActions(
         core.launchIo { deleteEverythingAndResetNow() }
     }
 
-    suspend fun deleteEverythingAndResetNow() {
+    suspend fun deleteEverythingAndResetNow() = withoutBankOrImport {
         val snapshot = settingsActions.captureFullSnapshot()
         val bankSnapshot = bankStore.load()
         val previousBudgetKeys = preferences.getNotifiedBudgetKeys()
@@ -186,14 +202,17 @@ class DataMaintenanceActions(
         preferences.setPayPalNotifications("")
         core.selectedYearMonth.value = DateUtils.currentYearMonth()
         core.pushUndo("Alle Daten zurückgesetzt") {
-            settingsActions.restoreFullSnapshot(snapshot)
-            bankStatus.restore(bankSnapshot)
-            preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
-            // The accounts are back with their old ids, so the old assignments fit again
-            preferences.setTradeRepublicAccountId(previousSettings.tradeRepublicAccountId)
-            preferences.setTradeRepublicReferenceAccountId(previousSettings.tradeRepublicReferenceAccountId)
-            preferences.setLiveCaptureBankAccounts(previousSettings.liveCaptureBankAccounts)
-            preferences.setPayPalNotifications(previousPayPalNotifications)
+            // Also the undo writes the old bank state back
+            bankStatus.withoutBankActivity {
+                settingsActions.restoreFullSnapshot(snapshot)
+                bankStatus.restore(bankSnapshot)
+                preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
+                // The accounts are back with their old ids, so the old assignments fit again
+                preferences.setTradeRepublicAccountId(previousSettings.tradeRepublicAccountId)
+                preferences.setTradeRepublicReferenceAccountId(previousSettings.tradeRepublicReferenceAccountId)
+                preferences.setLiveCaptureBankAccounts(previousSettings.liveCaptureBankAccounts)
+                preferences.setPayPalNotifications(previousPayPalNotifications)
+            }
         }
     }
 

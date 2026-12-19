@@ -239,17 +239,22 @@ class SettingsActions(
                 return
             }
             // Restoring replaces ALL current data – keep a snapshot so the user can undo a wrong file pick
-            val previousData = captureFullSnapshot()
-            val bankSnapshot = bankStore.load()
-            val previousBudgetKeys = preferences.getNotifiedBudgetKeys()
-            restoreFullSnapshot(payload)
-            bankStatus.resetImports(keepAssignments = true)
-            preferences.clearNotifiedBudgetKeys()
-            core.pushUndo("Backup wiederhergestellt (${payload.transactions.size} Buchungen)") {
-                restoreFullSnapshot(previousData)
-                bankStatus.restore(bankSnapshot)
-                // The old data is back, so are its warnings already sent – otherwise they would all come again
-                preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
+            // No bank sync may write bookings of the old data into the restored one (or the other way round)
+            bankStatus.withoutBankActivity {
+                val previousData = captureFullSnapshot()
+                val bankSnapshot = bankStore.load()
+                val previousBudgetKeys = preferences.getNotifiedBudgetKeys()
+                restoreFullSnapshot(payload)
+                bankStatus.resetImports(keepAssignments = true)
+                preferences.clearNotifiedBudgetKeys()
+                core.pushUndo("Backup wiederhergestellt (${payload.transactions.size} Buchungen)") {
+                    bankStatus.withoutBankActivity {
+                        restoreFullSnapshot(previousData)
+                        bankStatus.restore(bankSnapshot)
+                        // The old data is back, so are its warnings already sent – otherwise they would all come again
+                        preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
+                    }
+                }
             }
         } catch (e: CancellationException) {
             throw e
