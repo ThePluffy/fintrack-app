@@ -53,7 +53,7 @@ object CsvBankImporter {
         /** False for a row that is itself a push notification: a second purchase must not confirm the first one. */
         matchLiveCaptures: Boolean = true
     ): CsvParseResult {
-        val content = csvContent.replace("﻿", "").trim()
+        val content = csvContent.replace("\uFEFF", "").trim()
         if (content.startsWith("%PDF-")) return failure(BankCsvFormat.GENERIC, PDF_FILE_ERROR)
 
         // Proper RFC-4180 multiline record parsing (critical for Commerzbank quoted Buchungstext with newlines!)

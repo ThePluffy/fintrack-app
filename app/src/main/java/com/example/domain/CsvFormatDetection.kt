@@ -119,7 +119,7 @@ object CsvFormatDetection {
     internal fun detectColumns(records: List<List<String>>): CsvColumns {
         val headerIdx = records.indexOfFirst { isHeaderRow(it) }
         val hasExplicitHeader = headerIdx >= 0
-        val rawHeaders = if (hasExplicitHeader) records[headerIdx].map { it.trim().replace("\"", "").replace("﻿", "") } else emptyList()
+        val rawHeaders = if (hasExplicitHeader) records[headerIdx].map { it.trim().replace("\"", "").replace("\uFEFF", "") } else emptyList()
         val dataStartIdx = if (hasExplicitHeader) headerIdx + 1 else 0
         val dataRows = records.drop(dataStartIdx)
 
