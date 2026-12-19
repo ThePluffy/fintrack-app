@@ -76,6 +76,40 @@ internal fun rowDateLabel(tx: TransactionEntity, listYearMonth: String?): String
     return if (dateYearMonth == listYearMonth) "${tx.dateKey % 100}." else DateUtils.formatDateGerman(tx.dateKey)
 }
 
+private val germanWeekdayShort = listOf("Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So.")
+private val germanMonthAbbreviations =
+    listOf("Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez.")
+
+/** A Monday, to count weekdays from. */
+private const val MONDAY_DATE_KEY = 20240101
+
+/**
+ * Heading above the bookings of one day: "Heute", "Gestern", otherwise "Mi., 16. Dez.". The year is added when it is not
+ * [referenceYear] (the year of the listed month, or the current year while searching over all months).
+ */
+internal fun dayHeaderLabel(
+    dateKey: Int,
+    today: Int = DateUtils.currentDateKey(),
+    referenceYear: Int = today / 10_000
+): String {
+    when (DateUtils.daysBetweenDateKeys(dateKey, today)) {
+        0 -> return "Heute"
+        1 -> return "Gestern"
+    }
+    val year = dateKey / 10_000
+    val month = (dateKey / 100 % 100).coerceIn(1, 12)
+    val weekday = germanWeekdayShort[Math.floorMod(DateUtils.daysBetweenDateKeys(MONDAY_DATE_KEY, dateKey), 7)]
+    val yearSuffix = if (year != referenceYear) " $year" else ""
+    return "$weekday, ${dateKey % 100}. ${germanMonthAbbreviations[month - 1]}$yearSuffix"
+}
+
+/**
+ * Bookings of a date-sorted list grouped by day, newest day first as the list is sorted. Days keep the order in which
+ * they first appear, the bookings of a day keep theirs.
+ */
+internal fun groupByDay(transactions: List<TransactionEntity>): List<Pair<Int, List<TransactionEntity>>> =
+    transactions.groupBy { it.dateKey }.toList()
+
 private val cardTimestampRegex = Regex("""\d{4}-\d{2}-\d{2}T\S*""")
 private val emptyReferenceRegex =
     Regex("""(?i)\bnotprovided\b|\b(?:end-to-end-ref\w*|mandats?ref\w*|kundenref\w*|gl(?:ä|ae)ubiger-id)\.?\s*:?""")
