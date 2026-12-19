@@ -21,6 +21,7 @@ import com.example.domain.CsvBankImporter
 import com.example.domain.CsvLiveCaptureMatching
 import com.example.domain.DateUtils
 import com.example.domain.FullBackupPayload
+import com.example.domain.OwnTransferMatcher
 import com.example.domain.PayPalTransferMatcher
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -258,6 +259,46 @@ class BalanceAnchorTest {
         assertEquals(1_000 + 2_100 - 2_504L, balances[paypal.id])
         assertEquals(-1_000 + 2_504L, balances[bank.id])
         assertTrue("nothing left to match", PayPalTransferMatcher.findBankMovements(accounts, after).isEmpty())
+    }
+
+    @Test
+    fun `paypal payout is a transfer before the bank side arrives and gets it attached later`() {
+        val earlier = tx(1, paypal, 20261215, 5_756, type = TransactionType.TRANSFER,
+            merchant = PayPalTransferMatcher.PAYOUT_NAME, purpose = "", transferAccountId = bank.id)
+        val earlierBank = tx(2, bank, 20261216, 5_756, type = TransactionType.TRANSFER, merchant = "PayPal",
+            purpose = "PAYPAL · INSTANT TRANSFER")
+        val payout = tx(3, paypal, 20261218, 1_375, merchant = "Buchung (ohne Händler)", purpose = "")
+        val accounts = listOf(bank, paypal)
+
+        // Only the PayPal side is there: no expense without merchant, but a transfer to the usual bank
+        val early = PayPalTransferMatcher.findEarlyPayouts(accounts, listOf(earlier, earlierBank, payout))
+        assertEquals(listOf(3L), early.map { it.id })
+        val booked = early.single()
+        assertEquals(TransactionType.TRANSFER, booked.type)
+        assertEquals(bank.id, booked.transferAccountId)
+        assertEquals(PayPalTransferMatcher.PAYOUT_NAME, booked.merchantName)
+
+        // The bank books it three days later, sometimes as a refund
+        val arrival = tx(4, bank, 20261221, 1_375, type = TransactionType.REFUND, merchant = "PayPal",
+            purpose = "PAYPAL · INSTANT TRANSFER PAYPAL INSTANT TRANSFER")
+        val other = tx(5, bank, 20261221, 1_375, type = TransactionType.INCOME, merchant = "Lena", purpose = "Lena")
+        val all = listOf(earlier, earlierBank, booked, arrival, other)
+        val rec = OwnTransferMatcher.findPrebookedTransferReconciliations(accounts, all)
+        assertEquals(listOf(4L), rec.toUpsert.map { it.id })
+        val after = all.map { tx -> rec.toUpsert.firstOrNull { it.id == tx.id } ?: tx }
+        assertTrue(after.single { it.id == 4L }.isTransferCounterpart)
+
+        val balances = AccountBalanceCalculations.computeAccountBalances(accounts, after, 20261222).associate { it.account.id to it.balanceCents }
+        assertEquals(-5_756 - 1_375L, balances[paypal.id])
+        assertEquals(5_756 + 1_375 + 1_375L, balances[bank.id])
+        assertTrue("nothing left", PayPalTransferMatcher.findEarlyPayouts(accounts, after).isEmpty())
+        assertTrue(PayPalTransferMatcher.findBankMovements(accounts, after).isEmpty())
+    }
+
+    @Test
+    fun `paypal payout waits when no earlier payout names the bank`() {
+        val payout = tx(3, paypal, 20261218, 1_375, merchant = "Buchung (ohne Händler)", purpose = "")
+        assertTrue(PayPalTransferMatcher.findEarlyPayouts(listOf(bank, paypal), listOf(payout)).isEmpty())
     }
 
     // --- Balance anchor ---

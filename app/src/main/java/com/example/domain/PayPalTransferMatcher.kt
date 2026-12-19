@@ -160,9 +160,7 @@ object PayPalTransferMatcher {
                             (tx.type == TransactionType.TRANSFER && tx.transferAccountId == paypalId) ||
                                 (tx.type == TransactionType.EXPENSE && looksLikePayPalDebit(tx, paypalId))
                         } else {
-                            (tx.type == TransactionType.INCOME || tx.type == TransactionType.REFUND) &&
-                                tx.linkedRefundTxId == null &&
-                                (paypalRegex.containsMatchIn(tx.merchantName) || paypalRegex.containsMatchIn(tx.rawPurpose))
+                            isPayoutArrival(tx)
                         }
                 }
                 .minWithOrNull(compareBy<TransactionEntity> { abs(daysUntil(row.dateKey, it.dateKey)) }.thenBy { it.id })
@@ -197,13 +195,52 @@ object PayPalTransferMatcher {
                     type = TransactionType.TRANSFER,
                     transferAccountId = movement.bankRow.accountId,
                     categoryId = null,
-                    merchantName = "Auszahlung auf Bankkonto",
+                    merchantName = PAYOUT_NAME,
                     isTransferReviewed = true
                 ),
                 counterpart(movement.bankRow)
             )
         }
     }
+
+    /** Name of the PayPal side of a payout to the bank. */
+    const val PAYOUT_NAME = "Auszahlung auf Bankkonto"
+
+    /**
+     * PayPal payouts without text whose bank side has not arrived yet (the bank books them up to a few days later):
+     * booked right away as a transfer to the account that received the earlier payouts, so they never show as an
+     * expense without a merchant. The bank row is attached later by [OwnTransferMatcher.findPrebookedTransferReconciliations].
+     * Without an earlier payout the target is unknown and the row waits for [findBankMovements].
+     */
+    fun findEarlyPayouts(accounts: List<AccountEntity>, transactions: List<TransactionEntity>): List<TransactionEntity> {
+        val paypalId = findPayPalAccount(accounts)?.id ?: return emptyList()
+        val targetId = transactions
+            .filter {
+                it.accountId == paypalId && it.type == TransactionType.TRANSFER && it.merchantName == PAYOUT_NAME &&
+                    it.transferAccountId != null && it.transferAccountId != paypalId && !it.isHidden
+            }
+            .maxWithOrNull(compareBy<TransactionEntity> { it.dateKey }.thenBy { it.id })
+            ?.transferAccountId
+            ?.takeIf { id -> accounts.any { it.id == id } }
+            ?: return emptyList()
+        return transactions
+            .filter { isBlankPayPalRow(it, paypalId) && it.type == TransactionType.EXPENSE }
+            .map {
+                it.copy(
+                    type = TransactionType.TRANSFER,
+                    transferAccountId = targetId,
+                    categoryId = null,
+                    merchantName = PAYOUT_NAME,
+                    isTransferReviewed = true
+                )
+            }
+    }
+
+    /** Bank row that receives a PayPal payout: money in, from PayPal, not linked to anything else. */
+    fun isPayoutArrival(tx: TransactionEntity): Boolean =
+        (tx.type == TransactionType.INCOME || tx.type == TransactionType.REFUND) &&
+            tx.linkedRefundTxId == null &&
+            (paypalRegex.containsMatchIn(tx.merchantName) || paypalRegex.containsMatchIn(tx.rawPurpose))
 
     private fun daysUntil(fromKey: Int, toKey: Int): Int {
         val days = abs(DateUtils.daysBetweenDateKeys(fromKey, toKey))

@@ -97,6 +97,7 @@ class ImportCommitter(private val repository: FinanceRepository) {
             markCertainOwnTransfers(),
             markOneSidedTransfers(),
             markPayPalBankMovements(),
+            markEarlyPayPalPayouts(),
             markCertainPayPalTransfers(),
             offsetCashDeposits()
         )
@@ -117,6 +118,18 @@ class ImportCommitter(private val repository: FinanceRepository) {
                 repository.upsertTransaction(movement.paypalRow.copy(isTransferReviewed = true))
                 repository.upsertTransaction(movement.bankRow.copy(isTransferReviewed = true))
             }
+        }
+    }
+
+    /** PayPal payouts whose bank side is not there yet become a transfer to the usual bank right away (undoable). */
+    private suspend fun markEarlyPayPalPayouts(): UndoStep? {
+        val all = repository.getAllTransactionsOnce()
+        val payouts = PayPalTransferMatcher.findEarlyPayouts(repository.getAccountsOnce(), all)
+        if (payouts.isEmpty()) return null
+        val originals = all.filter { tx -> payouts.any { it.id == tx.id } }
+        payouts.forEach { repository.upsertTransaction(it) }
+        return UndoStep(if (payouts.size == 1) "1 PayPal-Auszahlung als Umbuchung erkannt" else "${payouts.size} PayPal-Auszahlungen als Umbuchung erkannt") {
+            originals.forEach { repository.upsertTransaction(it.copy(isTransferReviewed = true)) }
         }
     }
 
