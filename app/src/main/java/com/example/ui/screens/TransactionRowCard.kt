@@ -92,7 +92,9 @@ internal fun TransactionRowCard(
     onOpenCategoryPicker: () -> Unit,
     onMarkAsRefund: () -> Unit,
     onOpenIouSplit: () -> Unit = {},
-    highlighted: Boolean = false
+    highlighted: Boolean = false,
+    /** False below a day heading, which already says the date */
+    showDate: Boolean = true
 ) {
     val ext = LocalFinanceColors.current
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -200,17 +202,21 @@ internal fun TransactionRowCard(
 
                 // Only the day and what it was for, links and spreads are symbols: the details are in the edit sheet
                 val purposeText = remember(tx) { rowPurposeText(tx) }
+                val dateAndPurpose = listOfNotNull(rowDateLabel(tx, listYearMonth).takeIf { showDate }, purposeText)
+                    .joinToString(" · ")
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     itemVerticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = listOfNotNull(rowDateLabel(tx, listYearMonth), purposeText).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (dateAndPurpose.isNotEmpty()) {
+                        Text(
+                            text = dateAndPurpose,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     if (isRefund && linkedExpense != null) {
                         RowHint(
                             icon = Icons.Rounded.Link,

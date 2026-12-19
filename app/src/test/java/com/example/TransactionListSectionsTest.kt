@@ -12,6 +12,8 @@ import com.example.data.model.autoFixedPurpose
 import com.example.domain.BookingImpactCalculations
 import com.example.ui.screens.SpreadDisplay
 import com.example.ui.screens.TxSortMode
+import com.example.ui.screens.dayHeaderLabel
+import com.example.ui.screens.groupByDay
 import com.example.ui.screens.isAnnualBooking
 import com.example.ui.screens.isShownInTransactionList
 import com.example.ui.screens.latestBookingOfFixedItem
@@ -273,5 +275,34 @@ class TransactionListSectionsTest {
 
         val onlyShare = listOf(tx(20, fixedItemId = 9L, auto = true, purpose = autoFixedPurpose(BillingInterval.ANNUAL)))
         assertNull(latestBookingOfFixedItem(9L, onlyShare))
+    }
+
+    @Test
+    fun `day headings name today and yesterday, otherwise weekday and date`() {
+        val today = 20261219
+        assertEquals("Heute", dayHeaderLabel(20261219, today))
+        assertEquals("Gestern", dayHeaderLabel(20261218, today))
+        assertEquals("Mi., 16. Dez.", dayHeaderLabel(20261216, today))
+        assertEquals("Fr., 1. Mai", dayHeaderLabel(20260501, today))
+        assertEquals("Gestern", dayHeaderLabel(20251231, today = 20260101))
+    }
+
+    @Test
+    fun `day headings carry the year only outside the reference year`() {
+        val today = 20261219
+        // Search over all months: the current year is the reference
+        assertEquals("Mi., 31. Dez. 2025", dayHeaderLabel(20251231, today))
+        // Month view of December 2025
+        assertEquals("Di., 16. Dez.", dayHeaderLabel(20251216, today, referenceYear = 2025))
+        assertEquals("Mi., 16. Dez. 2026", dayHeaderLabel(20261216, today, referenceYear = 2025))
+    }
+
+    @Test
+    fun `bookings are grouped by day in list order`() {
+        val list = listOf(tx(1, day = 16), tx(2, day = 16), tx(3, day = 9), tx(4, yearMonth = "2025-11", day = 16))
+        assertEquals(
+            listOf(20261116 to listOf(1L, 2L), 20261109 to listOf(3L), 20251116 to listOf(4L)),
+            groupByDay(list).map { (day, txs) -> day to txs.map { it.id } }
+        )
     }
 }

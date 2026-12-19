@@ -1,5 +1,5 @@
 // Sections of the Buchungen list besides the booking rows: the quiet line at the end that hides what was not booked
-// in the month, the category group header (sort by category) and the empty-state card. Used by TransactionsScreen.kt.
+// in the month, the day and category headings and the empty-state card. Used by TransactionsScreen.kt.
 
 package com.example.ui.screens
 
@@ -70,6 +70,8 @@ internal fun NotBookedGroup(
     expanded: Boolean,
     highlightedTxId: Long?,
     onToggle: (() -> Unit)?,
+    /** Heading of a day ([dayHeaderLabel]) above its rows, null when the list is not sorted by date */
+    dayLabel: ((Int) -> String)? = null,
     txRow: @Composable (TransactionEntity) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -125,7 +127,10 @@ internal fun NotBookedGroup(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 parts.forEach { part ->
                     ListGroupHeader(title = part.title, totalCents = part.totalCents)
-                    part.transactions.forEach { tx ->
+                    part.transactions.forEachIndexed { index, tx ->
+                        if (dayLabel != null && part.transactions.getOrNull(index - 1)?.dateKey != tx.dateKey) {
+                            DayHeader(dayLabel(tx.dateKey))
+                        }
                         key(tx.id) {
                             val bringIntoView = remember { BringIntoViewRequester() }
                             val isTarget = tx.id == highlightedTxId
@@ -144,6 +149,20 @@ internal fun NotBookedGroup(
             }
         }
     }
+}
+
+/** Small heading above the bookings of one day ("Heute", "Mi., 16. Dez.") while the list is sorted by date. */
+@Composable
+internal fun DayHeader(label: String) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, top = 6.dp)
+    )
 }
 
 /** Plain heading with a total: a category (sort by category) or a part of [NotBookedGroup]. */

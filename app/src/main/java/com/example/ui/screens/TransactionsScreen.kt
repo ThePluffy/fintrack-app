@@ -58,6 +58,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 private const val TX_LIST_HEADER_KEY = "tx_list_header"
 private const val TX_EMPTY_KEY = "tx_empty"
 private const val TX_NOT_BOOKED_KEY = "tx_not_booked"
+private const val DAY_HEADER_KEY_PREFIX = "day_header_"
+
+private fun dayHeaderKey(dateKey: Int): String = "$DAY_HEADER_KEY_PREFIX$dateKey"
 
 @Composable
 fun TransactionsScreen(
@@ -287,6 +290,17 @@ fun TransactionsScreen(
                 NotBookedPart(title, txs, txs.sumOf { signedRowCents(it, rowAmountCents(it, listYearMonth, refundShares)) })
             }
     }
+    // Sorted by date, every day gets a heading and the rows leave out the date
+    val showDayHeaders = sortMode == TxSortMode.DATE_DESC
+    val dayHeaderReferenceYear = listYearMonth?.let(DateUtils::yearOf) ?: DateUtils.currentYear()
+    val dayLabel: ((Int) -> String)? = if (showDayHeaders) {
+        { dateKey -> dayHeaderLabel(dateKey, referenceYear = dayHeaderReferenceYear) }
+    } else {
+        null
+    }
+    val dayGroups: List<Pair<Int, List<TransactionEntity>>> = remember(sections, showDayHeaders) {
+        if (showDayHeaders) groupByDay(sections.regular) else emptyList()
+    }
     val groups: List<Pair<Long?, List<TransactionEntity>>> = remember(sections, sortMode, catMap) {
         if (sortMode != TxSortMode.CATEGORY) {
             listOf(null to sortTransactions(sections.regular, sortMode))
@@ -313,9 +327,16 @@ fun TransactionsScreen(
     val renderedKeys: List<Any> = buildList {
         add(TX_LIST_HEADER_KEY)
         if (showEmptyCard) add(TX_EMPTY_KEY)
-        groups.forEach { (categoryId, groupTxs) ->
-            if (sortMode == TxSortMode.CATEGORY) add("cat_header_$categoryId")
-            groupTxs.forEach { add(it.id) }
+        if (showDayHeaders) {
+            dayGroups.forEach { (dateKey, dayTxs) ->
+                add(dayHeaderKey(dateKey))
+                dayTxs.forEach { add(it.id) }
+            }
+        } else {
+            groups.forEach { (categoryId, groupTxs) ->
+                if (sortMode == TxSortMode.CATEGORY) add("cat_header_$categoryId")
+                groupTxs.forEach { add(it.id) }
+            }
         }
         if (notBookedParts.isNotEmpty()) add(TX_NOT_BOOKED_KEY)
     }
@@ -350,7 +371,9 @@ fun TransactionsScreen(
         }
         if (index != null) {
             if (targetId in currentNotBookedIds) notBookedOpenFor = currentYearMonth
-            listState.animateScrollToItem(index)
+            // Show the day heading above the booking too
+            val headerAbove = (currentRenderedKeys.getOrNull(index - 1) as? String)?.startsWith(DAY_HEADER_KEY_PREFIX) == true
+            listState.animateScrollToItem(if (headerAbove) index - 1 else index)
         }
         delay(2_500L)
         if (highlightedTxId == targetId) highlightedTxId = null
@@ -439,7 +462,8 @@ fun TransactionsScreen(
             onOpenCategoryPicker = { categoryPickerTx = tx },
             onMarkAsRefund = { refundDialogTx = tx },
             onOpenIouSplit = { onOpenIouSplit(tx) },
-            highlighted = tx.id == highlightedTxId
+            highlighted = tx.id == highlightedTxId,
+            showDate = !showDayHeaders
         )
     }
 
@@ -540,7 +564,12 @@ fun TransactionsScreen(
                     EmptyTransactionsCard()
                 }
             }
-            groups.forEach { (categoryId, groupTxs) ->
+            if (dayLabel != null) {
+                dayGroups.forEach { (dateKey, dayTxs) ->
+                    item(key = dayHeaderKey(dateKey)) { DayHeader(dayLabel(dateKey)) }
+                    items(dayTxs, key = { it.id }) { tx -> txRow(tx) }
+                }
+            } else groups.forEach { (categoryId, groupTxs) ->
                 if (sortMode == TxSortMode.CATEGORY) {
                     item(key = "cat_header_$categoryId") {
                         ListGroupHeader(
@@ -566,6 +595,7 @@ fun TransactionsScreen(
                         expanded = notBookedExpanded,
                         highlightedTxId = highlightedTxId,
                         onToggle = toggleNotBooked.takeUnless { notBookedAlwaysOpen },
+                        dayLabel = dayLabel,
                         txRow = txRow
                     )
                 }
