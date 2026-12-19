@@ -7,6 +7,7 @@ import com.example.data.model.CategoryEntity
 import com.example.data.model.FixedItemEntity
 import com.example.data.model.FixedItemType
 import com.example.data.model.IouShareEntity
+import com.example.data.model.MonthSettingEntity
 import com.example.data.model.TransactionEntity
 import com.example.domain.MonthlyTotalCalculations.CategoryPeriodNet
 import kotlin.math.roundToLong
@@ -85,6 +86,50 @@ object OverviewCalculations {
             carryInto = if (ym in carryOffMonths) 0L else deficit
         }
         return Carry(previousMonthDeficitCents = deficit, carriedCents = carryInto)
+    }
+
+    /** Months whose switch "Minus übernehmen" is off: they take no minus over. */
+    fun carryOffMonths(monthSettings: List<MonthSettingEntity>): Set<String> =
+        monthSettings.filter { !it.carryDeficit }.mapTo(HashSet()) { it.yearMonth }
+
+    /** The overview of a month together with the minus it took over, see [computeCarry]. */
+    data class OverviewWithCarry(val overview: OverviewSummary, val carry: Carry)
+
+    /**
+     * [computeOverviewSummary] of [selectedYearMonth] with the minus of the months before taken over, the same way
+     * for the app and the widget. [transactions] are the ones to calculate with (hidden bookings included: a
+     * removed auto-booking means "not due this month"), [firstYearMonth] the first month with bookings.
+     */
+    fun computeOverviewWithCarry(
+        selectedYearMonth: String,
+        currentYearMonth: String,
+        firstYearMonth: String?,
+        carryOffMonths: Set<String>,
+        financialMonthStartDay: Int,
+        fixedItems: List<FixedItemEntity>,
+        budgets: List<BudgetEntity>,
+        categories: List<CategoryEntity>,
+        transactions: List<TransactionEntity>,
+        allocations: List<BudgetAllocationEntity>,
+        todayDateKey: Int,
+        iouShares: List<IouShareEntity>
+    ): OverviewWithCarry {
+        fun overviewOf(ym: String, carriedDeficitCents: Long) = computeOverviewSummary(
+            selectedYearMonth = ym,
+            financialMonthStartDay = financialMonthStartDay,
+            fixedItems = fixedItems,
+            budgets = budgets,
+            categories = categories,
+            transactions = transactions,
+            allocations = allocations,
+            todayDateKey = todayDateKey,
+            iouShares = iouShares,
+            carriedDeficitCents = carriedDeficitCents
+        )
+        val carry = computeCarry(selectedYearMonth, currentYearMonth, firstYearMonth, carryOffMonths) { ym ->
+            overviewOf(ym, 0L).availableCents
+        }
+        return OverviewWithCarry(overviewOf(selectedYearMonth, carry.carriedCents), carry)
     }
 
     /**

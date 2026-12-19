@@ -13,12 +13,16 @@ import com.example.R
 import com.example.data.db.AppDatabase
 import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.repository.FinanceRepository
+import com.example.domain.BookingImpactCalculations
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.OverviewCalculations
+import com.example.domain.PayPalTransferMatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class FinanzKompassWidgetProvider : AppWidgetProvider() {
@@ -44,16 +48,36 @@ class FinanzKompassWidgetProvider : AppWidgetProvider() {
 
         private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+        /** Wait before drawing, so a burst of changes (the app's state, a bank sync) draws the widget once. */
+        internal const val UPDATE_DELAY_MS = 1_000L
+
+        /** Pending update requests: conflated, a request during the wait or the drawing is one more drawing. */
+        private val updateRequests = Channel<Context>(Channel.CONFLATED)
+
+        private val updateWorker by lazy {
+            widgetScope.launch {
+                for (requested in updateRequests) {
+                    delay(UPDATE_DELAY_MS)
+                    // What came in during the wait is covered by this drawing: it reads the database afterwards
+                    val appCtx = updateRequests.tryReceive().getOrNull() ?: requested
+                    runCatching { renderAll(appCtx) }
+                }
+            }
+        }
+
+        /** Draws all widgets anew, at most once per [UPDATE_DELAY_MS] however often it is called. */
         fun updateAllWidgets(context: Context) {
-            val appCtx = context.applicationContext
+            updateWorker.start()
+            updateRequests.trySend(context.applicationContext)
+        }
+
+        private suspend fun renderAll(appCtx: Context) {
             val manager = AppWidgetManager.getInstance(appCtx) ?: return
             val ids = runCatching {
                 manager.getAppWidgetIds(ComponentName(appCtx, FinanzKompassWidgetProvider::class.java))
             }.getOrNull() ?: return
             if (ids.isEmpty()) return
-            widgetScope.launch {
-                runCatching { renderWidgets(appCtx, manager, ids) }
-            }
+            renderWidgets(appCtx, manager, ids)
         }
 
         internal suspend fun renderWidgets(
@@ -69,21 +93,27 @@ class FinanzKompassWidgetProvider : AppWidgetProvider() {
             val todayKey = DateUtils.currentDateKey()
 
             val hideAmounts = settings.appLockEnabled && settings.hideWidgetAmountsWhenLocked
-            val overview = OverviewCalculations.computeOverviewSummary(
+            val transactions = repo.getAllTransactionsOnce()
+            val iouShares = repo.getIouSharesOnce()
+            // Same as in the app: the minus of the months before is taken over
+            val overview = OverviewCalculations.computeOverviewWithCarry(
                 selectedYearMonth = currentYm,
+                currentYearMonth = currentYm,
+                firstYearMonth = BookingImpactCalculations.computeAvailableYearMonths(
+                    transactions.filter { !it.isHidden },
+                    iouShares
+                ).firstOrNull(),
+                carryOffMonths = OverviewCalculations.carryOffMonths(repo.getMonthSettingsOnce()),
                 financialMonthStartDay = settings.financialMonthStartDay,
                 fixedItems = repo.getFixedItemsOnce(),
                 budgets = repo.getBudgetsOnce(),
                 categories = repo.getCategoriesOnce(),
                 // Same as in the app: undecided PayPal debits are no spending yet
-                transactions = com.example.domain.PayPalTransferMatcher.withUndecidedDebitsNeutral(
-                    repo.getAccountsOnce(),
-                    repo.getAllTransactionsOnce()
-                ),
+                transactions = PayPalTransferMatcher.withUndecidedDebitsNeutral(repo.getAccountsOnce(), transactions),
                 allocations = repo.getBudgetAllocationsOnce(),
                 todayDateKey = todayKey,
-                iouShares = repo.getIouSharesOnce()
-            )
+                iouShares = iouShares
+            ).overview
 
             val monthTitle = "FinTrack · ${DateUtils.formatMonthYearGerman(currentYm)}"
             val heroAmountText = if (hideAmounts) {

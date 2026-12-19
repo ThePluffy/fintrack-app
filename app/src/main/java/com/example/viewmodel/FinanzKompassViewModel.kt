@@ -244,8 +244,13 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         val currentMonthSaving = sec.savings.firstOrNull { it.yearMonth == activeYm }
 
         // Including hidden bookings (the calculator skips them): a removed auto-booking means "not due this month"
-        fun overviewOf(ym: String, carriedDeficitCents: Long = 0L) = OverviewCalculations.computeOverviewSummary(
-            selectedYearMonth = ym,
+        // A minus of the month before is taken over unless the user switched it off for this month
+        val carryOffMonths = OverviewCalculations.carryOffMonths(sec.monthSettings)
+        val (overview, carry) = OverviewCalculations.computeOverviewWithCarry(
+            selectedYearMonth = activeYm,
+            currentYearMonth = currentYm,
+            firstYearMonth = availableMonths.firstOrNull(),
+            carryOffMonths = carryOffMonths,
             financialMonthStartDay = meta.settings.financialMonthStartDay,
             fixedItems = core.fixedItems,
             budgets = core.budgets,
@@ -253,18 +258,8 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             transactions = calcTransactions,
             allocations = core.allocations,
             todayDateKey = meta.todayDateKey,
-            iouShares = sec.iouShares,
-            carriedDeficitCents = carriedDeficitCents
+            iouShares = sec.iouShares
         )
-        // A minus of the month before is taken over unless the user switched it off for this month
-        val carryOffMonths = sec.monthSettings.filter { !it.carryDeficit }.mapTo(HashSet()) { it.yearMonth }
-        val carry = OverviewCalculations.computeCarry(
-            selectedYearMonth = activeYm,
-            currentYearMonth = currentYm,
-            firstYearMonth = availableMonths.firstOrNull(),
-            carryOffMonths = carryOffMonths
-        ) { ym -> overviewOf(ym).availableCents }
-        val overview = overviewOf(activeYm, carry.carriedCents)
         val plannedFreeMoney = OverviewCalculations.computePlannedFreeMoneySummary(
             selectedYearMonth = activeYm,
             fixedItems = core.fixedItems,
