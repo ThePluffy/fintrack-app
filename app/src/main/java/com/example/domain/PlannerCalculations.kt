@@ -1,5 +1,7 @@
 package com.example.domain
 
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.roundToLong
 
 /**
@@ -115,5 +117,37 @@ object PlannerCalculations {
             points = points,
             hasBaselineDifference = hasDiff
         )
+    }
+
+    /** Planner items of a saved scenario as JSON. */
+    fun itemsToJson(items: List<PlannerItem>): String = JSONArray().apply {
+        items.forEach { item ->
+            put(JSONObject().apply {
+                put("id", item.id); put("title", item.title); put("amountCents", item.amountCents)
+                put("divisor", item.divisor); put("isIncome", item.isIncome); put("isBudget", item.isBudget)
+                put("isEnabled", item.isEnabled); put("startYearMonth", item.startYearMonth)
+                put("endYearMonth", item.endYearMonth)
+            })
+        }
+    }.toString()
+
+    /** Planner items of a saved scenario; entries that can't be read are left out. */
+    fun itemsFromJson(json: String): List<PlannerItem> {
+        val array = runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
+        return (0 until array.length()).mapNotNull { index ->
+            val o = array.optJSONObject(index) ?: return@mapNotNull null
+            val title = o.optString("title").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            PlannerItem(
+                id = o.optString("id").ifBlank { "custom_$index" },
+                title = title,
+                amountCents = o.optLong("amountCents"),
+                divisor = o.optInt("divisor", 1).coerceIn(1, 12),
+                isIncome = o.optBoolean("isIncome"),
+                isBudget = o.optBoolean("isBudget"),
+                isEnabled = o.optBoolean("isEnabled", true),
+                startYearMonth = o.optString("startYearMonth"),
+                endYearMonth = o.optString("endYearMonth")
+            )
+        }
     }
 }

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.ChoiceDropdown
 import com.example.ui.components.DropdownOption
+import com.example.data.model.PlannerScenarioEntity
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.PlannerItem
@@ -96,12 +98,18 @@ fun PlannerScreen(
     onToggleItem: (PlannerItem) -> Unit,
     onRemoveItem: (String) -> Unit,
     onUpdateItem: (PlannerItem) -> Unit = {},
+    scenarios: List<PlannerScenarioEntity> = emptyList(),
+    activeScenarioId: Long? = null,
+    compareScenario: PlannerScenarioEntity? = null,
+    scenarioActions: PlannerScenarioActions = PlannerScenarioActions(),
     onBack: () -> Unit
 ) {
     val ext = LocalFinanceColors.current
     var addDialogType by remember { mutableStateOf<String?>(null) } // "FIXED", "INCOME", "BUDGET"
     // Existing entries (also the ones loaded from real data) can be edited – e.g. to split rent ": 2"
     var editingItem by remember { mutableStateOf<PlannerItem?>(null) }
+    var showScenarios by remember { mutableStateOf(false) }
+    val activeScenario = scenarios.firstOrNull { it.id == activeScenarioId }
 
     LaunchedEffect(Unit) {
         if (items.isEmpty()) onInitialize()
@@ -113,13 +121,28 @@ fun PlannerScreen(
         snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
         topBar = {
             TopAppBar(
-                title = { Text("Was-wäre-wenn-Planer", fontWeight = FontWeight.Bold) },
+                title = {
+                    Column {
+                        Text("Was-wäre-wenn-Planer", fontWeight = FontWeight.Bold)
+                        if (activeScenario != null) {
+                            Text(
+                                text = activeScenario.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("planner_back_btn")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Zurück")
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showScenarios = true }, modifier = Modifier.testTag("planner_scenarios_btn")) {
+                        Icon(Icons.Rounded.Bookmarks, contentDescription = "Szenarien")
+                    }
                     IconButton(onClick = onInitialize, modifier = Modifier.testTag("planner_reset_btn")) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Aus Ist-Daten neu laden")
                     }
@@ -197,7 +220,10 @@ fun PlannerScreen(
                     PlannerMultiMonthChartCard(
                         projection = projection,
                         horizonMonths = horizonMonths,
-                        onSelectHorizonMonths = onSelectHorizonMonths
+                        onSelectHorizonMonths = onSelectHorizonMonths,
+                        compareOptions = scenarios.filter { it.id != activeScenarioId },
+                        compareScenario = compareScenario,
+                        onCompare = scenarioActions.onCompare
                     )
                 }
             }
@@ -247,6 +273,15 @@ fun PlannerScreen(
         }
     }
 
+    if (showScenarios) {
+        PlannerScenarioDialog(
+            scenarios = scenarios,
+            activeScenarioId = activeScenarioId,
+            actions = scenarioActions,
+            onDismiss = { showScenarios = false }
+        )
+    }
+
     addDialogType?.let { type ->
         AddPlannerItemDialog(
             type = type,
@@ -292,10 +327,15 @@ fun PlannerScreen(
 private fun PlannerMultiMonthChartCard(
     projection: PlannerProjection,
     horizonMonths: Int,
-    onSelectHorizonMonths: (Int) -> Unit
+    onSelectHorizonMonths: (Int) -> Unit,
+    compareOptions: List<PlannerScenarioEntity> = emptyList(),
+    compareScenario: PlannerScenarioEntity? = null,
+    onCompare: (Long?) -> Unit = {}
 ) {
     val ext = LocalFinanceColors.current
     val pts = projection.points
+    val compareName = compareScenario?.name ?: "Aktuelle Planung"
+    val compareShort = compareScenario?.name ?: "Ist"
     var selectedIdx by remember(horizonMonths, pts.size) { mutableStateOf<Int?>(null) }
 
     val isPositiveTrend = projection.cumulativeSimulatedDeltaCents >= 0L && projection.endSimulatedWealthCents >= 0L
@@ -341,7 +381,7 @@ private fun PlannerMultiMonthChartCard(
             val diff = projection.differenceToBaselineCents
             val diffColor = if (diff >= 0L) ext.positive else ext.negative
             Text(
-                text = "Unterschied nach $horizonMonths Mon.: ${CurrencyUtils.formatEuro(diff, showPlus = true)}",
+                text = "Unterschied zu $compareName nach $horizonMonths Mon.: ${CurrencyUtils.formatEuro(diff, showPlus = true)}",
                 style = MaterialTheme.typography.labelMedium,
                 color = diffColor
             )
@@ -355,6 +395,17 @@ private fun PlannerMultiMonthChartCard(
             onSelect = onSelectHorizonMonths,
             fieldTestTag = "planner_horizon_dropdown"
         )
+        if (compareOptions.isNotEmpty() || compareScenario != null) {
+            Spacer(Modifier.height(6.dp))
+            ChoiceDropdown(
+                label = "Vergleichen mit",
+                options = listOf(DropdownOption(NO_COMPARE_SCENARIO, "Aktuelle Planung (Ist-Daten)", "planner_compare_actual")) +
+                    compareOptions.map { DropdownOption(it.id, it.name, "planner_compare_${it.id}") },
+                selected = compareScenario?.id ?: NO_COMPARE_SCENARIO,
+                onSelect = { id -> onCompare(id.takeIf { it != NO_COMPARE_SCENARIO }) },
+                fieldTestTag = "planner_compare_dropdown"
+            )
+        }
 
         Spacer(Modifier.height(6.dp))
         Row(
@@ -373,7 +424,7 @@ private fun PlannerMultiMonthChartCard(
             }
             if (projection.hasBaselineDifference) {
                 Text(
-                    text = "- - Aktuelle Planung (${CurrencyUtils.formatEuroCompact(projection.endBaselineWealthCents)})",
+                    text = "- - $compareName (${CurrencyUtils.formatEuroCompact(projection.endBaselineWealthCents)})",
                     style = MaterialTheme.typography.labelSmall,
                     color = baselineColor
                 )
@@ -396,7 +447,7 @@ private fun PlannerMultiMonthChartCard(
                             append("Monat: ${CurrencyUtils.formatEuro(pt.simulatedNetCents, showPlus = true)} · ")
                             append("Stand: ${CurrencyUtils.formatEuro(pt.simulatedCumulativeCents)}")
                             if (projection.hasBaselineDifference) {
-                                append(" (Ist: ${CurrencyUtils.formatEuroCompact(pt.baselineCumulativeCents)})")
+                                append(" ($compareShort: ${CurrencyUtils.formatEuroCompact(pt.baselineCumulativeCents)})")
                             }
                         }
                     }
@@ -698,3 +749,6 @@ private fun AddPlannerItemDialog(
         }
     )
 }
+
+/** "Aktuelle Planung" in the comparison dropdown: no saved scenario. */
+private const val NO_COMPARE_SCENARIO = -1L

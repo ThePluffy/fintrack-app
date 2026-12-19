@@ -74,6 +74,7 @@ import com.example.ui.screens.LentMoneyScreen
 import com.example.ui.screens.ForecastScreen
 import com.example.ui.screens.OverviewScreen
 import com.example.ui.screens.shouldStartOnboarding
+import com.example.ui.screens.PlannerScenarioActions
 import com.example.ui.screens.PlannerScreen
 import com.example.ui.screens.SettingsSubRoute
 import com.example.ui.screens.TransactionsScreen
@@ -106,6 +107,9 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
     val plannerResult by viewModel.plannerResult.collectAsStateWithLifecycle()
     val plannerProjection by viewModel.plannerProjection.collectAsStateWithLifecycle()
     val plannerHorizonMonths by viewModel.plannerHorizonMonths.collectAsStateWithLifecycle()
+    val plannerScenarios by viewModel.plannerScenarios.collectAsStateWithLifecycle()
+    val plannerActiveScenarioId by viewModel.plannerActiveScenarioId.collectAsStateWithLifecycle()
+    val plannerCompareScenario by viewModel.plannerCompareScenario.collectAsStateWithLifecycle()
     val quickLaunchAction by viewModel.pendingQuickLaunchAction.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
@@ -536,6 +540,17 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                         onToggleItem = { item -> viewModel.updatePlannerItem(item.copy(isEnabled = !item.isEnabled)) },
                         onRemoveItem = { id -> viewModel.removePlannerItem(id) },
                         onUpdateItem = { item -> viewModel.updatePlannerItem(item) },
+                        scenarios = plannerScenarios,
+                        activeScenarioId = plannerActiveScenarioId,
+                        compareScenario = plannerCompareScenario,
+                        scenarioActions = PlannerScenarioActions(
+                            onSaveNew = viewModel::savePlannerScenario,
+                            onSaveActive = viewModel::saveActivePlannerScenario,
+                            onLoad = viewModel::loadPlannerScenario,
+                            onRename = viewModel::renamePlannerScenario,
+                            onDelete = viewModel::deletePlannerScenario,
+                            onCompare = viewModel::setPlannerCompareScenario
+                        ),
                         onBack = { overlayScreen = ActiveOverlayScreen.NONE }
                     )
                 }

@@ -22,6 +22,7 @@ import com.example.data.model.IouShareEntity
 import com.example.data.model.MerchantRuleEntity
 import com.example.data.model.MonthSettingEntity
 import com.example.data.model.MonthlySavingsEntity
+import com.example.data.model.PlannerScenarioEntity
 import com.example.data.model.SavingsGoalEntity
 import com.example.data.model.TariffAlertEntity
 import com.example.data.model.TransactionEntity
@@ -388,7 +389,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     private val csvImportActions = CsvImportActions(core, transferActions, aiAssistActions, bankStatus, uiState)
     private val bankConnectionActions = BankConnectionActions(core, transferActions, csvImportActions, bankStatus)
     private val balanceTakeoverActions = BalanceTakeoverActions(core, transferActions, bankStatus)
-    private val plannerActions = PlannerActions(uiState)
+    private val plannerActions = PlannerActions(core, uiState)
     private val settingsActions = SettingsActions(core, bankStatus)
     private val dataMaintenanceActions = DataMaintenanceActions(
         core, transactionHelpers, csvImportActions, settingsActions, bankStatus,
@@ -401,6 +402,9 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     val plannerHorizonMonths: StateFlow<Int> = plannerActions.plannerHorizonMonths
     val plannerResult: StateFlow<PlannerResult> = plannerActions.plannerResult
     val plannerProjection: StateFlow<PlannerProjection> = plannerActions.plannerProjection
+    val plannerScenarios: StateFlow<List<PlannerScenarioEntity>> = plannerActions.scenarios
+    val plannerActiveScenarioId: StateFlow<Long?> = plannerActions.activeScenarioId
+    val plannerCompareScenario: StateFlow<PlannerScenarioEntity?> = plannerActions.compareScenario
 
     /** For tests: the running CSV parse, see [CsvImportActions]. */
     internal val csvParseJob: Job? get() = csvImportActions.csvParseJob
@@ -931,6 +935,12 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         plannerActions.addPlannerItem(title, amountCents, divisor, isIncome, isBudget)
     fun updatePlannerItem(updated: PlannerItem) = plannerActions.updatePlannerItem(updated)
     fun removePlannerItem(id: String) = plannerActions.removePlannerItem(id)
+    fun savePlannerScenario(name: String) = plannerActions.saveScenario(name)
+    fun saveActivePlannerScenario() = plannerActions.saveActiveScenario()
+    fun loadPlannerScenario(id: Long) = plannerActions.loadScenario(id)
+    fun renamePlannerScenario(id: Long, name: String) = plannerActions.renameScenario(id, name)
+    fun deletePlannerScenario(id: Long) = plannerActions.deleteScenario(id)
+    fun setPlannerCompareScenario(id: Long?) = plannerActions.setCompareScenario(id)
 
     // --- SettingsActions ---
     fun setThemeMode(mode: ThemeMode) = settingsActions.setThemeMode(mode)

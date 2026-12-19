@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import com.example.data.model.FixedItemEntity
+import com.example.data.model.PlannerScenarioEntity
 import com.example.domain.DateUtils
 import com.example.domain.FixedItemCalculations
 import com.example.domain.PlannerCalculations
@@ -8,13 +9,20 @@ import com.example.domain.PlannerItem
 import com.example.domain.PlannerProjection
 import com.example.domain.PlannerResult
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 
 /**
- * What-if planner sandbox of [FinanzKompassViewModel]: planner items, horizon and the computed projection.
+ * What-if planner sandbox of [FinanzKompassViewModel]: planner items, horizon, the computed projection and the saved
+ * scenarios, one of which the plan can be compared with instead of the real data.
  */
-class PlannerActions(private val uiState: StateFlow<FinanzKompassUiState>) {
+class PlannerActions(
+    private val core: ViewModelCore,
+    private val uiState: StateFlow<FinanzKompassUiState>
+) {
+    private val repository = core.repository
 
     private val _plannerItems = MutableStateFlow<List<PlannerItem>>(emptyList())
     val plannerItems: StateFlow<List<PlannerItem>> = _plannerItems.asStateFlow()
@@ -31,6 +39,17 @@ class PlannerActions(private val uiState: StateFlow<FinanzKompassUiState>) {
         PlannerCalculations.computePlannerProjection(DateUtils.currentYearMonth(), 0L, emptyList())
     )
     val plannerProjection: StateFlow<PlannerProjection> = _plannerProjection.asStateFlow()
+
+    val scenarios: StateFlow<List<PlannerScenarioEntity>> =
+        repository.plannerScenarios.stateIn(core.scope, SharingStarted.Eagerly, emptyList())
+
+    /** Saved scenario the plan was loaded from or saved as; "Änderungen speichern" writes to it. */
+    private val _activeScenarioId = MutableStateFlow<Long?>(null)
+    val activeScenarioId: StateFlow<Long?> = _activeScenarioId.asStateFlow()
+
+    /** Saved scenario the plan is compared with, null for the real data. */
+    private val _compareScenario = MutableStateFlow<PlannerScenarioEntity?>(null)
+    val compareScenario: StateFlow<PlannerScenarioEntity?> = _compareScenario.asStateFlow()
 
     // --- What-If Planner Sandbox ---
 
@@ -76,13 +95,13 @@ class PlannerActions(private val uiState: StateFlow<FinanzKompassUiState>) {
             }
         }
         _baselinePlannerItems.value = items
+        _activeScenarioId.value = null
         updatePlannerItems(items)
     }
 
     fun setPlannerHorizonMonths(months: Int) {
-        val safe = months.coerceIn(1, 60)
-        _plannerHorizonMonths.value = safe
-        recomputePlannerOutputs(_plannerItems.value, _baselinePlannerItems.value, safe)
+        _plannerHorizonMonths.value = months.coerceIn(1, 60)
+        recomputePlannerOutputs()
     }
 
     fun addPlannerItem(title: String, amountCents: Long, divisor: Int, isIncome: Boolean, isBudget: Boolean) {
@@ -106,10 +125,86 @@ class PlannerActions(private val uiState: StateFlow<FinanzKompassUiState>) {
         updatePlannerItems(_plannerItems.value.filterNot { it.id == id })
     }
 
-    /** Forgets the plan (app reset); the horizon stays. */
+    // --- Scenarios ---
+
+    /** Saves the plan as a new scenario, which becomes the active one. */
+    fun saveScenario(name: String) {
+        val trimmed = name.trim().ifBlank { return }
+        val items = _plannerItems.value
+        val horizon = _plannerHorizonMonths.value
+        core.launchIo {
+            val id = repository.upsertPlannerScenario(
+                PlannerScenarioEntity(name = trimmed, itemsJson = PlannerCalculations.itemsToJson(items), horizonMonths = horizon)
+            )
+            _activeScenarioId.value = id
+            core.emitMessage("Szenario „$trimmed“ gespeichert")
+        }
+    }
+
+    /** Writes the plan into the active scenario. */
+    fun saveActiveScenario() {
+        val active = scenarios.value.firstOrNull { it.id == _activeScenarioId.value } ?: return
+        val updated = active.copy(
+            itemsJson = PlannerCalculations.itemsToJson(_plannerItems.value),
+            horizonMonths = _plannerHorizonMonths.value,
+            updatedAt = System.currentTimeMillis()
+        )
+        core.launchIo {
+            repository.upsertPlannerScenario(updated)
+            if (_compareScenario.value?.id == updated.id) {
+                _compareScenario.value = updated
+                recomputePlannerOutputs()
+            }
+            core.emitMessage("Szenario „${updated.name}“ aktualisiert")
+        }
+    }
+
+    /** Replaces the plan with a saved scenario. */
+    fun loadScenario(id: Long) {
+        val scenario = scenarios.value.firstOrNull { it.id == id } ?: return
+        _activeScenarioId.value = scenario.id
+        _plannerHorizonMonths.value = scenario.horizonMonths.coerceIn(1, 60)
+        // Comparing a plan with itself shows nothing
+        if (_compareScenario.value?.id == scenario.id) _compareScenario.value = null
+        updatePlannerItems(PlannerCalculations.itemsFromJson(scenario.itemsJson))
+    }
+
+    fun renameScenario(id: Long, name: String) {
+        val trimmed = name.trim().ifBlank { return }
+        val scenario = scenarios.value.firstOrNull { it.id == id } ?: return
+        val renamed = scenario.copy(name = trimmed)
+        core.launchIo {
+            repository.upsertPlannerScenario(renamed)
+            if (_compareScenario.value?.id == id) _compareScenario.value = renamed
+        }
+    }
+
+    /** Deletes a saved scenario; the snackbar can bring it back. */
+    fun deleteScenario(id: Long) {
+        val scenario = scenarios.value.firstOrNull { it.id == id } ?: return
+        if (_activeScenarioId.value == id) _activeScenarioId.value = null
+        if (_compareScenario.value?.id == id) {
+            _compareScenario.value = null
+            recomputePlannerOutputs()
+        }
+        core.launchIo {
+            repository.deletePlannerScenario(id)
+            core.pushUndo("Szenario „${scenario.name}“ gelöscht") { repository.upsertPlannerScenario(scenario) }
+        }
+    }
+
+    /** Compares the plan with a saved scenario, or with the real data for null. */
+    fun setCompareScenario(id: Long?) {
+        _compareScenario.value = id?.let { wanted -> scenarios.value.firstOrNull { it.id == wanted } }
+        recomputePlannerOutputs()
+    }
+
+    /** Forgets the plan (app reset); the horizon stays. Saved scenarios go with the database. */
     fun reset() {
         _plannerItems.value = emptyList()
         _baselinePlannerItems.value = emptyList()
+        _activeScenarioId.value = null
+        _compareScenario.value = null
         _plannerResult.value = PlannerCalculations.computePlannerResult(emptyList())
         _plannerProjection.value =
             PlannerCalculations.computePlannerProjection(DateUtils.currentYearMonth(), 0L, emptyList())
@@ -117,23 +212,21 @@ class PlannerActions(private val uiState: StateFlow<FinanzKompassUiState>) {
 
     private fun updatePlannerItems(list: List<PlannerItem>) {
         _plannerItems.value = list
-        recomputePlannerOutputs(list, _baselinePlannerItems.value, _plannerHorizonMonths.value)
+        recomputePlannerOutputs()
     }
 
-    private fun recomputePlannerOutputs(
-        simulated: List<PlannerItem>,
-        baseline: List<PlannerItem>,
-        horizonMonths: Int
-    ) {
+    private fun recomputePlannerOutputs() {
+        val simulated = _plannerItems.value
+        val baseline = _compareScenario.value?.let { PlannerCalculations.itemsFromJson(it.itemsJson) }
+            ?: _baselinePlannerItems.value
         _plannerResult.value = PlannerCalculations.computePlannerResult(simulated, DateUtils.currentYearMonth())
-        val currentState = uiState.value
         // Today's wealth is the start: the projection begins in the current month, not in the month shown
         _plannerProjection.value = PlannerCalculations.computePlannerProjection(
             startYearMonth = DateUtils.currentYearMonth(),
-            startingWealthCents = currentState.totalWealthCents,
+            startingWealthCents = uiState.value.totalWealthCents,
             simulatedItems = simulated,
             baselineItems = baseline,
-            horizonMonths = horizonMonths
+            horizonMonths = _plannerHorizonMonths.value
         )
     }
 }
