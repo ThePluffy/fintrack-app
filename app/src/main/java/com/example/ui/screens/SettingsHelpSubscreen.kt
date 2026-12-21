@@ -99,6 +99,7 @@ private val helpSections = listOf(
         listOf(
             "Überweisungen zwischen deinen eigenen Konten werden als Umbuchung zusammengeführt und zählen weder als Ausgabe noch als Einnahme. Liegt erst eine Seite vor, ergänzt FinTrack die andere, sobald dein Name schon von einer früheren Umbuchung zwischen den beiden Konten bekannt ist.",
             "Importierst du Girokonto und PayPal, fragt „PayPal-Abbuchungen prüfen“ nach, ob ein Einkauf schon im PayPal-Konto steht („Umbuchung“) oder als „Ausgabe“ zählt.",
+            "Im PayPal-Konto wählst du unter „PayPal bucht ab von“ dein Bankkonto. Reicht das PayPal-Guthaben nicht, bleibt PayPal bei 0 € und beim Bankkonto steht, was noch abgebucht wird. Abbuchungen von diesem Konto werden ohne Nachfrage zur Umbuchung.",
             "„PayPal-Rückbuchungen prüfen“ und „Versteckte Umbuchungen prüfen“ klären Sonderfälle. Mit „Alle …“ entscheidest du alle Fälle auf einmal."
         )
     ),

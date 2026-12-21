@@ -177,7 +177,7 @@ class DoubleCountingTest {
     @Test
     fun `debits without PayPal data, decided, linked or foreign bookings stay untouched`() {
         fun untouched(vararg txs: TransactionEntity) =
-            assertEquals(PayPalTransferMatcher.Result(), PayPalTransferMatcher.analyze(accounts, txs.toList()))
+            assertEquals(PayPalTransferMatcher.Result(), PayPalTransferMatcher.analyze(accounts, txs.toList()).copy(openPurchases = emptyList()))
         untouched(debit)
         untouched(purchase, debit.copy(dateKey = 20261001))
         untouched(purchase, debit.copy(dateKey = 20261201))

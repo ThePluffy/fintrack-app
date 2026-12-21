@@ -107,6 +107,8 @@ object BackupSerializer {
                     put("balanceAnchorDateKey", a.balanceAnchorDateKey)
                     put("balanceAnchorMillis", a.balanceAnchorMillis)
                     put("balanceAnchorSource", a.balanceAnchorSource)
+                    a.fundingAccountId?.let { put("fundingAccountId", it) }
+                    put("openFundingCents", a.openFundingCents)
                 })
             }
         })
@@ -369,7 +371,9 @@ object BackupSerializer {
         balanceAnchorCents = if (o.has("balanceAnchorCents")) o.getLong("balanceAnchorCents") else null,
         balanceAnchorDateKey = o.optInt("balanceAnchorDateKey", 0),
         balanceAnchorMillis = o.optLong("balanceAnchorMillis", 0L),
-        balanceAnchorSource = o.optString("balanceAnchorSource", "")
+        balanceAnchorSource = o.optString("balanceAnchorSource", ""),
+        fundingAccountId = o.optLongOrNull("fundingAccountId"),
+        openFundingCents = o.optLong("openFundingCents", 0L)
     )
 
     private fun parseBudget(o: JSONObject) = BudgetEntity(

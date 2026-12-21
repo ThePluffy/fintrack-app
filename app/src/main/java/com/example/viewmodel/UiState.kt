@@ -169,10 +169,12 @@ data class BalanceTakeoverRow(
     val sourceMillis: Long = 0L,
     /** Bookings stored or dated after the source balance, they are added to it. */
     val newBookingsCount: Int = 0,
-    val newBookingsSumCents: Long = 0L
-) {
-    val proposedCents: Long? get() = sourceCents?.plus(newBookingsSumCents)
-}
+    val newBookingsSumCents: Long = 0L,
+    /** The account's balance after taking over [sourceCents], null without a source. */
+    val proposedCents: Long? = null,
+    /** Linked PayPal account: what it then still has to collect from the bank account. */
+    val openDebitCents: Long = 0L
+)
 
 data class BalanceTakeoverState(
     val isLoading: Boolean = true,

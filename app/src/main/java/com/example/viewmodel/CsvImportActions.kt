@@ -562,7 +562,8 @@ class CsvImportActions(
                                     balanceAnchorCents = before.balanceAnchorCents,
                                     balanceAnchorDateKey = before.balanceAnchorDateKey,
                                     balanceAnchorMillis = before.balanceAnchorMillis,
-                                    balanceAnchorSource = before.balanceAnchorSource
+                                    balanceAnchorSource = before.balanceAnchorSource,
+                                    openFundingCents = before.openFundingCents
                                 )
                             )
                         }
@@ -594,10 +595,10 @@ class CsvImportActions(
             repository, accountId, statement.cents, statement.dateKey, System.currentTimeMillis(), BalanceAnchorSource.CSV
         )
         val balance = AccountBalanceCalculations.computeAccountBalances(
-            repository.getAccountsOnce().filter { it.id == accountId },
+            repository.getAccountsOnce(),
             repository.getAllTransactionsOnce(),
             core.todayDateKey.value
-        ).firstOrNull()?.balanceCents ?: return
+        ).firstOrNull { it.account.id == accountId }?.balanceCents ?: return
         core.emitMessage("Kontostand ${account.name} aus der CSV übernommen: ${CurrencyUtils.formatEuro(balance)}")
     }
 }

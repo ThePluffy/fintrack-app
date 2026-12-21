@@ -146,6 +146,14 @@ fun ForecastScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (accSummary.upcomingDebitCents > 0L) {
+                                    Text(
+                                        text = "PayPal bucht noch ${CurrencyUtils.formatEuro(accSummary.upcomingDebitCents)} ab",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("account_upcoming_debit_${accSummary.account.id}")
+                                    )
+                                }
                             }
                             Text(
                                 text = CurrencyUtils.formatEuro(accSummary.balanceCents),

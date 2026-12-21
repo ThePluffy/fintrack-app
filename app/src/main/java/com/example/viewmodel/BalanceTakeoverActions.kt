@@ -78,6 +78,16 @@ class BalanceTakeoverActions(
                 BalanceTakeoverRow(account = acc, appBalanceCents = appBalance, source = "")
             } else {
                 val since = AccountBalanceCalculations.bookingsSinceAnchor(acc.id, dateKey, millis, source, transactions, today)
+                // What the balance will be after taking it over: a linked PayPal account collects the rest from the bank
+                val anchored = acc.copy(
+                    balanceAnchorCents = cents, balanceAnchorDateKey = dateKey, balanceAnchorMillis = millis, balanceAnchorSource = source
+                )
+                val updated = anchored.copy(
+                    openFundingCents = AccountBalanceCalculations.openFundingAtNewBalance(anchored, accounts, transactions, today)
+                )
+                val after = AccountBalanceCalculations.computeAccountBalances(
+                    accounts.map { if (it.id == acc.id) updated else it }, transactions, today
+                ).first { it.account.id == acc.id }
                 BalanceTakeoverRow(
                     account = acc,
                     appBalanceCents = appBalance,
@@ -86,7 +96,9 @@ class BalanceTakeoverActions(
                     sourceDateKey = dateKey,
                     sourceMillis = millis,
                     newBookingsCount = since.count,
-                    newBookingsSumCents = since.sumCents
+                    newBookingsSumCents = since.sumCents,
+                    proposedCents = after.balanceCents,
+                    openDebitCents = after.openDebitCents
                 )
             }
         }

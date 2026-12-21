@@ -45,9 +45,13 @@ import com.example.data.model.BalanceAnchorSource
 import com.example.data.model.AccountType
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
+import com.example.domain.PayPalTransferMatcher
 import com.example.ui.components.IconAndColorPickerSection
 import com.example.ui.components.SafeAppDialog
 import com.example.ui.theme.LocalFinanceColors
+
+/** Value of the "Nicht verknüpft" choice (no account has this id). */
+private const val NOT_LINKED = 0L
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -56,7 +60,9 @@ fun AccountEditDialog(
     currentBalanceCents: Long = existing?.initialBalanceCents ?: 0L,
     onDismiss: () -> Unit,
     onDelete: ((account: AccountEntity, moveBookingsToAccountId: Long?) -> Unit)? = null,
-    onSave: (name: String, accountType: String, targetCurrentBalanceCents: Long?, iconKey: String, colorHex: String) -> Unit,
+    onSave: (
+        name: String, accountType: String, targetCurrentBalanceCents: Long?, iconKey: String, colorHex: String, fundingAccountId: Long?
+    ) -> Unit,
     otherAccounts: List<AccountEntity> = emptyList(),
     linkedBookingsCount: Int = 0
 ) {
@@ -82,7 +88,16 @@ fun AccountEditDialog(
     var balanceText by remember(existing?.id) { mutableStateOf(initialBalanceText) }
     var iconKey by remember { mutableStateOf(existing?.iconKey ?: "account_balance") }
     var colorHex by remember { mutableStateOf(existing?.colorHex ?: "#00A89D") }
+    var fundingAccountId by remember { mutableStateOf(existing?.fundingAccountId) }
     var showValidationErrors by remember { mutableStateOf(false) }
+
+    // The app recognises the PayPal account by its name; of several, only the first in the account order counts
+    val edited = existing?.copy(name = name) ?: AccountEntity(name = name, sortOrder = Int.MAX_VALUE)
+    val isPayPal = PayPalTransferMatcher.findPayPalAccount(
+        (otherAccounts + edited).sortedWith(compareBy<AccountEntity> { it.sortOrder }.thenBy { it.id })
+    ) === edited
+    val fundingAccounts = if (isPayPal) otherAccounts.filter { PayPalTransferMatcher.canFundPayPal(it, existing?.id) } else emptyList()
+    val selectedFundingId = fundingAccountId?.takeIf { id -> fundingAccounts.any { it.id == id } }
 
     val bookingsDeltaCents = if (existing == null) 0L else currentBalanceCents - existing.initialBalanceCents
     val parsedBalanceCents = if (balanceText.isBlank()) 0L else CurrencyUtils.parseEuroInputToCents(balanceText)
@@ -188,6 +203,16 @@ fun AccountEditDialog(
                     onSelect = { accountType = it },
                     fieldTestTag = "account_type_dropdown"
                 )
+                if (fundingAccounts.isNotEmpty()) {
+                    ChoiceDropdown(
+                        label = "PayPal bucht ab von",
+                        options = listOf(DropdownOption(NOT_LINKED, "Nicht verknüpft")) +
+                            fundingAccounts.map { DropdownOption(it.id, it.name) },
+                        selected = selectedFundingId ?: NOT_LINKED,
+                        onSelect = { id -> fundingAccountId = id.takeIf { it != NOT_LINKED } },
+                        fieldTestTag = "account_funding_dropdown"
+                    )
+                }
                 IconAndColorPickerSection(iconKey, { iconKey = it }, colorHex, { colorHex = it })
                 Spacer(Modifier.height(28.dp))
             }
@@ -218,7 +243,7 @@ fun AccountEditDialog(
                                 } else {
                                     parsedBalanceCents
                                 }
-                                onSave(name, accountType, balanceToSave, iconKey, colorHex)
+                                onSave(name, accountType, balanceToSave, iconKey, colorHex, selectedFundingId)
                             }
                         },
                         modifier = Modifier.testTag("account_save_btn")
@@ -356,6 +381,12 @@ fun BalanceTakeoverDialog(
                                 Text(
                                     "+ ${row.newBookingsCount} neue Buchung${if (row.newBookingsCount == 1) "" else "en"} seitdem " +
                                         "(${CurrencyUtils.formatEuro(row.newBookingsSumCents, showPlus = true)})",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            if (row.openDebitCents > 0L) {
+                                Text(
+                                    "PayPal bucht noch ${CurrencyUtils.formatEuro(row.openDebitCents)} vom Bankkonto ab",
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }

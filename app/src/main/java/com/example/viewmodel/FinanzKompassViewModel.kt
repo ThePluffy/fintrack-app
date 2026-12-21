@@ -204,7 +204,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             visibleTransactions,
             todayKey = meta.todayDateKey
         )
-        val totalWealth = accountBalances.sumOf { it.balanceCents }
+        val totalWealth = accountBalances.sumOf { it.ledgerCents }
 
         // PayPal debits without a matching purchase are almost always transfers to PayPal: until the user decides,
         // they count neither as spending nor in budgets. The bank balance above still includes them.
@@ -376,7 +376,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     private val budgetActions = BudgetActions(core, uiState)
     private val fixedItemActions = FixedItemActions(core, transactionHelpers, uiState)
     private val categoryActions = CategoryActions(core)
-    private val accountActions = AccountActions(core, bankStatus, uiState)
+    private val accountActions = AccountActions(core, bankStatus, transferActions, uiState)
     private val merchantRuleActions = MerchantRuleActions(core, transactionHelpers)
     private val contractActions = ContractActions(core, transactionHelpers, fixedItemActions, uiState)
     private val aiAssistActions = AiAssistActions(core)
@@ -803,10 +803,12 @@ class FinanzKompassViewModel @JvmOverloads constructor(
          * The typed balance of a new account is its real balance of today (setup wizard): Fixposten placeholders due
          * up to today, e.g. salary and rent on the 1st, are already part of it and don't shift it again.
          */
-        anchorNewBalance: Boolean = false
+        anchorNewBalance: Boolean = false,
+        /** PayPal account: the bank account it collects from, null for no link. */
+        fundingAccountId: Long? = existing?.fundingAccountId
     ) =
         accountActions.saveAccount(
-            existing, name, accountType, targetCurrentBalanceCents, iconKey, colorHex, anchorNewBalance
+            existing, name, accountType, targetCurrentBalanceCents, iconKey, colorHex, anchorNewBalance, fundingAccountId
         )
     fun deleteAccount(account: AccountEntity, moveBookingsToAccountId: Long? = null) =
         accountActions.deleteAccount(account, moveBookingsToAccountId)

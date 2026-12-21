@@ -6,6 +6,7 @@ import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.prefs.UserSettings
 import com.example.domain.AccountBalanceCalculations
+import com.example.domain.PayPalTransferMatcher
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 class AccountActions(
     private val core: ViewModelCore,
     private val bankStatus: BankStatus,
+    private val transferActions: TransferActions,
     private val uiState: StateFlow<FinanzKompassUiState>
 ) {
     private val repository = core.repository
@@ -27,10 +29,14 @@ class AccountActions(
         targetCurrentBalanceCents: Long?,
         iconKey: String,
         colorHex: String,
-        anchorNewBalance: Boolean
+        anchorNewBalance: Boolean,
+        fundingAccountId: Long?
     ) {
         core.launchIo {
-            val base = existing ?: AccountEntity(
+            val storedAccounts = repository.getAccountsOnce()
+            // Work with the stored account: a bank sync may have changed its balance while the dialog was open
+            val before = existing?.let { e -> storedAccounts.firstOrNull { it.id == e.id } ?: e }
+            val base = before ?: AccountEntity(
                 name = name.trim(),
                 initialBalanceCents = targetCurrentBalanceCents ?: 0L,
                 sortOrder = uiState.value.accounts.size
@@ -47,17 +53,30 @@ class AccountActions(
             } else {
                 base
             }
-            val entity = anchored.copy(
+            val edited = anchored.copy(
                 name = name.trim(),
                 accountType = accountType,
                 iconKey = iconKey,
-                colorHex = colorHex
+                colorHex = colorHex,
+                fundingAccountId = fundingAccountId
+            )
+            val entity = edited.copy(
+                openFundingCents = when {
+                    fundingAccountId == null -> 0L
+                    before != null && targetCurrentBalanceCents != null -> AccountBalanceCalculations.openFundingAtNewBalance(
+                        edited, storedAccounts, repository.getAllTransactionsOnce(), core.todayDateKey.value
+                    )
+                    // Also when switching to another bank account: the open amount is still to be collected
+                    else -> edited.openFundingCents
+                }
             )
             val id = repository.upsertAccount(entity)
-            core.pushUndo(if (existing == null) "Konto „${entity.name}“ erstellt" else "Konto „${entity.name}“ geändert") {
-                if (existing == null) repository.deleteAccount(entity.copy(id = id))
-                else repository.upsertAccount(existing)
+            core.pushUndo(if (before == null) "Konto „${entity.name}“ erstellt" else "Konto „${entity.name}“ geändert") {
+                if (before == null) repository.deleteAccount(entity.copy(id = id))
+                else repository.upsertAccount(before)
             }
+            // Debits of the newly linked account no longer need a decision
+            if (fundingAccountId != null && fundingAccountId != before?.fundingAccountId) transferActions.markCertainTransfers()
         }
     }
 
@@ -93,6 +112,8 @@ class AccountActions(
             return
         }
 
+        val linkedPayPal = allAccounts.filter { it.id != account.id && it.fundingAccountId == account.id }
+
         // 1. - 3. All database changes land together or not at all
         val linkedFixed = repository.atomically {
             // 1. + 2. Bookings and balance move to the target account
@@ -101,6 +122,7 @@ class AccountActions(
                 moveBookings(linkedTxs, account.id, targetAccount.id)
                 moveBalance(account, targetAccount, mergedBalanceAnchor)
             }
+            relinkPayPal(linkedPayPal, targetAccount)
             // 3. Fixposten: re-point to the target account (or fall back to the default account)
             val linkedFixed = repository.getFixedItemsOnce().filter { it.accountId == account.id }
             linkedFixed.forEach { repository.upsertFixedItem(it.copy(accountId = targetAccount?.id)) }
@@ -122,6 +144,7 @@ class AccountActions(
             bankStatus.withoutBankActivity {
                 repository.upsertAccount(account)
                 targetAccount?.let { repository.upsertAccount(it) }
+                linkedPayPal.forEach { repository.upsertAccount(it) }
                 linkedTxs.forEach { repository.upsertTransaction(it) }
                 linkedFixed.forEach { repository.upsertFixedItem(it) }
                 restoreAccountSettings(settingsBefore, account.id)
@@ -130,6 +153,25 @@ class AccountActions(
                     bankStatus.refresh()
                 }
             }
+        }
+    }
+
+    /**
+     * PayPal accounts that collected from the deleted account collect from the target instead. Without a target, or if
+     * the target cannot be linked (PayPal itself, cash), the link is removed.
+     */
+    private suspend fun relinkPayPal(linkedPayPal: List<AccountEntity>, target: AccountEntity?) {
+        if (linkedPayPal.isEmpty()) return
+        val linkedIds = linkedPayPal.map { it.id }
+        // Read again: the balance of a PayPal account that is the target itself has just changed
+        repository.getAccountsOnce().filter { it.id in linkedIds }.forEach { paypal ->
+            val newFundingId = target?.takeIf { PayPalTransferMatcher.canFundPayPal(it, paypal.id) }?.id
+            repository.upsertAccount(
+                paypal.copy(
+                    fundingAccountId = newFundingId,
+                    openFundingCents = if (newFundingId == null) 0L else paypal.openFundingCents
+                )
+            )
         }
     }
 
@@ -143,7 +185,7 @@ class AccountActions(
             listOf(account, target),
             repository.getAllTransactionsOnce(),
             core.todayDateKey.value
-        ).sumOf { it.balanceCents }
+        ).sumOf { it.ledgerCents }
     }
 
     /**
@@ -178,7 +220,9 @@ class AccountActions(
                     balanceAnchorCents = mergedBalanceAnchor,
                     balanceAnchorDateKey = core.todayDateKey.value,
                     balanceAnchorMillis = System.currentTimeMillis(),
-                    balanceAnchorSource = BalanceAnchorSource.MANUAL
+                    balanceAnchorSource = BalanceAnchorSource.MANUAL,
+                    // Already part of the merged balance
+                    openFundingCents = 0L
                 )
             )
         } else if (account.initialBalanceCents != 0L) {

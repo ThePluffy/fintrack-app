@@ -4,6 +4,7 @@ import android.net.Uri
 import com.example.data.model.TransactionEntity
 import com.example.data.repository.FinanceRepository
 import com.example.data.repository.ImportCommitter
+import com.example.domain.AccountBalanceCalculations
 import com.example.domain.CsvParseResult
 import com.example.domain.DateUtils
 import com.example.system.AppErrorLogger
@@ -474,15 +475,17 @@ class BankSyncManager(
             takenAtMillis: Long,
             source: String
         ) {
-            val account = repository.getAccountsOnce().firstOrNull { it.id == accountId } ?: return
-            repository.upsertAccount(
-                account.copy(
-                    balanceAnchorCents = cents,
-                    balanceAnchorDateKey = dateKey,
-                    balanceAnchorMillis = takenAtMillis,
-                    balanceAnchorSource = source
-                )
+            val accounts = repository.getAccountsOnce()
+            val account = accounts.firstOrNull { it.id == accountId } ?: return
+            val updated = account.copy(
+                balanceAnchorCents = cents,
+                balanceAnchorDateKey = dateKey,
+                balanceAnchorMillis = takenAtMillis,
+                balanceAnchorSource = source
             )
+            val openFundingCents =
+                AccountBalanceCalculations.openFundingAtNewBalance(updated, accounts, repository.getAllTransactionsOnce())
+            repository.upsertAccount(updated.copy(openFundingCents = openFundingCents))
         }
 
         fun isCallback(url: String, redirectUrl: String): Boolean = url.trim().startsWith("$redirectUrl?")

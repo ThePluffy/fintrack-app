@@ -412,8 +412,8 @@ internal fun AccountDialogHost(
                 viewModel.deleteAccount(acc, moveToId)
                 onClearEditingAccount()
             },
-            onSave = { name, type, targetBalanceCents, icon, color ->
-                viewModel.saveAccount(editingAccount, name, type, targetBalanceCents, icon, color)
+            onSave = { name, type, targetBalanceCents, icon, color, fundingAccountId ->
+                viewModel.saveAccount(editingAccount, name, type, targetBalanceCents, icon, color, fundingAccountId = fundingAccountId)
                 onClearEditingAccount()
                 onCloseNewAccount()
             }

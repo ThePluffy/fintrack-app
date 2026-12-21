@@ -11,8 +11,16 @@ import kotlin.math.roundToLong
 
 data class AccountBalanceSummary(
     val account: AccountEntity,
-    val balanceCents: Long
-)
+    /** The real balance as the bank shows it; never negative for a PayPal account linked to a bank account. */
+    val balanceCents: Long,
+    /** Linked PayPal account: purchases it still has to collect from the bank account. */
+    val openDebitCents: Long = 0L,
+    /** Bank account: what the linked PayPal account will still collect from it (not yet in [balanceCents]). */
+    val upcomingDebitCents: Long = 0L
+) {
+    /** What the account is worth once the open debit is settled. Sums use this value, so nothing counts twice. */
+    val ledgerCents: Long get() = balanceCents - openDebitCents
+}
 
 data class BudgetProgress(
     val budget: BudgetEntity,

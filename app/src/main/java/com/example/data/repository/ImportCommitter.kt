@@ -193,16 +193,16 @@ class ImportCommitter(private val repository: FinanceRepository) {
         }
     }
 
-    /** Turns bank debits that exactly match a purchase on the PayPal account into transfers (undoable). */
+    /**
+     * Turns bank debits that exactly match a purchase on the PayPal account, and all PayPal debits of the bank account
+     * linked to it, into transfers (undoable).
+     */
     private suspend fun markCertainPayPalTransfers(): UndoStep? {
         val accounts = repository.getAccountsOnce()
         val paypal = PayPalTransferMatcher.findPayPalAccount(accounts) ?: return null
         val debits = PayPalTransferMatcher.analyze(accounts, repository.getAllTransactionsOnce()).certain
         if (debits.isEmpty()) return null
-        debits.forEach {
-            // A transfer has no category (like every imported transfer)
-            repository.upsertTransaction(it.copy(type = TransactionType.TRANSFER, transferAccountId = paypal.id, categoryId = null))
-        }
+        debits.forEach { repository.upsertTransaction(PayPalTransferMatcher.debitAsTransfer(it, paypal.id)) }
         val label = if (debits.size == 1) {
             "1 PayPal-Abbuchung als Umbuchung erkannt"
         } else {

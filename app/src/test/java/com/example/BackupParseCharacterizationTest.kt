@@ -47,7 +47,7 @@ class BackupParseCharacterizationTest {
                 colorHex = "#111111", sortOrder = 5, balanceAnchorCents = 98_765L, balanceAnchorDateKey = 20260510,
                 balanceAnchorMillis = 1_700_000_000_123L, balanceAnchorSource = "BANK_SYNC"
             ),
-            AccountEntity(id = 2, name = "PayPal", accountType = "WALLET", sortOrder = 0)
+            AccountEntity(id = 2, name = "PayPal", accountType = "WALLET", sortOrder = 0, fundingAccountId = 1, openFundingCents = 2_000L)
         ),
         categories = listOf(
             CategoryEntity(id = 10, name = "Urlaub", iconKey = "beach", colorHex = "#222222", isIncome = false, isDefault = true, budgetPeriod = BudgetPeriod.MONTHLY, sortOrder = 3),

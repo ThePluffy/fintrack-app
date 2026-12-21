@@ -114,7 +114,12 @@ data class AccountEntity(
     val balanceAnchorMillis: Long = 0L,
     /** [BalanceAnchorSource] of the anchored balance. */
     @ColumnInfo(defaultValue = "")
-    val balanceAnchorSource: String = ""
+    val balanceAnchorSource: String = "",
+    /** PayPal only: the bank account PayPal collects from when its own balance does not cover a purchase. */
+    val fundingAccountId: Long? = null,
+    /** PayPal only: what it still had to collect from [fundingAccountId] when the anchored balance was taken. */
+    @ColumnInfo(defaultValue = "0")
+    val openFundingCents: Long = 0L
 )
 
 object BalanceAnchorSource {

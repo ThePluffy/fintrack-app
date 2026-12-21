@@ -16,6 +16,9 @@ object AccountBalanceCalculations {
     /** Bookings dated up to this many days before the anchor still count when stored later (late bank bookings). */
     private const val ANCHOR_LATE_BOOKING_DAYS = 7
 
+    /** PayPal collects a purchase from the bank within this many days; an older one is no longer expected. */
+    private const val MAX_DAYS_OPEN_FUNDING = 7
+
     /** Bookings that would be added on top of a real balance taken at the given anchor (number and net sum). */
     data class BookingsSinceAnchor(val count: Int, val sumCents: Long)
 
@@ -62,6 +65,9 @@ object AccountBalanceCalculations {
         }
     }
 
+    /** Net change per account, and the part of it that arrived by transfer (PayPal: debits from the bank). */
+    private class AccountDeltas(val net: Map<Long, Long>, val received: Map<Long, Long>)
+
     /**
      * Computes the net balance delta (in cents) of all balance-relevant bookings per account up to [todayKey].
      * Auto-generated Fixposten placeholders that are already covered by a real booking are ignored
@@ -73,13 +79,14 @@ object AccountBalanceCalculations {
         transactions: List<TransactionEntity>,
         todayKey: Int = DateUtils.currentDateKey(),
         anchoredAccounts: List<AccountEntity> = emptyList()
-    ): Map<Long, Long> {
+    ): AccountDeltas {
         val anchors = anchoredAccounts.filter { it.balanceAnchorCents != null }.associateBy { it.id }
         fun counts(tx: TransactionEntity, accountId: Long, receiving: Boolean): Boolean {
             val anchor = anchors[accountId] ?: return true
             return countsAfterAnchor(tx, anchor.balanceAnchorDateKey, anchor.balanceAnchorMillis, anchor.balanceAnchorSource, receiving)
         }
         val deltas = mutableMapOf<Long, Long>()
+        val received = mutableMapOf<Long, Long>()
         fun add(accountId: Long, cents: Long) {
             deltas[accountId] = (deltas[accountId] ?: 0L) + cents
         }
@@ -95,16 +102,21 @@ object AccountBalanceCalculations {
                     if (counts(tx, tx.accountId, false)) add(tx.accountId, -tx.amountCents)
                     val receivingRow = receivingRows[tx]
                     val countsOnTarget = if (receivingRow != null) counts(receivingRow, target, false) else counts(tx, target, true)
-                    if (countsOnTarget) add(target, tx.amountCents)
+                    if (countsOnTarget) {
+                        add(target, tx.amountCents)
+                        received[target] = (received[target] ?: 0L) + tx.amountCents
+                    }
                 }
             }
         }
-        return deltas
+        return AccountDeltas(deltas, received)
     }
 
     /**
      * Computes live balance per account: the anchored real balance plus later bookings, or the starting balance
      * plus all bookings for accounts without a real balance.
+     * A PayPal account linked to a bank account is never negative: what its balance does not cover is collected from
+     * the bank ([AccountBalanceSummary.openDebitCents], on the bank account [AccountBalanceSummary.upcomingDebitCents]).
      */
     fun computeAccountBalances(
         accounts: List<AccountEntity>,
@@ -112,12 +124,56 @@ object AccountBalanceCalculations {
         todayKey: Int = DateUtils.currentDateKey()
     ): List<AccountBalanceSummary> {
         val deltas = computeAccountTransactionDeltas(transactions, todayKey, accounts)
-        return accounts.map { acc ->
-            AccountBalanceSummary(
-                account = acc,
-                balanceCents = (acc.balanceAnchorCents ?: acc.initialBalanceCents) + (deltas[acc.id] ?: 0L)
-            )
+        val fundingId = PayPalTransferMatcher.linkedFundingAccountId(accounts)
+        val linkedPayPalId = if (fundingId == null) null else PayPalTransferMatcher.findPayPalAccount(accounts)?.id
+        val summaries = accounts.map { acc ->
+            val bookedCents = (acc.balanceAnchorCents ?: acc.initialBalanceCents) + (deltas.net[acc.id] ?: 0L)
+            // Debits that arrived since the real balance settle what was open back then and are no credit
+            val settledCents = (deltas.received[acc.id] ?: 0L).coerceIn(0L, acc.openFundingCents.coerceAtLeast(0L))
+            val stillOpenCents = acc.openFundingCents - settledCents
+            val availableCents = bookedCents - settledCents
+            if (acc.id == linkedPayPalId) {
+                AccountBalanceSummary(
+                    account = acc,
+                    balanceCents = availableCents.coerceAtLeast(0L),
+                    openDebitCents = stillOpenCents + (-availableCents).coerceAtLeast(0L)
+                )
+            } else {
+                AccountBalanceSummary(account = acc, balanceCents = availableCents - stillOpenCents)
+            }
         }
+        val upcomingCents = summaries.firstOrNull { it.account.id == linkedPayPalId }?.openDebitCents ?: 0L
+        if (upcomingCents == 0L) return summaries
+        return summaries.map { if (it.account.id == fundingId) it.copy(upcomingDebitCents = upcomingCents) else it }
+    }
+
+    /**
+     * [AccountEntity.openFundingCents] for [updated], a PayPal account that just got a new real balance. PayPal reports
+     * 0 € right after the purchase, days before the bank debit: whatever the new balance is higher than the bookings
+     * explain is still to be collected. Limited to recent purchases without an exactly matching debit, so that a wrong
+     * amount disappears by itself with one of the next balances. [accounts] are the stored accounts (still with the
+     * previous balance).
+     */
+    fun openFundingAtNewBalance(
+        updated: AccountEntity,
+        accounts: List<AccountEntity>,
+        transactions: List<TransactionEntity>,
+        todayKey: Int = DateUtils.currentDateKey()
+    ): Long {
+        val before = accounts.map {
+            if (it.id == updated.id) it.copy(name = updated.name, fundingAccountId = updated.fundingAccountId) else it
+        }
+        if (PayPalTransferMatcher.linkedFundingAccountId(before) == null) return 0L
+        if (PayPalTransferMatcher.findPayPalAccount(before)?.id != updated.id) return 0L
+        val after = before.map { if (it.id == updated.id) updated.copy(openFundingCents = 0L) else it }
+        // Debits already stored but not turned into transfers yet: the result must not depend on which bank came first
+        val settled = PayPalTransferMatcher.withRecognisedTransfers(before, transactions)
+        fun ledgerCents(state: List<AccountEntity>): Long =
+            computeAccountBalances(state, settled, todayKey).first { it.account.id == updated.id }.ledgerCents
+        val limitCents = PayPalTransferMatcher.analyze(before, settled).openPurchases
+            .filter { DateUtils.daysBetweenDateKeys(it.dateKey, todayKey) <= MAX_DAYS_OPEN_FUNDING }
+            .sumOf { it.amountCents }
+        return (ledgerCents(after) - ledgerCents(before)).coerceIn(0L, limitCents)
     }
 
     fun bookingsSinceAnchor(
@@ -164,7 +220,7 @@ object AccountBalanceCalculations {
         transactions: List<TransactionEntity>,
         todayKey: Int = DateUtils.currentDateKey()
     ): Long {
-        val delta = computeAccountTransactionDeltas(transactions, todayKey)[accountId] ?: 0L
+        val delta = computeAccountTransactionDeltas(transactions, todayKey).net[accountId] ?: 0L
         return targetCurrentBalanceCents - delta
     }
 }
