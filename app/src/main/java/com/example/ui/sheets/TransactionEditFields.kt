@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -28,12 +29,14 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -48,7 +52,6 @@ import com.example.data.model.AccountEntity
 import com.example.data.model.BudgetPeriod
 import com.example.data.model.CategoryEntity
 import com.example.data.model.ExpenseAllocationMode
-import com.example.data.model.FixedItemEntity
 import com.example.data.model.IncomeAllocationScope
 import com.example.data.model.SavingsGoalEntity
 import com.example.data.model.TransactionEntity
@@ -417,38 +420,66 @@ internal fun TransactionAccountSection(
     }
 }
 
-/** Expense distribution: this month, spread over the year (with or without Fixposten) or a variable period. */
+/**
+ * Expense distribution: a switch "Auf mehrere Monate verteilen" (off = only this month), then 12 months
+ * ([ExpenseAllocationMode.ANNUAL_SPREAD]) or another number of months ([ExpenseAllocationMode.CUSTOM_RANGE]).
+ * Linking an annual spread to a Fixposten sits under "Weitere Optionen" ([AnnualFixedSection]).
+ */
 @Composable
 internal fun ExpenseAllocationSection(
     allocationMode: String,
     customSpreadMonths: String,
     showValidationErrors: Boolean,
-    annualFixOption: AnnualFixOption,
-    fixedExpenseItems: List<FixedItemEntity>,
-    selectedFixedId: Long?,
-    activeSelectedFixed: FixedItemEntity?,
-    newFixedTitle: String,
-    applyFixedRuleToAll: Boolean,
     onAllocationModeChange: (String) -> Unit,
-    onCustomSpreadMonthsChange: (String) -> Unit,
-    onAnnualFixOptionSelect: (AnnualFixOption) -> Unit,
-    onSelectedFixedIdChange: (Long?) -> Unit,
-    onNewFixedTitleChange: (String) -> Unit,
-    onToggleApplyFixedRule: () -> Unit,
-    onApplyFixedRuleChange: (Boolean) -> Unit
+    onCustomSpreadMonthsChange: (String) -> Unit
 ) {
+    val isSpread = allocationMode != ExpenseAllocationMode.SINGLE_MONTH
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    ChoiceDropdown(
-        label = "Kostenverteilung",
-        options = listOf(
-            DropdownOption(ExpenseAllocationMode.SINGLE_MONTH, "Diesen Monat"),
-            DropdownOption(ExpenseAllocationMode.ANNUAL_SPREAD, "Aufs Jahr"),
-            DropdownOption(ExpenseAllocationMode.CUSTOM_RANGE, "Variabler Zeitraum")
-        ),
-        selected = allocationMode,
-        onSelect = onAllocationModeChange,
-        fieldTestTag = "tx_allocation_dropdown"
-    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = isSpread,
+                role = Role.Switch,
+                onValueChange = { on ->
+                    onAllocationModeChange(if (on) ExpenseAllocationMode.ANNUAL_SPREAD else ExpenseAllocationMode.SINGLE_MONTH)
+                }
+            )
+            .testTag("tx_allocation_dropdown")
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Auf mehrere Monate verteilen", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = when (allocationMode) {
+                    ExpenseAllocationMode.ANNUAL_SPREAD -> "Zählt 12 Monate lang anteilig"
+                    ExpenseAllocationMode.CUSTOM_RANGE -> "Zählt anteilig über mehrere Monate"
+                    else -> "Zählt nur in diesem Monat"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        // The row handles the click, so the switch only shows the state
+        Switch(checked = isSpread, onCheckedChange = null)
+    }
+
+    if (isSpread) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = allocationMode == ExpenseAllocationMode.ANNUAL_SPREAD,
+                onClick = { onAllocationModeChange(ExpenseAllocationMode.ANNUAL_SPREAD) },
+                label = { Text("12 Monate") },
+                modifier = Modifier.testTag("tx_allocation_chip_annual")
+            )
+            FilterChip(
+                selected = allocationMode == ExpenseAllocationMode.CUSTOM_RANGE,
+                onClick = { onAllocationModeChange(ExpenseAllocationMode.CUSTOM_RANGE) },
+                label = { Text("Andere Anzahl") },
+                modifier = Modifier.testTag("tx_allocation_chip_custom")
+            )
+        }
+    }
 
     if (allocationMode == ExpenseAllocationMode.CUSTOM_RANGE) {
         OutlinedTextField(
@@ -463,61 +494,6 @@ internal fun ExpenseAllocationSection(
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
-    }
-
-    if (allocationMode == ExpenseAllocationMode.ANNUAL_SPREAD) {
-        ChoiceDropdown(
-            label = "Jahresumlage",
-            options = buildList {
-                add(DropdownOption(AnnualFixOption.WITHOUT_FIXED, "Nur aufs Jahr umlegen"))
-                if (fixedExpenseItems.isNotEmpty()) {
-                    add(DropdownOption(AnnualFixOption.EXISTING_FIXED, "Bestehenden Fixposten auswählen"))
-                }
-                add(DropdownOption(AnnualFixOption.NEW_FIXED, "Neuen Jahres-Fixposten erstellen"))
-            },
-            selected = annualFixOption,
-            onSelect = onAnnualFixOptionSelect,
-            fieldTestTag = "tx_annual_option_dropdown"
-        )
-
-        if (annualFixOption == AnnualFixOption.EXISTING_FIXED && fixedExpenseItems.isNotEmpty()) {
-            FixedItemDropdown(
-                items = fixedExpenseItems,
-                selected = fixedExpenseItems.firstOrNull { it.id == selectedFixedId },
-                allowNone = false,
-                onSelect = { fix -> onSelectedFixedIdChange(fix?.id) },
-                fieldTestTag = "tx_annual_fixed_dropdown"
-            )
-        }
-
-        if (annualFixOption == AnnualFixOption.NEW_FIXED) {
-            OutlinedTextField(
-                value = newFixedTitle,
-                onValueChange = onNewFixedTitleChange,
-                label = { Text("Name des neuen Jahres-Fixpostens") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        if ((annualFixOption == AnnualFixOption.EXISTING_FIXED && activeSelectedFixed != null) ||
-            annualFixOption == AnnualFixOption.NEW_FIXED
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.clickable { onToggleApplyFixedRule() }
-            ) {
-                Checkbox(
-                    checked = applyFixedRuleToAll,
-                    onCheckedChange = onApplyFixedRuleChange,
-                    modifier = Modifier.testTag("tx_apply_fixed_rule_annual_checkbox")
-                )
-                Text(
-                    "Für alle Buchungen dieses Anbieters übernehmen",
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-        }
     }
 }
 

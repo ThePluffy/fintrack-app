@@ -1,5 +1,5 @@
 // Sections under "Weitere Optionen" in TransactionEditDialog (TransactionEditSheet.kt): linked refunds,
-// Fixposten link, income back payment, income costs and splitting off part of a booking.
+// annual spread with Fixposten, Fixposten link, income back payment, income costs and splitting off part of a booking.
 // They only display values; all state and its changes stay in TransactionEditDialog.
 
 package com.example.ui.sheets
@@ -109,6 +109,76 @@ internal fun LinkedRefundsSection(
         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text("Rückzahlung erfassen")
+    }
+}
+
+/** An expense spread over 12 months: only spread, linked to an existing Fixposten or to a new annual one. */
+@Composable
+internal fun AnnualFixedSection(
+    annualFixOption: AnnualFixOption,
+    fixedExpenseItems: List<FixedItemEntity>,
+    selectedFixedId: Long?,
+    activeSelectedFixed: FixedItemEntity?,
+    newFixedTitle: String,
+    applyFixedRuleToAll: Boolean,
+    onAnnualFixOptionSelect: (AnnualFixOption) -> Unit,
+    onSelectedFixedIdChange: (Long?) -> Unit,
+    onNewFixedTitleChange: (String) -> Unit,
+    onToggleApplyFixedRule: () -> Unit,
+    onApplyFixedRuleChange: (Boolean) -> Unit
+) {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    ChoiceDropdown(
+        label = "Jahresumlage mit Fixposten (optional)",
+        options = buildList {
+            add(DropdownOption(AnnualFixOption.WITHOUT_FIXED, "Nur aufs Jahr umlegen"))
+            if (fixedExpenseItems.isNotEmpty()) {
+                add(DropdownOption(AnnualFixOption.EXISTING_FIXED, "Bestehenden Fixposten auswählen"))
+            }
+            add(DropdownOption(AnnualFixOption.NEW_FIXED, "Neuen Jahres-Fixposten erstellen"))
+        },
+        selected = annualFixOption,
+        onSelect = onAnnualFixOptionSelect,
+        fieldTestTag = "tx_annual_option_dropdown"
+    )
+
+    if (annualFixOption == AnnualFixOption.EXISTING_FIXED && fixedExpenseItems.isNotEmpty()) {
+        FixedItemDropdown(
+            items = fixedExpenseItems,
+            selected = fixedExpenseItems.firstOrNull { it.id == selectedFixedId },
+            allowNone = false,
+            onSelect = { fix -> onSelectedFixedIdChange(fix?.id) },
+            fieldTestTag = "tx_annual_fixed_dropdown"
+        )
+    }
+
+    if (annualFixOption == AnnualFixOption.NEW_FIXED) {
+        OutlinedTextField(
+            value = newFixedTitle,
+            onValueChange = onNewFixedTitleChange,
+            label = { Text("Name des neuen Jahres-Fixpostens") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+
+    if ((annualFixOption == AnnualFixOption.EXISTING_FIXED && activeSelectedFixed != null) ||
+        annualFixOption == AnnualFixOption.NEW_FIXED
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.clickable { onToggleApplyFixedRule() }
+        ) {
+            Checkbox(
+                checked = applyFixedRuleToAll,
+                onCheckedChange = onApplyFixedRuleChange,
+                modifier = Modifier.testTag("tx_apply_fixed_rule_annual_checkbox")
+            )
+            Text(
+                "Für alle Buchungen dieses Anbieters übernehmen",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
     }
 }
 

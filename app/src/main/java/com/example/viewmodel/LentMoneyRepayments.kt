@@ -40,19 +40,7 @@ class LentMoneyRepayments(private val repository: FinanceRepository) {
         val steps = mutableListOf<suspend () -> Unit>()
         val all = repository.getIouSharesOnce()
         val current = all.filter { it.isSettled && it.settledByTransactionId == tx.id }
-        val wanted = when (tx.type) {
-            TransactionType.INCOME -> current
-            TransactionType.REFUND -> {
-                val chosen = repaidShareId?.let { id -> all.firstOrNull { it.id == id } }
-                when {
-                    chosen == null -> emptyList()
-                    chosen in current -> listOf(chosen) + (current - chosen)
-                    chosen.isSettled -> current
-                    else -> listOf(chosen)
-                }
-            }
-            else -> emptyList()
-        }
+        val wanted = wantedRepayments(tx, repaidShareId, current, all)
         if (wanted.toSet() == current.toSet() && stillFits(tx, current, all)) return Undo(steps)
 
         apply(IouMatcher.reopen(all, tx.id), all, steps)
@@ -62,6 +50,33 @@ class LentMoneyRepayments(private val repository: FinanceRepository) {
                 .forEach { payBack(it, tx, steps) }
         }
         return Undo(steps)
+    }
+
+    /** Whether [update] would change anything for the saved booking [tx]; only reads. */
+    suspend fun wouldChange(tx: TransactionEntity, repaidShareId: Long?): Boolean {
+        val all = repository.getIouSharesOnce()
+        val current = all.filter { it.isSettled && it.settledByTransactionId == tx.id }
+        return wantedRepayments(tx, repaidShareId, current, all).toSet() != current.toSet() || !stillFits(tx, current, all)
+    }
+
+    /** The lent money [tx] should pay back, [current] being what it pays back now. */
+    private fun wantedRepayments(
+        tx: TransactionEntity,
+        repaidShareId: Long?,
+        current: List<IouShareEntity>,
+        all: List<IouShareEntity>
+    ): List<IouShareEntity> = when (tx.type) {
+        TransactionType.INCOME -> current
+        TransactionType.REFUND -> {
+            val chosen = repaidShareId?.let { id -> all.firstOrNull { it.id == id } }
+            when {
+                chosen == null -> emptyList()
+                chosen in current -> listOf(chosen) + (current - chosen)
+                chosen.isSettled -> current
+                else -> listOf(chosen)
+            }
+        }
+        else -> emptyList()
     }
 
     /** Not more paid back than came in, and no open rest the booking could still cover. */

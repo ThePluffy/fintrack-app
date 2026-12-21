@@ -332,7 +332,7 @@ fun TransactionEditDialog(
     var showMoreOptions by rememberSaveable(existing) {
         mutableStateOf(
             existing != null && (
-                (existing.fixedItemId != null && existing.allocationMode != ExpenseAllocationMode.ANNUAL_SPREAD) ||
+                existing.fixedItemId != null ||
                     (existing.type == TransactionType.INCOME && existing.allocationMode == ExpenseAllocationMode.CUSTOM_RANGE) ||
                     allTransactions.any {
                         (it.type == TransactionType.REFUND && it.linkedRefundTxId == existing.id && !it.isHidden) ||
@@ -797,30 +797,15 @@ fun TransactionEditDialog(
                     )
 
 
-                    // Expense distribution: Month / Year (with or without Fixposten!) / Variable Period
+                    // Expense distribution: this month, or spread over 12 / another number of months
+                    // (the Fixposten of a 12-month spread sits under "Weitere Optionen")
                     if (txType == TransactionType.EXPENSE) {
                         ExpenseAllocationSection(
                             allocationMode = allocationMode,
                             customSpreadMonths = customSpreadMonths,
                             showValidationErrors = showValidationErrors,
-                            annualFixOption = annualFixOption,
-                            fixedExpenseItems = fixedExpenseItems,
-                            selectedFixedId = selectedFixedId,
-                            activeSelectedFixed = activeSelectedFixed,
-                            newFixedTitle = newFixedTitle,
-                            applyFixedRuleToAll = applyFixedRuleToAll,
                             onAllocationModeChange = { allocationMode = it },
-                            onCustomSpreadMonthsChange = { customSpreadMonths = it },
-                            onAnnualFixOptionSelect = { option ->
-                                annualFixOption = option
-                                if (option == AnnualFixOption.EXISTING_FIXED && selectedFixedId == null) {
-                                    selectedFixedId = fixedExpenseItems.firstOrNull()?.id
-                                }
-                            },
-                            onSelectedFixedIdChange = { selectedFixedId = it },
-                            onNewFixedTitleChange = { newFixedTitle = it },
-                            onToggleApplyFixedRule = { applyFixedRuleToAll = !applyFixedRuleToAll },
-                            onApplyFixedRuleChange = { applyFixedRuleToAll = it }
+                            onCustomSpreadMonthsChange = { customSpreadMonths = it }
                         )
                     }
 
@@ -904,10 +889,13 @@ fun TransactionEditDialog(
                         txType == TransactionType.INCOME ||
                             (txType == TransactionType.EXPENSE && allocationMode != ExpenseAllocationMode.ANNUAL_SPREAD)
                         )
+                    val annualFixedAvailable = txType == TransactionType.EXPENSE &&
+                        allocationMode == ExpenseAllocationMode.ANNUAL_SPREAD
                     val moreOptionsContent = buildList {
                         if (existing != null && existing.type == TransactionType.EXPENSE &&
                             txType == TransactionType.EXPENSE && onCreateRefundFor != null
                         ) add("Rückzahlungen")
+                        if (annualFixedAvailable) add("Jahres-Fixposten")
                         if (fixedLinkAvailable) add(if (txType == TransactionType.INCOME) "Feste Einnahme" else "Fixkosten")
                         if (txType == TransactionType.INCOME && !savingsGoalChosen) add("Nachzahlung")
                         if (txType == TransactionType.INCOME && activeSelectedFixed == null) add("Kosten abziehen")
@@ -915,6 +903,11 @@ fun TransactionEditDialog(
                     }
                     val moreOptionsActive = buildList {
                         if (linkedRefundCount > 0) add(if (linkedRefundCount == 1) "1 Rückzahlung" else "$linkedRefundCount Rückzahlungen")
+                        if (annualFixedAvailable && (
+                                (annualFixOption == AnnualFixOption.EXISTING_FIXED && activeSelectedFixed != null) ||
+                                    annualFixOption == AnnualFixOption.NEW_FIXED
+                                )
+                        ) add("Jahres-Fixposten")
                         if (fixedLinkAvailable && activeSelectedFixed != null) {
                             add(if (txType == TransactionType.INCOME) "feste Einnahme verknüpft" else "Fixkosten verknüpft")
                         }
@@ -970,6 +963,28 @@ fun TransactionEditDialog(
                                         onClearAiSuggestion()
                                         onCreateRefundFor(existing)
                                     }
+                                )
+                            }
+
+                            // A 12-month spread: only spread, or linked to an existing / new annual Fixposten
+                            if (annualFixedAvailable) {
+                                AnnualFixedSection(
+                                    annualFixOption = annualFixOption,
+                                    fixedExpenseItems = fixedExpenseItems,
+                                    selectedFixedId = selectedFixedId,
+                                    activeSelectedFixed = activeSelectedFixed,
+                                    newFixedTitle = newFixedTitle,
+                                    applyFixedRuleToAll = applyFixedRuleToAll,
+                                    onAnnualFixOptionSelect = { option ->
+                                        annualFixOption = option
+                                        if (option == AnnualFixOption.EXISTING_FIXED && selectedFixedId == null) {
+                                            selectedFixedId = fixedExpenseItems.firstOrNull()?.id
+                                        }
+                                    },
+                                    onSelectedFixedIdChange = { selectedFixedId = it },
+                                    onNewFixedTitleChange = { newFixedTitle = it },
+                                    onToggleApplyFixedRule = { applyFixedRuleToAll = !applyFixedRuleToAll },
+                                    onApplyFixedRuleChange = { applyFixedRuleToAll = it }
                                 )
                             }
 
