@@ -42,8 +42,7 @@ private val helpSections = listOf(
             "„Verliehenes Geld“ zeigt, wie viel du noch zurückbekommst. Ein Tipp öffnet die Liste nach Personen, einen passenden Zahlungseingang verknüpfst du direkt mit „Verknüpfen“.",
             "„Monatsverteilung“: Ein Tipp auf ein Segment zeigt die Buchungen dieser Kategorie.",
             "Prüfkarten fragen nach, wenn FinTrack unsicher ist: „PayPal-Abbuchungen prüfen“, „PayPal-Rückbuchungen prüfen“ und „Versteckte Umbuchungen prüfen“.",
-            "„Vertrags- & Sparhinweise“ zeigen günstigere Tarife. Mit „Mein Tarif ist besser“ hältst du fest, was bei einem Wechsel wegfallen würde.",
-            "Schnellaktionen: „Buchung“, „Beleg-Scan“, „CSV-Import“ und „Planer“."
+            "„Vertrags- & Sparhinweise“ zeigen günstigere Tarife. Mit „Mein Tarif ist besser“ hältst du fest, was bei einem Wechsel wegfallen würde."
         )
     ),
     HelpSection(

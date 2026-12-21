@@ -22,16 +22,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -84,10 +79,6 @@ fun OverviewScreen(
     onOpenCategoryTransactions: (Set<Long?>) -> Unit = { onNavigateToTab(3) },
     onStepMonth: (Int) -> Unit = {},
     onSelectMonth: (String) -> Unit = {},
-    onOpenPlanner: () -> Unit,
-    onOpenAddTransaction: () -> Unit,
-    onOpenCsvImport: () -> Unit,
-    onOpenReceiptScan: () -> Unit,
     onOpenAddBudget: () -> Unit,
     onDismissTariffAlert: (Long) -> Unit,
     onJumpToCurrentMonth: () -> Unit = {},
@@ -456,70 +447,6 @@ fun OverviewScreen(
                                     }
                                 }
                             }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Collapsible Quick Actions so Overview stays visually clean
-        item {
-            ExpandableSectionCard(
-                title = "Schnellaktionen",
-                subtitle = "Buchung, CSV-Import, Beleg-Scan oder Planer",
-                initiallyExpanded = state.allTransactions.isEmpty()
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = onOpenAddTransaction,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("overview_quick_add_tx")
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Buchung", maxLines = 1)
-                        }
-                        if (state.settings.aiFeaturesEnabled) {
-                            FilledTonalButton(
-                                onClick = onOpenReceiptScan,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("overview_quick_scan")
-                            ) {
-                                Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Beleg-Scan", maxLines = 1)
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        FilledTonalButton(
-                            onClick = onOpenCsvImport,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("overview_quick_csv")
-                        ) {
-                            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("CSV-Import", maxLines = 1)
-                        }
-                        FilledTonalButton(
-                            onClick = onOpenPlanner,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("overview_quick_planner")
-                        ) {
-                            Icon(Icons.Rounded.AutoGraph, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Planer", maxLines = 1)
                         }
                     }
                 }
