@@ -29,13 +29,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.ai.ScannedReceiptResult
@@ -182,8 +183,9 @@ fun TransactionEditDialog(
     // one must not reset what the user already picked
     val categoryIdsKey = categories.map { it.id }
     val savingsGoalIdsKey = savingsGoals.map { it.id }
+    // A new booking starts without an account: the user picks it, saving is refused until then
     var accountId by rememberSaveable(existing, refundPrefillFor) {
-        mutableLongStateOf(existing?.accountId ?: refundPrefillFor?.accountId ?: accounts.first().id)
+        mutableStateOf(existing?.accountId ?: refundPrefillFor?.accountId)
     }
     val existingCashAccount = remember(accounts) { CashDepositMatcher.findCashAccount(accounts) }
     val cashOptionId = existingCashAccount?.id ?: CashDepositMatcher.AUTO_CREATE_CASH_ACCOUNT_ID
@@ -195,7 +197,8 @@ fun TransactionEditDialog(
         return accounts.firstOrNull { it.id == id }?.let(CashDepositMatcher::isCashAccount) == true
     }
 
-    fun defaultTransferTargetFor(srcId: Long): Long? {
+    fun defaultTransferTargetFor(srcId: Long?): Long? {
+        if (srcId == null) return null
         return if (isCashOption(srcId)) {
             accounts.firstOrNull { !CashDepositMatcher.isCashAccount(it) && it.id != srcId }?.id
                 ?: accounts.firstOrNull { it.id != srcId }?.id
@@ -217,7 +220,7 @@ fun TransactionEditDialog(
                     defaultTransferTargetFor(existing.accountId)
                 }
             }
-            else -> defaultTransferTargetFor(accounts.first().id)
+            else -> defaultTransferTargetFor(accountId)
         }
         mutableStateOf(initial)
     }
@@ -230,7 +233,7 @@ fun TransactionEditDialog(
     var splitAmountText by rememberSaveable(existing) { mutableStateOf("") }
     var splitType by rememberSaveable(existing) { mutableStateOf(TransactionType.TRANSFER) }
     var splitTransferTargetId by rememberSaveable(existing) {
-        mutableStateOf(defaultTransferTargetFor(existing?.accountId ?: accounts.first().id))
+        mutableStateOf(defaultTransferTargetFor(accountId))
     }
     var splitCategoryId by rememberSaveable(existing) { mutableStateOf<Long?>(null) }
     var splitMerchant by rememberSaveable(existing) { mutableStateOf("") }
@@ -429,6 +432,7 @@ fun TransactionEditDialog(
     }
 
     fun executeSave(fixedAdjustmentCents: Long? = null) {
+        val srcAccountId = accountId ?: return
         val cents = CurrencyUtils.parseEuroInputToCents(amountText) ?: return
         if (cents <= 0L || (txType != TransactionType.TRANSFER && merchant.isBlank())) return
         if (hasSplitInput && (parsedSplitCents <= 0L || parsedSplitCents >= cents)) return
@@ -440,7 +444,7 @@ fun TransactionEditDialog(
                 splitMerchantName = splitMerchant.trim(),
                 splitCategoryId = if (splitType == TransactionType.TRANSFER) null else splitCategoryId,
                 splitTransferTargetAccountId = if (splitType == TransactionType.TRANSFER) {
-                    splitTransferTargetId?.takeIf { it != accountId } ?: defaultTransferTargetFor(accountId)
+                    splitTransferTargetId?.takeIf { it != srcAccountId } ?: defaultTransferTargetFor(srcAccountId)
                 } else null
             )
         } else null
@@ -486,14 +490,14 @@ fun TransactionEditDialog(
             incomeScope
         }
         val finalTransferTargetId = if (txType == TransactionType.TRANSFER) {
-            if (existing?.isTransferCounterpart == true && existing.accountId == accountId && transferAccountId == null) {
+            if (existing?.isTransferCounterpart == true && existing.accountId == srcAccountId && transferAccountId == null) {
                 null
             } else {
-                transferAccountId?.takeIf { it != accountId } ?: defaultTransferTargetFor(accountId)
+                transferAccountId?.takeIf { it != srcAccountId } ?: defaultTransferTargetFor(srcAccountId)
             }
         } else null
         val finalManualCashDeposit = txType == TransactionType.INCOME &&
-            !isCashOption(accountId) &&
+            !isCashOption(srcAccountId) &&
             isManualCashDeposit
 
         onClearAiSuggestion()
@@ -504,7 +508,7 @@ fun TransactionEditDialog(
             txType,
             selectedYearMonth,
             selectedDayOfMonth,
-            accountId,
+            srcAccountId,
             if (txType == TransactionType.TRANSFER) null else categoryId,
             when {
                 txType == TransactionType.EXPENSE -> allocationMode
@@ -545,7 +549,7 @@ fun TransactionEditDialog(
             Text(
                 text = if (existing == null) "Neue Buchung" else "Buchung bearbeiten",
                 style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 10.dp)
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 8.dp)
             )
 
                 // Scrollable Body (never pushes bottom action buttons off-screen!)
@@ -554,18 +558,13 @@ fun TransactionEditDialog(
                         .fillMaxWidth()
                         .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Primary Types: Ausgabe | Einnahme | Rückzahlung
-                    ChoiceDropdown(
-                        label = "Art der Buchung",
-                        options = listOf(
-                            DropdownOption(TransactionType.EXPENSE, "Ausgabe", "tx_type_expense"),
-                            DropdownOption(TransactionType.INCOME, "Einnahme", "tx_type_income"),
-                            DropdownOption(TransactionType.REFUND, "Rückzahlung", "tx_type_refund"),
-                            DropdownOption(TransactionType.TRANSFER, "Umbuchung", "tx_type_transfer")
-                        ),
+                    val typeColor = bookingTypeColor(txType, ext.isDark)
+                    FormSectionCard {
+                    // Primary Types: Ausgabe | Einnahme | Rückzahlung | Umbuchung, each in its own colour
+                    BookingTypeChips(
                         selected = txType,
                         onSelect = { newType ->
                             txType = newType
@@ -597,13 +596,13 @@ fun TransactionEditDialog(
                                     }
                                 }
                             }
-                        },
-                        fieldTestTag = "tx_type_dropdown"
+                        }
                     )
 
                     if (txType == TransactionType.TRANSFER) {
+                        // Only used when a preset is picked: it fills the bank side when none is chosen yet
                         val firstNonCashId = accounts.firstOrNull { !CashDepositMatcher.isCashAccount(it) }?.id
-                            ?: accounts.firstOrNull()?.id ?: accountId
+                            ?: accounts.first().id
                         val isCashWithdrawalPreset = !isCashOption(accountId) && isCashOption(transferAccountId)
                         val isCashToAccountPreset = isCashOption(accountId) && transferAccountId != null && !isCashOption(transferAccountId)
                         ChoiceDropdown(
@@ -620,12 +619,12 @@ fun TransactionEditDialog(
                             },
                             onSelect = { preset ->
                                 if (preset == "CASH_WITHDRAWAL") {
-                                    if (isCashOption(accountId)) {
+                                    if (accountId == null || isCashOption(accountId)) {
                                         accountId = firstNonCashId
                                     }
                                     transferAccountId = cashOptionId
                                 } else {
-                                    val targetBank = if (!isCashOption(accountId)) accountId else firstNonCashId
+                                    val targetBank = accountId?.takeIf { !isCashOption(it) } ?: firstNonCashId
                                     accountId = cashOptionId
                                     transferAccountId = targetBank.takeIf { it != cashOptionId } ?: defaultTransferTargetFor(cashOptionId)
                                 }
@@ -633,7 +632,9 @@ fun TransactionEditDialog(
                             fieldTestTag = "tx_preset_dropdown"
                         )
                     }
+                    }
 
+                    FormSectionCard {
                     // Merchant & Amount
                     val merchantInvalid = showValidationErrors && txType != TransactionType.TRANSFER && merchant.isBlank()
                     OutlinedTextField(
@@ -676,34 +677,49 @@ fun TransactionEditDialog(
                         } else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
+                        // The amount takes the colour of the booking type
+                        textStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = typeColor,
+                            unfocusedTextColor = typeColor,
+                            errorTextColor = typeColor,
+                            focusedBorderColor = typeColor,
+                            focusedLabelColor = typeColor,
+                            cursorColor = typeColor
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("tx_amount_input")
                     )
 
-                    // Selectable Transaction Date (Berlin timezone, M3 DatePicker)
+                    // Selectable Transaction Date (Berlin timezone, M3 DatePicker) + online lookup on the same line
                     TransactionDateField(
                         selectedYearMonth = selectedYearMonth,
                         selectedDayOfMonth = selectedDayOfMonth,
-                        onClick = { showDatePicker = true }
+                        onClick = { showDatePicker = true },
+                        trailing = if (aiEnabled && txType != TransactionType.TRANSFER) {
+                            {
+                                AiCategorizeButton(
+                                    merchant = merchant,
+                                    rawPurpose = rawPurpose,
+                                    aiState = aiState,
+                                    webSearchEnabled = webSearchEnabled,
+                                    onClick = { onAutoCategorize(merchant, rawPurpose) }
+                                )
+                            }
+                        } else null
                     )
+                    }
 
-                    // Category section with working AI auto-categorize + full Category Picker
-                    if (txType != TransactionType.TRANSFER) {
+                    // Category section with the AI result + full Category Picker
+                    if (txType != TransactionType.TRANSFER) FormSectionCard {
                         TransactionCategorySection(
                             txType = txType,
-                            merchant = merchant,
-                            rawPurpose = rawPurpose,
                             selectedCatObj = selectedCatObj,
                             existing = existing,
                             rememberRule = rememberRule,
                             aiState = aiState,
-                            aiEnabled = aiEnabled,
-                            webSearchEnabled = webSearchEnabled,
-                            onAutoCategorizeClick = { onAutoCategorize(merchant, rawPurpose) },
-                            onCreateCategoryClick = { onOpenQuickAddCategory(txType == TransactionType.INCOME) },
                             onOpenCategoryPicker = { showAllCategoriesPicker = true },
-                            onToggleRememberRule = { rememberRule = !rememberRule },
                             onRememberRuleChange = { rememberRule = it }
                         )
 
@@ -747,7 +763,6 @@ fun TransactionEditDialog(
                                 }
                             )
                         }
-
                     }
 
                     // This expense is a cost of an income: only shown here, linked and released in the income's dialog
@@ -757,7 +772,6 @@ fun TransactionEditDialog(
                         ?.let { txById[it] }
                         ?.takeIf { it.type == TransactionType.INCOME }
                     if (costOfIncome != null) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Text(
                             text = "Kosten von ${costOfIncome.merchantName} (${CurrencyUtils.formatEuro(costOfIncome.amountCents)}, " +
                                 "${DateUtils.formatDateGerman(costOfIncome.dateKey)})\n" +
@@ -769,6 +783,7 @@ fun TransactionEditDialog(
                     }
 
                     // Account selection (single account vs. Transfer source -> target)
+                    FormSectionCard {
                     TransactionAccountSection(
                         txType = txType,
                         existing = existing,
@@ -778,6 +793,7 @@ fun TransactionEditDialog(
                         accountId = accountId,
                         transferAccountId = transferAccountId,
                         isManualCashDeposit = isManualCashDeposit,
+                        accountMissing = showValidationErrors && accountId == null,
                         isCashOption = { isCashOption(it) },
                         onSourceAccountSelect = { optId ->
                             accountId = optId
@@ -795,11 +811,12 @@ fun TransactionEditDialog(
                         onToggleManualCashDeposit = { isManualCashDeposit = !isManualCashDeposit },
                         onManualCashDepositChange = { isManualCashDeposit = it }
                     )
+                    }
 
 
                     // Expense distribution: this month, or spread over 12 / another number of months
                     // (the Fixposten of a 12-month spread sits under "Weitere Optionen")
-                    if (txType == TransactionType.EXPENSE) {
+                    if (txType == TransactionType.EXPENSE) FormSectionCard {
                         ExpenseAllocationSection(
                             allocationMode = allocationMode,
                             customSpreadMonths = customSpreadMonths,
@@ -807,15 +824,11 @@ fun TransactionEditDialog(
                             onAllocationModeChange = { allocationMode = it },
                             onCustomSpreadMonthsChange = { customSpreadMonths = it }
                         )
-                    }
-
 
                     // First month of the spread – the payment month isn't always the first month it is meant for
                     val isSpreadByFixed = allocationMode == ExpenseAllocationMode.SINGLE_MONTH &&
                         activeSelectedFixed != null && activeSelectedFixed.interval != BillingInterval.MONTHLY
-                    if (txType == TransactionType.EXPENSE &&
-                        (allocationMode != ExpenseAllocationMode.SINGLE_MONTH || isSpreadByFixed)
-                    ) {
+                    if (allocationMode != ExpenseAllocationMode.SINGLE_MONTH || isSpreadByFixed) {
                         val spreadStart = spreadStartOverride ?: selectedYearMonth
                         fun moveStart(delta: Int) {
                             spreadStartOverride = DateUtils.addMonths(spreadStart, delta).takeIf { it != selectedYearMonth }
@@ -844,10 +857,10 @@ fun TransactionEditDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-
+                    }
 
                     // Variable Income allocation scope (Month vs Year vs Savings Goal) – hidden when linked to a fixed income
-                    if (txType == TransactionType.INCOME && activeSelectedFixed == null) {
+                    if (txType == TransactionType.INCOME && activeSelectedFixed == null) FormSectionCard {
                         IncomeScopeSection(
                             incomeScope = incomeScope,
                             savingsGoals = savingsGoals,
@@ -864,7 +877,6 @@ fun TransactionEditDialog(
                             },
                             onSavingsGoalSelect = { selectedSavingsGoalId = it }
                         )
-
                     }
 
                     // Expandable Original Bank Purpose Text (hidden by default to keep UI clean!)
@@ -1141,7 +1153,8 @@ fun TransactionEditDialog(
                             val invalidSpread = txType == TransactionType.EXPENSE &&
                                 allocationMode == ExpenseAllocationMode.CUSTOM_RANGE &&
                                 !isValidSpreadMonths(customSpreadMonths)
-                            if (cents <= 0L || missingMerchant || invalidSplit || invalidBackPay || invalidSpread) {
+                            val missingAccount = accountId == null
+                            if (cents <= 0L || missingMerchant || missingAccount || invalidSplit || invalidBackPay || invalidSpread) {
                                 showValidationErrors = true
                                 // These fields sit under "Weitere Optionen": open it so the error can be seen
                                 if (invalidSplit || invalidBackPay) showMoreOptions = true
@@ -1178,6 +1191,7 @@ fun TransactionEditDialog(
             subtitle = merchant.ifBlank { null },
             categories = categories,
             selectedCategoryId = categoryId,
+            createEntryTestTag = "tx_create_category_btn",
             onCreateNewCategory = {
                 showAllCategoriesPicker = false
                 onOpenQuickAddCategory(txType == TransactionType.INCOME)

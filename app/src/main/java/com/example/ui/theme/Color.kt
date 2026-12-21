@@ -84,3 +84,16 @@ fun parseHexColor(hex: String, fallback: Color = DarkPrimary): Color {
         fallback
     }
 }
+
+// Booking types in the booking dialog (filled chip + amount). Light: >= 5:1 against white text and white cards;
+// dark: >= 7:1 against BookingOnChipDark and >= 6:1 as text on dark cards.
+val BookingExpenseLight = Color(0xFFB91C1C)
+val BookingIncomeLight = Color(0xFF15803D)
+val BookingTransferLight = Color(0xFF2563EB)
+val BookingRefundLight = Color(0xFF0F766E)
+val BookingExpenseDark = Color(0xFFFB7185)
+val BookingIncomeDark = Color(0xFF4ADE80)
+val BookingTransferDark = Color(0xFF60A5FA)
+val BookingRefundDark = Color(0xFF2DD4BF)
+val BookingOnChipLight = Color(0xFFFFFFFF)
+val BookingOnChipDark = Color(0xFF0E0B24)

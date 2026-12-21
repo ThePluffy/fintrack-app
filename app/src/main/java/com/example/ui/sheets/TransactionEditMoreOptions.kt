@@ -449,7 +449,7 @@ internal fun ColumnScope.SplitBookingSection(
     showSplitSection: Boolean,
     txType: String,
     accounts: List<AccountEntity>,
-    accountId: Long,
+    accountId: Long?,
     existingCashAccount: AccountEntity?,
     cashOptionLabel: String,
     categories: List<CategoryEntity>,

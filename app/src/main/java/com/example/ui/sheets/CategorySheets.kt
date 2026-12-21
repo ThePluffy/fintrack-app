@@ -62,7 +62,9 @@ fun CategoryPickerDialog(
     selectedCategoryId: Long?,
     showRememberToggle: Boolean = false,
     initialRemember: Boolean = true,
+    /** Shown as the last entry of the list; null hides it. */
     onCreateNewCategory: (() -> Unit)? = null,
+    createEntryTestTag: String = "category_picker_create_btn",
     onSelect: (categoryId: Long, rememberRule: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -170,6 +172,39 @@ fun CategoryPickerDialog(
                             }
                         }
                     }
+                    if (onCreateNewCategory != null) {
+                        item(key = "create_new_category") {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = ext.accentText.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, ext.accentText.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onCreateNewCategory() }
+                                    .testTag(createEntryTestTag)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        tint = ext.accentText,
+                                        modifier = Modifier.size(34.dp).padding(7.dp)
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        text = "Neue Kategorie",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = ext.accentText
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
             if (showRememberToggle) {
@@ -190,21 +225,9 @@ fun CategoryPickerDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (onCreateNewCategory != null) {
-                    TextButton(
-                        onClick = onCreateNewCategory,
-                        modifier = Modifier.testTag("category_picker_create_btn")
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Neue Kategorie")
-                    }
-                } else {
-                    Spacer(Modifier.width(1.dp))
-                }
                 TextButton(onClick = onDismiss) { Text("Abbrechen") }
             }
         }
