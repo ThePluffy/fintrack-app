@@ -13,7 +13,6 @@ import com.example.R
 import com.example.data.db.AppDatabase
 import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.repository.FinanceRepository
-import com.example.domain.BookingImpactCalculations
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.OverviewCalculations
@@ -99,10 +98,6 @@ class FinanzKompassWidgetProvider : AppWidgetProvider() {
             val overview = OverviewCalculations.computeOverviewWithCarry(
                 selectedYearMonth = currentYm,
                 currentYearMonth = currentYm,
-                firstYearMonth = BookingImpactCalculations.computeAvailableYearMonths(
-                    transactions.filter { !it.isHidden },
-                    iouShares
-                ).firstOrNull(),
                 carryOffMonths = OverviewCalculations.carryOffMonths(repo.getMonthSettingsOnce()),
                 financialMonthStartDay = settings.financialMonthStartDay,
                 fixedItems = repo.getFixedItemsOnce(),

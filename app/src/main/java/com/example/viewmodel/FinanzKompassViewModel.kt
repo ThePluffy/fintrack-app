@@ -249,7 +249,6 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         val (overview, carry) = OverviewCalculations.computeOverviewWithCarry(
             selectedYearMonth = activeYm,
             currentYearMonth = currentYm,
-            firstYearMonth = availableMonths.firstOrNull(),
             carryOffMonths = carryOffMonths,
             financialMonthStartDay = meta.settings.financialMonthStartDay,
             fixedItems = core.fixedItems,

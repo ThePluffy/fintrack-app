@@ -136,7 +136,11 @@ object PayPalTransferMatcher {
             !tx.isTransferReviewed &&
             tx.type in setOf(TransactionType.INCOME, TransactionType.REFUND, TransactionType.EXPENSE) &&
             tx.linkedRefundTxId == null && tx.costOfIncomeTxId == null &&
-            (tx.rawPurpose.isBlank() || tx.merchantName.startsWith("Buchung (ohne", ignoreCase = true))
+            (tx.rawPurpose.isBlank() || hasPlaceholderName(tx))
+
+    /** "Buchung (ohne Händler)": the bank delivered no name. */
+    private fun hasPlaceholderName(tx: TransactionEntity): Boolean =
+        tx.merchantName.startsWith("Buchung (ohne", ignoreCase = true)
 
     fun findBankMovements(accounts: List<AccountEntity>, transactions: List<TransactionEntity>): List<BankMovement> {
         val paypalId = findPayPalAccount(accounts)?.id ?: return emptyList()
@@ -211,6 +215,8 @@ object PayPalTransferMatcher {
      * booked right away as a transfer to the account that received the earlier payouts, so they never show as an
      * expense without a merchant. The bank row is attached later by [OwnTransferMatcher.findPrebookedTransferReconciliations].
      * Without an earlier payout the target is unknown and the row waits for [findBankMovements].
+     * No bank row confirms it yet, so only an imported row without any name counts: a purchase typed without a
+     * purpose, or one the user has named since, stays an expense.
      */
     fun findEarlyPayouts(accounts: List<AccountEntity>, transactions: List<TransactionEntity>): List<TransactionEntity> {
         val paypalId = findPayPalAccount(accounts)?.id ?: return emptyList()
@@ -224,7 +230,10 @@ object PayPalTransferMatcher {
             ?.takeIf { id -> accounts.any { it.id == id } }
             ?: return emptyList()
         return transactions
-            .filter { isBlankPayPalRow(it, paypalId) && it.type == TransactionType.EXPENSE }
+            .filter {
+                isBlankPayPalRow(it, paypalId) && it.type == TransactionType.EXPENSE &&
+                    !it.externalHash.isNullOrBlank() && hasPlaceholderName(it)
+            }
             .map {
                 it.copy(
                     type = TransactionType.TRANSFER,

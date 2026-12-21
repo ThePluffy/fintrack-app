@@ -71,7 +71,6 @@ class AuditFixesETest {
         OverviewCalculations.computeOverviewWithCarry(
             selectedYearMonth = "2026-12",
             currentYearMonth = "2026-12",
-            firstYearMonth = "2026-11",
             carryOffMonths = off,
             financialMonthStartDay = 1,
             fixedItems = emptyList(),

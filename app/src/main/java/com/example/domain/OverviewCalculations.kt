@@ -65,7 +65,8 @@ object OverviewCalculations {
     /**
      * Minus that [selectedYearMonth] takes over from the month before: what that month spent beyond its money
      * ([availableOf], before any carry) plus what it took over itself, so a minus runs on until a month makes up
-     * for it. Only completed months (before [currentYearMonth]) hand a minus on, months in [carryOffMonths] take
+     * for it. A month without bookings ([availableOf] is null) passes the minus on unchanged: its planned values
+     * were never real income or spending. Only completed months (before [currentYearMonth]) hand a minus on, months in [carryOffMonths] take
      * nothing over. "Freies Geld" of the year is not touched: the minus is part of it already.
      */
     fun computeCarry(
@@ -73,7 +74,7 @@ object OverviewCalculations {
         currentYearMonth: String,
         firstYearMonth: String?,
         carryOffMonths: Set<String>,
-        availableOf: (String) -> Long
+        availableOf: (String) -> Long?
     ): Carry {
         if (firstYearMonth == null || firstYearMonth >= selectedYearMonth) return Carry(0L, 0L)
         val earliest = DateUtils.addMonths(selectedYearMonth, -MAX_CARRY_MONTHS)
@@ -81,7 +82,7 @@ object OverviewCalculations {
         var carryInto = 0L
         var deficit = 0L
         while (ym < selectedYearMonth) {
-            deficit = if (ym < currentYearMonth) (carryInto - availableOf(ym)).coerceAtLeast(0L) else 0L
+            deficit = if (ym < currentYearMonth) (carryInto - (availableOf(ym) ?: 0L)).coerceAtLeast(0L) else 0L
             ym = DateUtils.addMonths(ym, 1)
             carryInto = if (ym in carryOffMonths) 0L else deficit
         }
@@ -98,12 +99,12 @@ object OverviewCalculations {
     /**
      * [computeOverviewSummary] of [selectedYearMonth] with the minus of the months before taken over, the same way
      * for the app and the widget. [transactions] are the ones to calculate with (hidden bookings included: a
-     * removed auto-booking means "not due this month"), [firstYearMonth] the first month with bookings.
+     * removed auto-booking means "not due this month"). Only months with a booking of their own can hand a minus on,
+     * not those a spread booking merely reaches back into.
      */
     fun computeOverviewWithCarry(
         selectedYearMonth: String,
         currentYearMonth: String,
-        firstYearMonth: String?,
         carryOffMonths: Set<String>,
         financialMonthStartDay: Int,
         fixedItems: List<FixedItemEntity>,
@@ -126,8 +127,10 @@ object OverviewCalculations {
             iouShares = iouShares,
             carriedDeficitCents = carriedDeficitCents
         )
-        val carry = computeCarry(selectedYearMonth, currentYearMonth, firstYearMonth, carryOffMonths) { ym ->
-            overviewOf(ym, 0L).availableCents
+        val bookedMonths = transactions.filter { !it.isHidden && it.yearMonth.matches(BookingImpactCalculations.ymRegex) }
+            .mapTo(HashSet()) { it.yearMonth }
+        val carry = computeCarry(selectedYearMonth, currentYearMonth, bookedMonths.minOrNull(), carryOffMonths) { ym ->
+            if (ym in bookedMonths) overviewOf(ym, 0L).availableCents else null
         }
         return OverviewWithCarry(overviewOf(selectedYearMonth, carry.carriedCents), carry)
     }
