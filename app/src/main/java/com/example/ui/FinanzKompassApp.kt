@@ -680,9 +680,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                                             onJumpToCurrentMonth = { viewModel.selectYearMonth(DateUtils.currentYearMonth()) },
                                             onConfirmBestTariff = viewModel::confirmBestTariff,
                                             onResolveHiddenTransfers = viewModel::resolveHiddenTransfers,
-                                            onResolvePayPalDebits = viewModel::resolvePayPalDebits,
                                             onResolvePossibleDuplicates = viewModel::resolvePossibleDuplicates,
-                                            onResolvePayPalReleases = viewModel::resolvePayPalReleases,
                                             onOpenLentMoney = { overlayScreen = ActiveOverlayScreen.LENT_MONEY },
                                             onOpenSettleIou = { iouSettleItem = it },
                                             onQuickLinkIouRepayment = { item, incTx ->

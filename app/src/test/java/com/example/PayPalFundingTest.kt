@@ -145,10 +145,10 @@ class PayPalFundingTest {
     }
 
     @Test
-    fun `without a link everything stays as before`() = withDb(accounts(linked = false)) {
+    fun `without a link a partial debit is a transfer too`() = withDb(accounts(linked = false)) {
         repo.insertTransactions(listOf(purchase(30_00), debit(20_00)))
-        assertTrue(ImportCommitter(repo).markCertainTransfers().isEmpty())
-        assertEquals(1, PayPalTransferMatcher.analyze(repo.getAccountsOnce(), repo.getAllTransactionsOnce()).uncertain.size)
+        assertEquals(1, ImportCommitter(repo).markCertainTransfers().size)
+        assertTrue(PayPalTransferMatcher.analyze(repo.getAccountsOnce(), repo.getAllTransactionsOnce()).certain.isEmpty())
         adopt(paypalId, 0, start + 200)
         assertEquals(0L, account(paypalId).openFundingCents)
         expect(paypal = 0, open = 0, bank = 480_00, total = 580_00, step = "unlinked")
@@ -157,13 +157,128 @@ class PayPalFundingTest {
     }
 
     @Test
-    fun `partial debit of another account still asks`() = withDb(accounts()) {
+    fun `partial debit of another own account than the linked one is a transfer`() = withDb(accounts()) {
         repo.insertTransactions(listOf(purchase(30_00), debit(20_00, from = otherId)))
+        val undo = ImportCommitter(repo).markCertainTransfers()
+        val debit = repo.getAllTransactionsOnce().single { it.accountId == otherId }
+        assertEquals(TransactionType.TRANSFER, debit.type)
+        assertEquals(paypalId, debit.transferAccountId)
+        assertEquals("nothing is added on PayPal", 2, repo.getAllTransactionsOnce().size)
+        // PayPal: 10 € + 20 € debit − 30 € purchase; the Sparkasse paid the 20 €, the total lost the purchase once
+        val now = balances()
+        assertEquals(0L, now.getValue(paypalId).balanceCents)
+        assertEquals(80_00L, now.getValue(otherId).balanceCents)
+        assertEquals(500_00L, now.getValue(bankId).balanceCents)
+        assertEquals(580_00L, now.values.sumOf { it.ledgerCents })
+        assertTrue("asked about nothing again", ImportCommitter(repo).markCertainTransfers().isEmpty())
+
+        undo.single().revert()
+        assertEquals(TransactionType.EXPENSE, repo.getAllTransactionsOnce().single { it.accountId == otherId }.type)
+        assertTrue("the user's decision stays", ImportCommitter(repo).markCertainTransfers().isEmpty())
+    }
+
+    @Test
+    fun `cash is never a PayPal debit`() = withDb(accounts() + account(4L, "Bargeld", 0, AccountType.CASH)) {
+        repo.insertTransactions(listOf(purchase(30_00), debit(20_00, from = 4L)))
         assertTrue(ImportCommitter(repo).markCertainTransfers().isEmpty())
-        assertEquals(
-            listOf(otherId),
-            PayPalTransferMatcher.analyze(repo.getAccountsOnce(), repo.getAllTransactionsOnce()).uncertain.map { it.accountId }
+        assertEquals(TransactionType.EXPENSE, repo.getAllTransactionsOnce().single { it.accountId == 4L }.type)
+    }
+
+    // --- Money from PayPal to an own account ---
+
+    private fun credit(cents: Long, daysAgo: Int = 1, millis: Long = start + 100, to: Long = otherId) =
+        tx(to, cents, daysAgo, millis, "PayPal Europe S.a.r.l.", TransactionType.INCOME)
+
+    private fun payPalPayoutRow(cents: Long, daysAgo: Int = 1, millis: Long = start + 150) =
+        tx(paypalId, cents, daysAgo, millis, "Buchung (ohne Händler)")
+
+    private suspend fun Env.cents(): Map<Long, Long> = balances().mapValues { it.value.balanceCents }
+
+    @Test
+    fun `credit from PayPal without a PayPal row is a transfer and the later PayPal row does not count it twice`() =
+        withDb(accounts(paypalCents = 50_00)) {
+            // Sparkasse is not the account linked in PayPal, 12,34 € match no PayPal booking
+            repo.insertTransactions(listOf(purchase(30_00), credit(12_34)))
+            val undo = ImportCommitter(repo).markCertainTransfers()
+            val rows = repo.getAllTransactionsOnce()
+            val bankRow = rows.single { it.accountId == otherId }
+            assertEquals(TransactionType.TRANSFER, bankRow.type)
+            assertNull("receiving side", bankRow.transferAccountId)
+            val added = rows.single { it.accountId == paypalId && it.type == TransactionType.TRANSFER }
+            assertEquals(otherId, added.transferAccountId)
+            assertEquals(12_34L, added.amountCents)
+            // 50 € − 30 € purchase − 12,34 € sent to the Sparkasse; the total only lost the purchase
+            val after = mapOf(bankId to 500_00L, paypalId to 7_66L, otherId to 112_34L)
+            assertEquals(after, cents())
+            assertEquals(620_00L, balances().values.sumOf { it.ledgerCents })
+
+            // PayPal's own row of the payout arrives with the next sync
+            repo.insertTransactions(listOf(payPalPayoutRow(12_34)))
+            ImportCommitter(repo).markCertainTransfers()
+            assertEquals("counted once", after, cents())
+            val paypalSides = repo.getAllTransactionsOnce().filter { it.accountId == paypalId && it.amountCents == 12_34L }
+            assertEquals(TransactionType.TRANSFER, paypalSides.single().type)
+            assertEquals("h-$paypalId-${start + 150}", paypalSides.single().externalHash)
+            assertTrue(undo.single().label.contains("Gutschrift"))
+        }
+
+    @Test
+    fun `undoing a credit from PayPal brings the income back and removes the added side`() = withDb(accounts(paypalCents = 50_00)) {
+        repo.insertTransactions(listOf(purchase(30_00), credit(12_34)))
+        ImportCommitter(repo).markCertainTransfers().single().revert()
+        val rows = repo.getAllTransactionsOnce()
+        assertEquals(2, rows.size)
+        assertEquals(TransactionType.INCOME, rows.single { it.accountId == otherId }.type)
+        assertTrue("the user's decision stays", ImportCommitter(repo).markCertainTransfers().isEmpty())
+    }
+
+    @Test
+    fun `credit and PayPal row in one sync become one transfer, nothing is added`() = withDb(accounts(paypalCents = 50_00)) {
+        repo.insertTransactions(listOf(purchase(30_00), payPalPayoutRow(12_34), credit(12_34, to = bankId)))
+        ImportCommitter(repo).markCertainTransfers()
+        val rows = repo.getAllTransactionsOnce()
+        assertEquals(3, rows.size)
+        assertEquals(listOf(TransactionType.EXPENSE, TransactionType.TRANSFER, TransactionType.TRANSFER), rows.sortedBy { it.id }.map { it.type })
+        assertEquals(mapOf(bankId to 512_34L, paypalId to 7_66L, otherId to 100_00L), cents())
+    }
+
+    @Test
+    fun `credit for a transfer PayPal already booked becomes its receiving side`() = withDb(accounts(paypalCents = 50_00)) {
+        val sent = tx(paypalId, 12_34, 2, start + 90, "Überweisung", TransactionType.TRANSFER).copy(transferAccountId = otherId)
+        repo.insertTransactions(listOf(purchase(30_00), sent, credit(12_34)))
+        ImportCommitter(repo).markCertainTransfers()
+        val rows = repo.getAllTransactionsOnce()
+        assertEquals("nothing added", 3, rows.size)
+        assertEquals(TransactionType.TRANSFER, rows.single { it.accountId == otherId }.type)
+        assertEquals(mapOf(bankId to 500_00L, paypalId to 7_66L, otherId to 112_34L), cents())
+    }
+
+    @Test
+    fun `credits outside the PayPal period, on cash or decided stay income`() = withDb(
+        accounts() + account(4L, "Bargeld", 0, AccountType.CASH)
+    ) {
+        repo.insertTransactions(
+            listOf(
+                purchase(30_00),
+                credit(5_00, daysAgo = 20, millis = start + 101),
+                credit(6_00, to = 4L, millis = start + 102),
+                credit(7_00, millis = start + 103).copy(isTransferReviewed = true)
+            )
         )
+        ImportCommitter(repo).markCertainTransfers()
+        assertTrue(repo.getAllTransactionsOnce().filter { it.amountCents < 10_00 }.all { it.type == TransactionType.INCOME })
+    }
+
+    @Test
+    fun `released PayPal reservations are hidden without asking`() = withDb(accounts()) {
+        val release = tx(paypalId, 30_00, 1, start + 100, "PayPal", TransactionType.INCOME)
+            .copy(rawPurpose = "Rückbuchung allgemeiner Einbehaltung")
+        repo.insertTransactions(listOf(purchase(30_00), release))
+        val undo = ImportCommitter(repo).markCertainTransfers()
+        assertTrue(repo.getAllTransactionsOnce().single { it.type == TransactionType.INCOME }.isHidden)
+        undo.single().revert()
+        assertTrue(ImportCommitter(repo).markCertainTransfers().isEmpty())
+        assertTrue("undo keeps it visible", repo.getAllTransactionsOnce().none { it.isHidden })
     }
 
     // --- Real balances in between ---
@@ -233,7 +348,7 @@ class PayPalFundingTest {
     // --- Account dialog ---
 
     @Test
-    fun `linking turns open review cards into transfers, unlinking restores the old behaviour`() = withDb(accounts(linked = false)) {
+    fun `linking turns open debits into transfers, unlinking keeps nothing open`() = withDb(accounts(linked = false)) {
         repo.insertTransactions(listOf(purchase(30_00), debit(20_00)))
         val paypal = account(paypalId)
         vm.saveAccount(paypal, paypal.name, paypal.accountType, null, paypal.iconKey, paypal.colorHex, fundingAccountId = bankId)

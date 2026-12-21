@@ -84,9 +84,7 @@ fun OverviewScreen(
     onJumpToCurrentMonth: () -> Unit = {},
     onConfirmBestTariff: (fixedItemId: Long, reason: String) -> Unit = { _, _ -> },
     onResolveHiddenTransfers: (List<OwnTransferMatcher.TransferPair>, Boolean) -> Unit = { _, _ -> },
-    onResolvePayPalDebits: (List<TransactionEntity>, Boolean) -> Unit = { _, _ -> },
     onResolvePossibleDuplicates: (List<TransactionEntity>, Boolean) -> Unit = { _, _ -> },
-    onResolvePayPalReleases: (List<TransactionEntity>, Boolean) -> Unit = { _, _ -> },
     onOpenLentMoney: () -> Unit = {},
     onOpenSettleIou: (OpenIouItem) -> Unit = {},
     onQuickLinkIouRepayment: (OpenIouItem, TransactionEntity) -> Unit = { _, _ -> },
@@ -277,36 +275,6 @@ fun OverviewScreen(
                     yesLabel = "Doppelt – löschen",
                     noLabel = "Beide behalten",
                     onResolve = onResolvePossibleDuplicates
-                )
-            }
-        }
-
-        // PayPal debits that couldn't be matched to a purchase: the user decides, until then they don't count
-        if (state.payPalDebitsToReview.isNotEmpty()) {
-            item {
-                PayPalReviewCard(
-                    title = "PayPal-Abbuchungen prüfen",
-                    subtitle = "${state.payPalDebitsToReview.size} ohne eindeutig passenden PayPal-Einkauf",
-                    explanation = "• Umbuchung: Einkauf zählt nur im PayPal-Konto\n" +
-                        "• Ausgabe: Abbuchung zählt als Ausgabe\n• Bis dahin: zählt nicht",
-                    bookings = state.payPalDebitsToReview,
-                    yesLabel = "Umbuchung",
-                    noLabel = "Ausgabe",
-                    onResolve = onResolvePayPalDebits
-                )
-            }
-        }
-        if (state.payPalReleasesToReview.isNotEmpty()) {
-            item {
-                PayPalReviewCard(
-                    title = "PayPal-Rückbuchungen prüfen",
-                    subtitle = "${state.payPalReleasesToReview.size} vermutlich nur aufgelöste Reservierungen",
-                    explanation = "• Verstecken: nur Reservierung aufgelöst, keine Einnahme\n" +
-                        "• Behalten: Geld wirklich zurückbekommen",
-                    bookings = state.payPalReleasesToReview,
-                    yesLabel = "Verstecken",
-                    noLabel = "Behalten",
-                    onResolve = { list, hide -> onResolvePayPalReleases(list, !hide) }
                 )
             }
         }

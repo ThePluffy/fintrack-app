@@ -84,11 +84,8 @@ data class FinanzKompassUiState(
     val transactionsForMonth: List<TransactionEntity> = emptyList(),
     val allTransactions: List<TransactionEntity> = emptyList(),
     val hiddenTransactions: List<TransactionEntity> = emptyList(),
-    /** PayPal debits without an exactly matching PayPal purchase – the user decides whether they are transfers. */
-    val payPalDebitsToReview: List<TransactionEntity> = emptyList(),
     /** Same account, day, amount and content stored in two runs: the user decides whether it is one booking twice. */
     val possibleDuplicates: List<CsvDuplicateDetection.DuplicatePair> = emptyList(),
-    val payPalReleasesToReview: List<TransactionEntity> = emptyList(),
     /** Transfers between own accounts the user hid – hidden bookings are missing in the balances. */
     val hiddenTransfersToReview: List<OwnTransferMatcher.TransferPair> = emptyList(),
     val merchantRules: List<MerchantRuleEntity> = emptyList(),

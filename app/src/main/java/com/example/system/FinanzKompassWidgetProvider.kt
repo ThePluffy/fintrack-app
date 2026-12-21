@@ -16,7 +16,6 @@ import com.example.data.repository.FinanceRepository
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.OverviewCalculations
-import com.example.domain.PayPalTransferMatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -103,8 +102,7 @@ class FinanzKompassWidgetProvider : AppWidgetProvider() {
                 fixedItems = repo.getFixedItemsOnce(),
                 budgets = repo.getBudgetsOnce(),
                 categories = repo.getCategoriesOnce(),
-                // Same as in the app: undecided PayPal debits are no spending yet
-                transactions = PayPalTransferMatcher.withUndecidedDebitsNeutral(repo.getAccountsOnce(), transactions),
+                transactions = transactions,
                 allocations = repo.getBudgetAllocationsOnce(),
                 todayDateKey = todayKey,
                 iouShares = iouShares

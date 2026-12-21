@@ -46,7 +46,6 @@ import com.example.domain.MerchantNameRefiner
 import com.example.domain.MonthlyTotalCalculations
 import com.example.domain.OverviewCalculations
 import com.example.domain.OwnTransferMatcher
-import com.example.domain.PayPalTransferMatcher
 import com.example.domain.PlannerItem
 import com.example.domain.PlannerProjection
 import com.example.domain.PlannerResult
@@ -206,18 +205,10 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         )
         val totalWealth = accountBalances.sumOf { it.ledgerCents }
 
-        // PayPal debits without a matching purchase are almost always transfers to PayPal: until the user decides,
-        // they count neither as spending nor in budgets. The bank balance above still includes them.
-        val payPalDebitsToReview = PayPalTransferMatcher.analyze(core.accounts, visibleTransactions).uncertain
-        val pendingPayPalIds = payPalDebitsToReview.mapTo(HashSet()) { it.id }
-        val calcTransactions = if (pendingPayPalIds.isEmpty()) sec.transactions
-        else sec.transactions.map { if (it.id in pendingPayPalIds) it.copy(isHidden = true) else it }
-        val calcVisible = if (pendingPayPalIds.isEmpty()) visibleTransactions else calcTransactions.filter { !it.isHidden }
-
         val allBudgetProgress = BudgetCalculations.computeBudgetProgressList(
             budgets = core.budgets,
             categories = core.categories,
-            transactions = calcVisible,
+            transactions = visibleTransactions,
             allocations = core.allocations,
             selectedYearMonth = activeYm,
             iouShares = sec.iouShares
@@ -231,7 +222,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         val annualPool = AnnualPoolCalculations.computeAnnualPoolBreakdown(
             year = activeYear,
             fixedItems = core.fixedItems,
-            transactions = calcTransactions,
+            transactions = sec.transactions,
             monthlySavings = sec.savings,
             allocations = core.allocations,
             categories = core.categories,
@@ -240,7 +231,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             iouShares = sec.iouShares
         )
         val freeYearMoney = annualPool.freeYearMoneyCents
-        val totalSavedYear = AnnualPoolCalculations.computeTotalSavedInYearCents(activeYear, sec.savings, calcVisible)
+        val totalSavedYear = AnnualPoolCalculations.computeTotalSavedInYearCents(activeYear, sec.savings, visibleTransactions)
         val currentMonthSaving = sec.savings.firstOrNull { it.yearMonth == activeYm }
 
         // Including hidden bookings (the calculator skips them): a removed auto-booking means "not due this month"
@@ -254,7 +245,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             fixedItems = core.fixedItems,
             budgets = core.budgets,
             categories = core.categories,
-            transactions = calcTransactions,
+            transactions = sec.transactions,
             allocations = core.allocations,
             todayDateKey = meta.todayDateKey,
             iouShares = sec.iouShares
@@ -290,15 +281,15 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         val trends = TrendAndForecastCalculations.computeTrends(
             selectedYearMonth = activeYm,
             fixedItems = core.fixedItems,
-            transactions = calcTransactions,
+            transactions = sec.transactions,
             categories = core.categories,
             budgets = core.budgets,
             iouShares = sec.iouShares
         )
         val nextForecast = TrendAndForecastCalculations.computeNextMonthForecast(
-            activeYm, core.fixedItems, core.budgets, calcTransactions, core.categories, core.allocations, sec.iouShares
+            activeYm, core.fixedItems, core.budgets, sec.transactions, core.categories, core.allocations, sec.iouShares
         )
-        val ytd = TrendAndForecastCalculations.computeYearToDateSummary(activeYear, calcVisible, sec.iouShares)
+        val ytd = TrendAndForecastCalculations.computeYearToDateSummary(activeYear, visibleTransactions, sec.iouShares)
         val openIouItems = IouMatcher.buildOpenIouItems(sec.iouShares, visibleTransactions)
         val deadlineWarnings = if (meta.settings.contractDeadlineAlertsEnabled) {
             ContractDeadlines.computeActiveWarnings(
@@ -328,7 +319,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             freeYearMoneyCents = freeYearMoney,
             annualPoolBreakdown = annualPool,
             annualExpenses = MonthlyTotalCalculations.annualExpenseCategories(
-                activeYear, calcTransactions, core.categories, core.budgets, sec.iouShares
+                activeYear, sec.transactions, core.categories, core.budgets, sec.iouShares
             ),
             totalSavedInYearCents = totalSavedYear,
             currentMonthSavingsEntry = currentMonthSaving,
@@ -337,9 +328,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             transactionsForMonth = txForMonth,
             allTransactions = visibleTransactions,
             hiddenTransactions = hiddenTransactions,
-            payPalReleasesToReview = PayPalTransferMatcher.findReleasedReservations(core.accounts, visibleTransactions),
             hiddenTransfersToReview = OwnTransferMatcher.analyze(core.accounts, sec.transactions).hidden,
-            payPalDebitsToReview = payPalDebitsToReview,
             possibleDuplicates = CsvDuplicateDetection.findDuplicates(visibleTransactions, meta.settings.keptDuplicatePairs).possible,
             merchantRules = sec.rules,
             savingsGoals = sec.goals,
@@ -558,10 +547,6 @@ class FinanzKompassViewModel @JvmOverloads constructor(
     // --- TransferActions ---
     fun resolveHiddenTransfers(pairs: List<OwnTransferMatcher.TransferPair>, asTransfer: Boolean) =
         transferActions.resolveHiddenTransfers(pairs, asTransfer)
-    fun resolvePayPalDebits(debits: List<TransactionEntity>, asTransfer: Boolean) =
-        transferActions.resolvePayPalDebits(debits, asTransfer)
-    fun resolvePayPalReleases(releases: List<TransactionEntity>, isRealIncome: Boolean) =
-        transferActions.resolvePayPalReleases(releases, isRealIncome)
 
     // --- TransactionSaveActions ---
     fun saveTransaction(

@@ -156,22 +156,22 @@ class DoubleCountingTest {
     fun `debit with an exactly matching purchase is a certain transfer`() {
         val result = PayPalTransferMatcher.analyze(accounts, listOf(purchase, debit))
         assertEquals(listOf(11L), result.certain.map { it.id })
-        assertTrue(result.uncertain.isEmpty())
+        assertTrue(result.openPurchases.isEmpty())
     }
 
     @Test
-    fun `one purchase only explains one debit and unclear debits are asked`() {
+    fun `one purchase only explains one debit and the other debits are partial transfers`() {
         val second = debit.copy(id = 12)
         val other = debit.copy(id = 13, amountCents = 388)
         val result = PayPalTransferMatcher.analyze(accounts, listOf(purchase, debit, second, other))
-        assertEquals(listOf(11L), result.certain.map { it.id })
-        assertEquals(setOf(12L, 13L), result.uncertain.map { it.id }.toSet())
+        assertEquals(listOf(11L, 12L, 13L), result.certain.map { it.id })
+        assertTrue(result.openPurchases.isEmpty())
 
-        // Still true after the first debit was converted
+        // The converted debit keeps its purchase, the second one does not take it again
         val converted = debit.copy(type = TransactionType.TRANSFER, transferAccountId = 3)
         val again = PayPalTransferMatcher.analyze(accounts, listOf(purchase, converted, second))
-        assertTrue(again.certain.isEmpty())
-        assertEquals(listOf(12L), again.uncertain.map { it.id })
+        assertEquals(listOf(12L), again.certain.map { it.id })
+        assertTrue(again.openPurchases.isEmpty())
     }
 
     @Test
@@ -192,7 +192,9 @@ class DoubleCountingTest {
     fun `purchase after the debit or long before it is no match`() {
         for (key in listOf(20261110, 20261030)) {
             val result = PayPalTransferMatcher.analyze(accounts, listOf(purchase.copy(dateKey = key), tx(1, 20261101, 5, 3), tx(2, 20261112, 5, 3), debit))
-            assertTrue(result.certain.isEmpty())
+            // Still a (partial) transfer, but the purchase stays open
+            assertEquals(listOf(11L), result.certain.map { it.id })
+            assertTrue(result.openPurchases.any { it.id == 10L })
         }
     }
 

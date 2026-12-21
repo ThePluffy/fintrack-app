@@ -281,7 +281,7 @@ class AuditSuggestionsTest {
     }
 
     @Test
-    fun `undecided paypal debit is no spending but still moves the bank balance`() {
+    fun `paypal debit without a matching purchase is a transfer without asking`() {
         val accounts = listOf(
             AccountEntity(id = 1, name = "Giro", initialBalanceCents = 100_000),
             AccountEntity(id = 2, name = "PayPal", accountType = "WALLET")
@@ -297,11 +297,12 @@ class AuditSuggestionsTest {
             dayOfMonth = 9, dateKey = 20261109, accountId = 2, externalHash = "PAYPAL_x"
         )
         val all = listOf(debit, other)
-        val uncertain = com.example.domain.PayPalTransferMatcher.analyze(accounts, all).uncertain
-        assertEquals(listOf(10L), uncertain.map { it.id })
-        val neutral = com.example.domain.PayPalTransferMatcher.withUndecidedDebitsNeutral(accounts, all)
-        assertTrue(neutral.first { it.id == 10L }.isHidden)
-        assertFalse(neutral.first { it.id == 11L }.isHidden)
+        val result = com.example.domain.PayPalTransferMatcher.analyze(accounts, all)
+        assertEquals(listOf(10L), result.certain.map { it.id })
+        val settled = com.example.domain.PayPalTransferMatcher.withRecognisedTransfers(accounts, all)
+        assertEquals(TransactionType.TRANSFER, settled.first { it.id == 10L }.type)
+        assertEquals(2L, settled.first { it.id == 10L }.transferAccountId)
+        assertEquals(TransactionType.EXPENSE, settled.first { it.id == 11L }.type)
     }
 
     @Test

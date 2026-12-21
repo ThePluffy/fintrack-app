@@ -41,7 +41,7 @@ private val helpSections = listOf(
             "Kündigungswecker: Läuft eine Kündigungsfrist bald ab, erscheint eine Karte mit „Ist gekündigt“ und „Behalten / Verlängert“.",
             "„Verliehenes Geld“ zeigt, wie viel du noch zurückbekommst. Ein Tipp öffnet die Liste nach Personen, einen passenden Zahlungseingang verknüpfst du direkt mit „Verknüpfen“.",
             "„Monatsverteilung“: Ein Tipp auf ein Segment zeigt die Buchungen dieser Kategorie.",
-            "Prüfkarten fragen nach, wenn FinTrack unsicher ist: „PayPal-Abbuchungen prüfen“, „PayPal-Rückbuchungen prüfen“ und „Versteckte Umbuchungen prüfen“.",
+            "Prüfkarten fragen nach, wenn FinTrack unsicher ist, z. B. „Versteckte Umbuchungen prüfen“ und „Mögliche doppelte Buchungen“.",
             "„Vertrags- & Sparhinweise“ zeigen günstigere Tarife. Mit „Mein Tarif ist besser“ hältst du fest, was bei einem Wechsel wegfallen würde."
         )
     ),
@@ -97,9 +97,10 @@ private val helpSections = listOf(
         "Umbuchungen & PayPal",
         listOf(
             "Überweisungen zwischen deinen eigenen Konten werden als Umbuchung zusammengeführt und zählen weder als Ausgabe noch als Einnahme. Liegt erst eine Seite vor, ergänzt FinTrack die andere, sobald dein Name schon von einer früheren Umbuchung zwischen den beiden Konten bekannt ist.",
-            "Importierst du Girokonto und PayPal, fragt „PayPal-Abbuchungen prüfen“ nach, ob ein Einkauf schon im PayPal-Konto steht („Umbuchung“) oder als „Ausgabe“ zählt.",
-            "Im PayPal-Konto wählst du unter „PayPal bucht ab von“ dein Bankkonto. Reicht das PayPal-Guthaben nicht, bleibt PayPal bei 0 € und beim Bankkonto steht, was noch abgebucht wird. Abbuchungen von diesem Konto werden ohne Nachfrage zur Umbuchung.",
-            "„PayPal-Rückbuchungen prüfen“ und „Versteckte Umbuchungen prüfen“ klären Sonderfälle. Mit „Alle …“ entscheidest du alle Fälle auf einmal."
+            "Importierst du Girokonto und PayPal, wird jede Abbuchung von PayPal und jede Gutschrift von PayPal auf einem deiner Konten (außer Bargeld) ohne Nachfrage zur Umbuchung, auch wenn PayPal nur einen Teil eines Einkaufs abbucht. Der Einkauf zählt nur im PayPal-Konto. Fehlt die PayPal-Seite einer Gutschrift noch, ergänzt FinTrack sie. Willst du eine davon doch als Ausgabe oder Einnahme, änderst du die Buchung.",
+            "Im PayPal-Konto wählst du unter „PayPal bucht ab von“ dein Bankkonto. Reicht das PayPal-Guthaben nicht, bleibt PayPal bei 0 € und beim Bankkonto steht, was noch abgebucht wird.",
+            "Aufgelöste PayPal-Reservierungen („Rückbuchung allgemeiner Einbehaltung“) sind keine Einnahme und werden automatisch versteckt.",
+            "„Versteckte Umbuchungen prüfen“ klärt Sonderfälle. Mit „Alle …“ entscheidest du alle Fälle auf einmal."
         )
     ),
     HelpSection(

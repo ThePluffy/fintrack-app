@@ -99,6 +99,8 @@ class ImportCommitter(private val repository: FinanceRepository) {
             markPayPalBankMovements(),
             markEarlyPayPalPayouts(),
             markCertainPayPalTransfers(),
+            markCreditsFromPayPal(),
+            hidePayPalReleases(),
             offsetCashDeposits()
         )
 
@@ -194,8 +196,8 @@ class ImportCommitter(private val repository: FinanceRepository) {
     }
 
     /**
-     * Turns bank debits that exactly match a purchase on the PayPal account, and all PayPal debits of the bank account
-     * linked to it, into transfers (undoable).
+     * Turns PayPal debits of own accounts into transfers to PayPal, also partial ones of an account that is not the one
+     * linked in the PayPal account (undoable).
      */
     private suspend fun markCertainPayPalTransfers(): UndoStep? {
         val accounts = repository.getAccountsOnce()
@@ -210,6 +212,42 @@ class ImportCommitter(private val repository: FinanceRepository) {
         }
         return UndoStep(label) {
             debits.forEach { repository.upsertTransaction(it.copy(isTransferReviewed = true)) }
+        }
+    }
+
+    /** Money from PayPal on another own account becomes a transfer from PayPal (undoable). */
+    private suspend fun markCreditsFromPayPal(): UndoStep? {
+        val credits = PayPalTransferMatcher.findCreditsFromPayPal(repository.getAccountsOnce(), repository.getAllTransactionsOnce())
+        if (credits.isEmpty()) return null
+        val addedIds = repository.atomically {
+            credits.forEach { repository.upsertTransaction(it.updated) }
+            repository.insertTransactions(credits.mapNotNull { it.addedSending })
+        }
+        val label = if (credits.size == 1) {
+            "1 Gutschrift von PayPal als Umbuchung erkannt"
+        } else {
+            "${credits.size} Gutschriften von PayPal als Umbuchung erkannt"
+        }
+        return UndoStep(label) {
+            repository.atomically {
+                addedIds.forEach { repository.deleteTransactionById(it) }
+                credits.forEach { repository.upsertTransaction(it.original.copy(isTransferReviewed = true)) }
+            }
+        }
+    }
+
+    /** Released PayPal reservations are no income: hidden (undoable, restorable under hidden bookings). */
+    private suspend fun hidePayPalReleases(): UndoStep? {
+        val releases = PayPalTransferMatcher.findReleasedReservations(repository.getAccountsOnce(), repository.getAllTransactionsOnce())
+        if (releases.isEmpty()) return null
+        releases.forEach { repository.upsertTransaction(it.copy(isHidden = true, isTransferReviewed = true)) }
+        val label = if (releases.size == 1) {
+            "1 aufgelöste PayPal-Reservierung versteckt"
+        } else {
+            "${releases.size} aufgelöste PayPal-Reservierungen versteckt"
+        }
+        return UndoStep(label) {
+            releases.forEach { repository.upsertTransaction(it.copy(isTransferReviewed = true)) }
         }
     }
 

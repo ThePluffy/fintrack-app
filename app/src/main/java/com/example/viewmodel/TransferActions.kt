@@ -1,12 +1,10 @@
 package com.example.viewmodel
 
 import com.example.data.model.TransactionEntity
-import com.example.data.model.TransactionType
 import com.example.domain.OwnTransferMatcher
-import com.example.domain.PayPalTransferMatcher
 
 /**
- * Transfers between own accounts and the PayPal debit / release decisions of [FinanzKompassViewModel].
+ * Transfers between own accounts of [FinanzKompassViewModel].
  */
 class TransferActions(private val core: ViewModelCore) {
 
@@ -55,41 +53,5 @@ class TransferActions(private val core: ViewModelCore) {
         val partner = OwnTransferMatcher.partnerOf(tx, repository.getAllTransactionsOnce()) ?: return null
         repository.upsertTransaction(partner.copy(amountCents = newAmountCents))
         return partner
-    }
-
-    // --- PayPal debits (transfers to the PayPal account) ---
-
-    /** Stores the user's decision for debits that could not be matched automatically. */
-    fun resolvePayPalDebits(debits: List<TransactionEntity>, asTransfer: Boolean) {
-        if (debits.isEmpty()) return
-        core.launchIo {
-            val paypal = PayPalTransferMatcher.findPayPalAccount(repository.getAccountsOnce()) ?: return@launchIo
-            debits.forEach {
-                repository.upsertTransaction(
-                    if (asTransfer) {
-                        it.copy(type = TransactionType.TRANSFER, transferAccountId = paypal.id, isTransferReviewed = true)
-                    } else {
-                        it.copy(isTransferReviewed = true)
-                    }
-                )
-            }
-            val what = if (asTransfer) "Umbuchung" else "Ausgabe"
-            val count = if (debits.size == 1) "PayPal-Abbuchung" else "${debits.size} PayPal-Abbuchungen"
-            core.pushUndo("$count als $what übernommen") {
-                debits.forEach { repository.upsertTransaction(it) }
-            }
-        }
-    }
-
-    /** Released PayPal reservations are hidden (restorable), real incomes are just not asked about again. */
-    fun resolvePayPalReleases(releases: List<TransactionEntity>, isRealIncome: Boolean) {
-        if (releases.isEmpty()) return
-        core.launchIo {
-            releases.forEach { repository.upsertTransaction(it.copy(isHidden = !isRealIncome, isTransferReviewed = true)) }
-            val count = if (releases.size == 1) "PayPal-Rückbuchung" else "${releases.size} PayPal-Rückbuchungen"
-            core.pushUndo(if (isRealIncome) "$count als Einnahme behalten" else "$count versteckt") {
-                releases.forEach { repository.upsertTransaction(it) }
-            }
-        }
     }
 }

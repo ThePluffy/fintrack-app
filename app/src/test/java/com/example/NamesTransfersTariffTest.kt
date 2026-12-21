@@ -171,7 +171,9 @@ class NamesTransfersTariffTest {
         // The payout is no purchase that a bank debit could pay
         val debit = tx(4, 20260807, 22_098, 1, TransactionType.EXPENSE, "PayPal", "PayPal Europe")
         val txs = OwnTransferMatcher.toTransfers(pair) + debit
-        assertEquals(listOf(4L), PayPalTransferMatcher.analyze(accounts, txs).uncertain.map { it.id })
+        val result = PayPalTransferMatcher.analyze(accounts, txs)
+        assertEquals(listOf(4L), result.certain.map { it.id })
+        assertTrue(result.openPurchases.isEmpty())
     }
 
     @Test
