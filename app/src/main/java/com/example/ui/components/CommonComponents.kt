@@ -99,6 +99,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -432,7 +433,8 @@ fun ExpandableSectionCard(
     badgeText: String? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    var expanded by remember { mutableStateOf(initiallyExpanded) }
+    // Saveable: a list drops the state of a card that is scrolled out of view
+    var expanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
     val ext = LocalFinanceColors.current
 
     FinanceCard(

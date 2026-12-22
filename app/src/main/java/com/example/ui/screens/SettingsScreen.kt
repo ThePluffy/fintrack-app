@@ -562,8 +562,8 @@ private fun SettingsMainContent(
                 )
                 SettingsNavRow(
                     icon = Icons.Rounded.Info,
-                    title = "Hilfe, Anleitung & Datenschutz",
-                    subtitle = "Alle Tabs, Bank, KI, Backup & Datenschutz",
+                    title = "Hilfe & Datenschutz",
+                    subtitle = "Häufige Fragen kurz beantwortet",
                     testTag = "settings_open_help_privacy",
                     onClick = { onNavigateSub(SettingsSubRoute.HELP_AND_PRIVACY) }
                 )

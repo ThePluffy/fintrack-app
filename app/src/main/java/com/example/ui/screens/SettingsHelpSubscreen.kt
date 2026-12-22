@@ -1,197 +1,247 @@
-// Settings sub-screen „Hilfe & Datenschutz“: the in-app guide texts and the button to restart the setup
-// wizard. Opened from SettingsScreen.kt.
+// Settings sub-screen „Hilfe & Datenschutz“: common questions with short answers, the link to the privacy policy
+// and the button to restart the setup wizard. Opened from SettingsScreen.kt.
 
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.example.ui.components.FinanceCard
+import com.example.ui.components.ExpandableSectionCard
 
-/** One card of the in-app guide: a title and its bullet points (a single entry is shown as a plain paragraph). */
-private data class HelpSection(val title: String, val bullets: List<String>)
+/** One question of the in-app help. Button names in „…“ must match the app word for word. */
+internal data class HelpQuestion(val question: String, val answer: String)
 
-private val helpSections = listOf(
-    HelpSection(
-        "Erste Schritte",
+/** Questions under one small heading. */
+internal data class HelpTopic(val title: String, val questions: List<HelpQuestion>)
+
+internal val helpTopics = listOf(
+    HelpTopic(
+        "Konten",
         listOf(
-            "Beim ersten Start führt dich der Einrichtungs-Assistent durch Konten sowie Einkommen & Miete. Über den Button oben startest du ihn jederzeit erneut.",
-            "Konten legst du im Tab „Prognose“ unter „Vermögen & Konten“ (+) mit dem aktuellen Kontostand an: Girokonto, Depot / Tagesgeld, Wallet / PayPal oder Bargeld.",
-            "Buchungen kommen auf fünf Wegen in die App: von Hand („Neue Buchung“), per Beleg-Scan (KI), per CSV-Import, per automatischem Bankabruf oder per Live-Erfassung aus den Benachrichtigungen deiner Bank-App.",
-            "Die Einstellungen öffnest du über das Zahnrad oben rechts. Erscheint daneben der Pfeil „Rückgängig“, machst du damit die letzte Änderung rückgängig.",
-            "Schnellzugriff ohne App-Start: das Homescreen-Widget (verfügbarer Betrag, „+ Buchung“, „Beleg-Scan“) und die App-Shortcuts beim langen Drücken des App-Symbols."
+            HelpQuestion(
+                "Wie lege ich ein Konto an?",
+                "Tippe im Tab „Prognose“ neben „Vermögen & Konten“ auf + und gib den heutigen Kontostand ein."
+            ),
+            HelpQuestion(
+                "Wie trage ich Bargeld ein?",
+                "Das Konto „Bargeld“ ist schon da. Wenn du Geld abhebst, lege eine Umbuchung mit der Vorlage " +
+                    "„Geld abheben (→ Bargeld)“ an. Bar bezahlte Einkäufe buchst du direkt auf „Bargeld“."
+            ),
+            HelpQuestion(
+                "Mein Kontostand stimmt nicht",
+                "Tippe im Tab „Prognose“ auf das Konto und trage den echten Kontostand ein. " +
+                    "Alle Konten auf einmal änderst du über das Symbol mit den zwei Pfeilen neben „Vermögen & Konten“."
+            )
         )
     ),
-    HelpSection(
-        "Übersicht",
-        listOf(
-            "Oben steht, was dir in diesem Monat nach Fixkosten und Budgets noch frei bleibt, samt „≈ X / Tag frei“. Gibt es mehrere Monate, wechselst du über die Monatsauswahl.",
-            "„Einnahmen“, „Fixkosten“ und „Gesamtvermögen“ führen per Tippen zum passenden Tab.",
-            "Kündigungswecker: Läuft eine Kündigungsfrist bald ab, erscheint eine Karte mit „Ist gekündigt“ und „Behalten / Verlängert“.",
-            "„Verliehenes Geld“ zeigt, wie viel du noch zurückbekommst. Ein Tipp öffnet die Liste nach Personen, einen passenden Zahlungseingang verknüpfst du direkt mit „Verknüpfen“.",
-            "„Monatsverteilung“: Ein Tipp auf ein Segment zeigt die Buchungen dieser Kategorie.",
-            "Prüfkarten fragen nach, wenn FinTrack unsicher ist, z. B. „Versteckte Umbuchungen prüfen“ und „Mögliche doppelte Buchungen“.",
-            "„Vertrags- & Sparhinweise“ zeigen günstigere Tarife. Mit „Mein Tarif ist besser“ hältst du fest, was bei einem Wechsel wegfallen würde."
-        )
-    ),
-    HelpSection(
-        "Budgets & Freies Geld",
-        listOf(
-            "Monatsbudgets steuern laufende Ausgaben (z. B. Lebensmittel), Jahresbudgets größere Posten (z. B. Urlaub). Beim Anlegen kannst du direkt eine neue Kategorie erstellen.",
-            "Die Kopfkarte zeigt, ob deine Budgets das freie Geld über- oder unterplanen.",
-            "„Freies Geld“ ist dein Jahrespool: was in den Monaten übrig blieb, dazu Jahres-Einnahmen (z. B. Zinsen) und das Budget-Guthaben am Monatsende, abzüglich der Jahresausgaben. Hast du davon schon etwas angelegt, zeigt „Noch verfügbar“ den Rest. Mit „Teil umlegen“ verschiebst du Geld auf ein Budget, mit „Monat sparen“ legst du es fest zurück. Hast du mehr ausgegeben als eingenommen, steht dort ein Minus.",
-            "Gibst du in einem Monat mehr aus, als er bringt, startet der nächste Monat mit diesem Minus. Auf der Karte „Geplantes freies Geld“ schaltest du das für jeden Monat aus.",
-            "„Jahresausgaben ansehen“ listet alle Buchungen, die vom freien Geld des Jahres abgehen, mit und ohne Jahresbudget. Buchungen in einer Jahreskategorie „Sparen“, „Sparplan“ oder „Geldanlage“ zählen nicht als Ausgabe, stehen dort getrennt und lassen sich nicht noch einmal umlegen.",
-            "Sparziele erscheinen, sobald du in den Einstellungen „Sparziele anzeigen“ einschaltest.",
-            "Budget-Warnungen melden sich ab einem einstellbaren Verbrauch (60–95 %) und wenn ein Budget überzogen ist."
-        )
-    ),
-    HelpSection(
-        "Fixkosten & Verträge",
-        listOf(
-            "Unter „Einnahmen“ und „Ausgaben & Verträge“ trägst du feste Posten ein: monatlich, vierteljährlich, halbjährlich oder jährlich. Nicht-monatliche Posten werden auf den Monat heruntergerechnet.",
-            "Posten mit „Vertrag / Abo“ bekommen Kündigungsfrist und Laufzeit. Der Kündigungswecker erinnert 7, 14 oder 30 Tage und nochmals 3 Tage vor dem letzten Kündigungstag.",
-            "Verträge kannst du auch per „Vertrag hochladen (PDF / Foto)“ auslesen lassen (KI).",
-            "Mit deinen individuellen Tarifdaten und „Günstigster Tarif für mich“ vermeidest du unpassende Wechselvorschläge.",
-            "Ein Tipp auf einen Posten springt zu seiner letzten Buchung."
-        )
-    ),
-    HelpSection(
+    HelpTopic(
         "Buchungen",
         listOf(
-            "Filter: „Ungeprüft“, Ausgaben, Einnahmen, Rückzahlungen, Umbuchungen und Fixposten. Dazu kommen Suche, Sortierung sowie Konto- und Kategoriefilter.",
-            "Die Liste zeigt nur, was im Monat wirklich gebucht wurde. Offene Fixposten und umgelegte Beträge aus anderen Monaten stehen ganz unten hinter „Nicht in diesem Monat gebucht“.",
-            "Symbole neben dem Tag: Kette = mit einer anderen Buchung verknüpft, Kalender = auf mehrere Monate verteilt, Pfeil = erstattet, Personen = verliehenes Geld. Einzelheiten stehen in der Buchung.",
-            "Das ⋮-Menü einer Buchung bietet „Bekomme ich zurück (verliehen)“, „Als Rückzahlung markieren“, „Kategorie ändern“ und „Bearbeiten“. Verstecken und Löschen stehen ganz unten im Bearbeiten-Dialog.",
-            "Verliehenes Geld: Trage bei der Ausgabe ein, wie viel du zurückbekommst, auf Wunsch mit Namen. Das kann auch nur ein Teil sein, z. B. 20 € von einem gemeinsamen Essen. Dieser Betrag zählt nicht als deine Ausgabe. Markierst du den Eingang später als Rückzahlung, wählst du dort das verliehene Geld aus. Kommt weniger zurück, bleibt der Rest offen.",
-            "Rückzahlungen (Retouren, Erstattungen) werden mit der ursprünglichen Ausgabe verrechnet. Du wählst, in welchem Monat sie zählen.",
-            "Eine umgelegte Buchung steht im Monat der Zahlung mit dem bezahlten Betrag, in den anderen Monaten unter „Umgelegte Beträge“ mit ihrem Anteil. Zählt sie im Monat der Zahlung noch nicht, ist sie dort ausgegraut.",
-            "Im Bearbeiten-Dialog: „Kategorie für diesen Anbieter merken“ und der Schalter „Auf mehrere Monate verteilen“ (12 Monate oder eine andere Anzahl). Seltener Gebrauchtes liegt unter „Weitere Optionen“: Rückzahlungen der Ausgabe, mit Fixkosten verknüpfen (bei 12 Monaten: bestehender oder neuer Jahres-Fixposten), „Nachzahlung – auf mehrere Monate verteilen“ und Kosten abziehen für Einnahmen sowie „Teil einer Buchung ändern / aufteilen“ (z. B. beim Einkauf Bargeld abgehoben).",
-            "Bargeld: Umbuchung „Geld abheben (→ Bargeld)“ oder „Bargeld → Konto“. Das Bargeld-Konto wird bei Bedarf automatisch angelegt.",
-            "Versteckte Buchungen zählen nicht zum Saldo. Du holst sie unter „Einstellungen → Versteckte Buchungen“ zurück."
+            HelpQuestion(
+                "Wie kommen Buchungen in die App?",
+                "Tippe im Tab „Buchungen“ auf + und wähle „Neue Buchung“, „Beleg scannen (KI)“ oder „CSV importieren“. " +
+                    "Automatisch geht es über deine Bank oder die Benachrichtigungen deiner Bank-App."
+            ),
+            HelpQuestion(
+                "Wie importiere ich eine CSV-Datei?",
+                "1. Lade die CSV-Datei bei deiner Bank herunter\n" +
+                    "2. Tippe im Tab „Buchungen“ auf + und dann auf „CSV importieren“\n" +
+                    "3. Wähle Konto und Datei und prüfe die Vorschau\n\n" +
+                    "Doppelte Buchungen überspringt FinTrack. PDF-Auszüge funktionieren nicht."
+            ),
+            HelpQuestion(
+                "Wie ändere ich die Kategorie?",
+                "Tippe bei der Buchung auf ⋮ und dann auf „Kategorie ändern“. " +
+                    "Mit „Kategorie für diesen Händler merken“ gilt sie auch für neue Buchungen."
+            ),
+            HelpQuestion(
+                "Jemand schuldet mir Geld",
+                "Tippe bei der Ausgabe auf ⋮ und dann auf „Bekomme ich zurück (verliehen)“. " +
+                    "Trage ein, wie viel du zurückbekommst. Dieser Betrag zählt nicht als deine Ausgabe."
+            ),
+            HelpQuestion(
+                "Ich habe Geld zurückbekommen",
+                "Tippe beim Zahlungseingang auf ⋮ und dann auf „Als Rückzahlung markieren“. " +
+                    "Danach wählst du die passende Ausgabe aus. " +
+                    "Kam verliehenes Geld bar zurück, tippe auf der Übersicht auf „Zurückbekommen“."
+            ),
+            HelpQuestion(
+                "Wie verteile ich eine Zahlung auf mehrere Monate?",
+                "Öffne die Ausgabe über ⋮ und „Bearbeiten“ und schalte „Auf mehrere Monate verteilen“ ein. " +
+                    "Vorgegeben sind 12 Monate, eine andere Anzahl geht auch."
+            ),
+            HelpQuestion(
+                "Wo finde ich versteckte Buchungen?",
+                "In den Einstellungen unter „Versteckte Buchungen“. " +
+                    "Mit „Zurückholen (wieder im Saldo anzeigen)“ zählt eine Buchung wieder mit."
+            )
         )
     ),
-    HelpSection(
-        "Prognose & Was-wäre-wenn-Planer",
+    HelpTopic(
+        "Umbuchungen",
         listOf(
-            "„Vermögen & Konten“ zeigt alle Konten und dein Gesamtvermögen.",
-            "„Kontostände übernehmen“ (Symbol neben der Überschrift) gleicht die App-Salden mit dem echten Kontostand ab, von der Bank oder von Hand eingegeben. Spätere Buchungen werden darauf aufgerechnet.",
-            "Beim Löschen eines Kontos verschiebst du seine Buchungen mit „Umbuchen & löschen“ auf ein anderes Konto.",
-            "Trends der letzten 6 Monate, Prognose für den Monat und Jahresübersicht mit Überschuss oder Fehlbetrag.",
-            "„Versicherungscheck & Lebenssituation“: Verträge hochladen, Lebenssituations-Profil pflegen und Verträge als Fixposten übernehmen.",
-            "Der „Was-wäre-wenn-Planer“ simuliert neue Fixkosten, Einnahmen und Budgets (auch geteilt, z. B. : 2) und zeigt den Verlauf über 3 bis 24 Monate. Deine echten Daten bleiben dabei unverändert."
+            HelpQuestion(
+                "Warum zählt eine Überweisung nicht als Ausgabe?",
+                "Geld zwischen deinen eigenen Konten hast du nicht ausgegeben. FinTrack macht daraus eine Umbuchung. " +
+                    "Passt das nicht, ändere die Buchung über ⋮ und „Bearbeiten“."
+            ),
+            HelpQuestion(
+                "Warum steht mein PayPal-Einkauf nicht beim Girokonto?",
+                "Er steht beim PayPal-Konto. Beim Girokonto ist die Abbuchung nur eine Umbuchung, sonst würde er doppelt zählen. " +
+                    "Wähle im PayPal-Konto unter „PayPal bucht ab von“ dein Girokonto, dann rutscht es nicht ins Minus."
+            )
         )
     ),
-    HelpSection(
-        "Umbuchungen & PayPal",
+    HelpTopic(
+        "Budgets",
         listOf(
-            "Überweisungen zwischen deinen eigenen Konten werden als Umbuchung zusammengeführt und zählen weder als Ausgabe noch als Einnahme. Liegt erst eine Seite vor, ergänzt FinTrack die andere, sobald dein Name schon von einer früheren Umbuchung zwischen den beiden Konten bekannt ist.",
-            "Importierst du Girokonto und PayPal, wird jede Abbuchung von PayPal und jede Gutschrift von PayPal auf einem deiner Konten (außer Bargeld) ohne Nachfrage zur Umbuchung, auch wenn PayPal nur einen Teil eines Einkaufs abbucht. Der Einkauf zählt nur im PayPal-Konto. Fehlt die PayPal-Seite einer Gutschrift noch, ergänzt FinTrack sie. Willst du eine davon doch als Ausgabe oder Einnahme, änderst du die Buchung.",
-            "Im PayPal-Konto wählst du unter „PayPal bucht ab von“ dein Bankkonto. Reicht das PayPal-Guthaben nicht, bleibt PayPal bei 0 € und beim Bankkonto steht, was noch abgebucht wird.",
-            "Aufgelöste PayPal-Reservierungen („Rückbuchung allgemeiner Einbehaltung“) sind keine Einnahme und werden automatisch versteckt.",
-            "„Versteckte Umbuchungen prüfen“ klärt Sonderfälle. Mit „Alle …“ entscheidest du alle Fälle auf einmal."
+            HelpQuestion(
+                "Monatsbudget oder Jahresbudget?",
+                "Ein Monatsbudget passt für laufende Ausgaben wie Lebensmittel. " +
+                    "Ein Jahresbudget passt für seltene, größere Ausgaben wie Urlaub."
+            ),
+            HelpQuestion(
+                "Was ist „Freies Geld“?",
+                "Alles, was in den Monaten dieses Jahres übrig geblieben ist, minus deine Jahresausgaben. " +
+                    "Du kannst es sparen oder mit „Teil umlegen“ auf ein Budget verschieben."
+            ),
+            HelpQuestion(
+                "Warum startet mein Monat mit einem Minus?",
+                "Im Vormonat hast du mehr ausgegeben als eingenommen. FinTrack zieht das vom neuen Monat ab. " +
+                    "Im Tab „Budgets“ schaltest du das auf der Karte „Geplantes freies Geld“ aus."
+            )
         )
     ),
-    HelpSection(
-        "CSV-Import",
+    HelpTopic(
+        "Fixkosten",
         listOf(
-            "Im Tab „Buchungen“ wählst du über + → „CSV importieren“ Zielkonto und Datei. Erkannt werden Commerzbank, PayPal, Trade Republic und allgemeine CSV-Dateien; PDF-Auszüge nicht.",
-            "Doppelte, bereits importierte oder versteckte Buchungen werden übersprungen. Live-Buchungen werden erkannt und mit der Bankbuchung zusammengeführt.",
-            "Unbekannte Händler sucht FinTrack mit KI online (überspringbar). Kategorien und Fixposten-Zuordnungen kannst du als Regeln merken."
+            HelpQuestion(
+                "Wie trage ich einen Vertrag ein?",
+                "Tippe im Tab „Fixkosten“ neben „Ausgaben & Verträge“ auf + und trage Betrag, Intervall und Kündigungsfrist ein. " +
+                    "Jährliche Beträge rechnet FinTrack auf den Monat um."
+            ),
+            HelpQuestion(
+                "Wann werde ich an die Kündigung erinnert?",
+                "14 Tage vor dem letzten Kündigungstag und noch einmal 3 Tage davor. " +
+                    "Trage dafür beim Vertrag die Kündigungsfrist und „Laufzeit bis“ ein. " +
+                    "In den Einstellungen kannst du bei „Kündigungswecker für Verträge“ auch 7 oder 30 Tage wählen."
+            )
         )
     ),
-    HelpSection(
-        "Live-Erfassung per Benachrichtigung (optional)",
+    HelpTopic(
+        "Bank und KI",
         listOf(
-            "Unter „Einstellungen → Bankverbindung & Live-Übertragung“ liest FinTrack auf Wunsch die Push-Benachrichtigungen von 33 Bank-Apps (u. a. Sparkasse, VR Banking, N26, ING, DKB, comdirect, Commerzbank, Trade Republic) und bucht sie sofort.",
-            "Einrichtung: Live-Erfassung einschalten, „Benachrichtigungszugriff in Android freigeben“ und je Bank das Konto wählen. Banken ohne gewähltes Konto bleiben aus (Ausnahme Trade Republic: dann ein Konto mit „Trade Republic“ im Namen). Ist FinTrack in der Android-Liste ausgegraut (ab Android 13), erst „Eingeschränkte Einstellungen zulassen“.",
-            "Gebucht werden Kartenzahlungen, Überweisungen, Zahlungseingänge, Erstattungen, Bargeldabhebungen, Zinsen und Dividenden. Ignoriert werden u. a. abgelehnte und vorgemerkte Zahlungen, TAN- und Sicherheitsmeldungen, reine Kontostandsmeldungen, Wertpapierkäufe und Sparpläne.",
-            "Trade Republic: Eigene Ein- und Auszahlungen werden sofort als Umbuchung zum Referenz-Girokonto gebucht (wählbar, sonst automatisch).",
-            "Kommt dieselbe Buchung später per CSV oder Bankabruf, erkennt FinTrack sie (Bankdatum 1 Tag vor bis 4 Tage nach der Benachrichtigung) und führt beide zusammen.",
-            "PayPal: Wählst du in der Liste dein PayPal-Konto, ergänzt FinTrack den Verwendungszweck aus den Benachrichtigungen der PayPal-App, sobald dieselbe Zahlung per Bankabruf oder CSV kommt. Gebucht wird daraus nichts, damit nichts doppelt zählt.",
-            "TAN-Apps und Wallets sind bewusst nicht dabei."
+            HelpQuestion(
+                "Wie verbinde ich meine Bank?",
+                "Öffne in den Einstellungen „Bankverbindung & Live-Übertragung“ und folge den Schritten unter „Einmalig einrichten“. " +
+                    "Der Dienst dahinter heißt Enable Banking und ist für eigene Konten kostenlos. " +
+                    "FinTrack kann nur lesen, nichts überweisen."
+            ),
+            HelpQuestion(
+                "Wie bucht FinTrack aus Benachrichtigungen?",
+                "1. Öffne in den Einstellungen „Bankverbindung & Live-Übertragung“\n" +
+                    "2. Schalte „Live-Erfassung per Benachrichtigung“ ein\n" +
+                    "3. Tippe auf „Benachrichtigungszugriff in Android freigeben“\n" +
+                    "4. Wähle bei deiner Bank das passende Konto\n\n" +
+                    "Danach stehen neue Zahlungen sofort in FinTrack."
+            ),
+            HelpQuestion(
+                "Wie schalte ich die KI ein?",
+                "1. Öffne in den Einstellungen „KI-Verbindung (Gemini API Key)“\n" +
+                    "2. Erstelle über „Kostenlosen Key holen (aistudio.google.com)“ einen Key\n" +
+                    "3. Füge ihn in FinTrack ein und tippe auf „Key speichern“\n\n" +
+                    "Ohne Key geht nichts an Google."
+            )
         )
     ),
-    HelpSection(
-        "Automatischer Bankabruf über Enable Banking (optional)",
+    HelpTopic(
+        "Daten",
         listOf(
-            "Für private Nutzung mit eigenen Konten kostenlos. Die App hat nur Lesezugriff und kann keine Überweisungen auslösen.",
-            "Einrichtung unter „Bankverbindung“ → „Einmalig einrichten“: 1. im Control Panel von Enable Banking anmelden, 2. Anwendung mit Environment „Production“ anlegen und die angezeigte Redirect-URL eintragen, 3. „Activate by linking accounts“ wählen und deine Konten verknüpfen, 4. „Links erlauben“ (ab Android 12), 5. die .pem-Datei mit „Schlüsseldatei wählen“ auswählen und „Zugang prüfen und speichern“.",
-            "Danach „Bank verbinden“ → „Bankliste laden“, Bank suchen und bei der Bank freigeben. Öffnet sich FinTrack danach nicht von selbst, kopiere die Adresse aus dem Browser in „Adresse aus dem Browser“ und tippe „Freigabe abschließen“.",
-            "Je Bankkonto das Konto in der App wählen und „Erste Buchungen prüfen“. Danach ruft FinTrack beim Öffnen und etwa alle 6 Stunden automatisch ab; „Jetzt abrufen“ holt sofort neue Buchungen.",
-            "Die Freigabe gilt je nach Bank bis zu 180 Tage. Danach „Freigabe erneuern“."
-        )
-    ),
-    HelpSection(
-        "KI-Funktionen mit eigenem Gemini API Key (optional)",
-        listOf(
-            "Alle Kernfunktionen laufen ohne KI. Für die KI brauchst du einen kostenlosen eigenen Key: „Kostenlosen Key holen (aistudio.google.com)“ → „Create API key“ → Key unter „Einstellungen → KI-Verbindung (Gemini API Key)“ einfügen → „Key speichern“.",
-            "Beleg-Scan: Kassenbon fotografieren oder aus der Galerie wählen.",
-            "„Vertrag hochladen (PDF / Foto)“ liest Anbieter, Betrag, Fristen, Tarifdaten und einen Auszug mit Leistungen, Preisen und Klauseln aus. Für einen vorhandenen Vertrag öffnest du den Fixposten und tippst auf „Vertrag einlesen (PDF / Foto)“. Das Dokument selbst wird nicht gespeichert.",
-            "„Versicherungs- & Tarif-Check“ prüft deine Verträge passend zu deinem Lebenssituations-Profil und nutzt dabei die eingelesenen Vertragsdaten. Mit „Online-Suche über Google“ sucht er aktuelle Preise; das gehört nicht zum Gratis-Kontingent von Gemini. Ohne Suche sind Vergleichspreise geschätzt, das steht dann beim Hinweis. „Monatlich automatisch prüfen“ ist standardmäßig aus; eingeschaltet gehen einmal im Monat Verträge und Profil an Google, und du wirst über günstigere Tarife benachrichtigt.",
-            "Ob du KI und Online-Suche nutzen willst, fragt der Einrichtungsassistent. „KI-Funktionen nutzen“ unter Einstellungen → KI-Verbindung blendet alle KI-Knöpfe aus, „Online-Suche über Google“ schaltet nur die Google-Suche ab.",
-            "Händlererkennung: „Online erkennen (Google)“ im Buchungsdialog (ohne Online-Suche: „Mit KI erkennen“). Mit dem Schalter „Automatische KI-Händlersuche“ (standardmäßig aus) sucht FinTrack unbekannte Händler zusätzlich selbst: nach einem CSV-Import, beim ersten Bankabruf und für Live-Buchungen (mit Google-Suche). Gelernte Händler-Regeln haben Vorrang.",
-            "„Budget- & Sparvorschläge“: KI-Empfehlungen, die du vor der Übernahme frei anpassen kannst."
-        )
-    ),
-    HelpSection(
-        "Einstellungen, Sicherheit & Widget",
-        listOf(
-            "„Kategorien verwalten“: anlegen, sortieren („Meistbenutzt nach oben“), umziehen & löschen. „Händler-Regeln verwalten“: Regeln anlegen und auf bestehende Buchungen anwenden.",
-            "„Darstellung, Benachrichtigungen & Optionen“: Farbschema, Budget-Warnungen, Kündigungswecker, Starttag für „Tage übrig“ (nur für den Tage-Zähler, z. B. dein Gehaltstag) und Sparziele.",
-            "„App-Sperre (Biometrie / PIN)“ schützt die App beim Öffnen und sperrt nach über 60 Sekunden im Hintergrund erneut. Optional blendet „Widget-Beträge bei App-Sperre ausblenden“ die Beträge im Widget aus.",
-            "„Fehler-Protokoll (Logs)“: Einträge kopieren, z. B. für eine Fehlermeldung auf GitHub, oder bereinigen."
-        )
-    ),
-    HelpSection(
-        "Backup, Gerätewechsel & Löschen",
-        listOf(
-            "„Backup & Export“: „Komplettes Backup sichern (JSON)“, „Backup wiederherstellen (JSON)“ und „Buchungen als CSV exportieren“.",
-            "Es gibt keine Cloud-Synchronisation. Erstelle deshalb vor jedem Handywechsel ein JSON-Backup.",
-            "Das Backup enthält alle Finanzdaten (Konten, Buchungen, Budgets, Fixkosten, Regeln, Sparziele, Profil), aber keine Einstellungen. Gemini Key, Bankzugang (.pem-Datei, Application ID), Live-Erfassung samt Bank-Zuordnungen, App-Sperre und Optionen richtest du auf dem neuen Gerät neu ein.",
-            "„Daten bereinigen & löschen“: doppelte Buchungen streichen, nur Buchungen löschen oder alle Finanzdaten löschen (direkt danach rückgängig machbar; Gemini Key, Einstellungen und Bankzugang bleiben). „App komplett zurücksetzen“ entfernt zusätzlich Einstellungen, Gemini Key, Bankzugang und Fehler-Protokoll – wie neu installiert und nicht rückgängig zu machen.",
-            "Der Gemini Key ist mit dem Android Keystore verschlüsselt. Bei einer Übertragung von Gerät zu Gerät kann das neue Handy ihn nicht lesen, du gibst ihn dort neu ein."
-        )
-    ),
-    HelpSection(
-        "Datenschutz & lokale Datenspeicherung",
-        listOf(
-            "Offline-First: Alle Daten liegen nur lokal auf deinem Gerät. Es gibt kein Benutzerkonto, keine eigenen Server und kein Tracking.",
-            "Google Gemini (nur mit deinem Key): beim Beleg-Scan das Foto, beim Vertrags-Upload das Dokument und dein Profil, beim Tarif-Check Vertragsdaten samt Vertragsauszug und Profil (mit Online-Suche auch für die Suche nach aktuellen Tarifen), bei Budgetvorschlägen eine Zusammenfassung deiner Finanzen. Zur Händlererkennung gehen der Händlername und der Verwendungszweck ohne IBAN, Referenzen und lange Nummern an Google – automatisch nach Importen und für Live-Buchungen (dann der Text der Benachrichtigung) nur, wenn du „Automatische KI-Händlersuche“ einschaltest.",
-            "Enable Banking (nur mit deinem Zugang): Umsätze und Kontostand werden über api.enablebanking.com von deiner Bank abgerufen.",
-            "Benachrichtigungszugriff: Ausgewertet werden nur Benachrichtigungen der gelisteten Bank-Apps. Alle anderen werden ungelesen verworfen.",
-            "Details stehen in der Datenschutzerklärung (PRIVACY.md) im GitHub-Projekt."
-        )
-    ),
-    HelpSection(
-        "Haftungsausschluss (Keine Beratung)",
-        listOf(
-            "FinTrack dient ausschließlich der unverbindlichen privaten Finanzübersicht. Sämtliche Berechnungen, Prognosen sowie KI-gestützten Vertrags-, Tarif-, Budget- und Versicherungseinschätzungen erfolgen ohne Gewähr und können Fehler enthalten. Sie stellen ausdrücklich keine Finanz-, Anlage-, Steuer-, Rechts- oder Versicherungsberatung dar. Prüfe vor Vertragsabschlüssen, Kündigungen oder Tarifwechseln stets alle Originalunterlagen und Tarifbedingungen eigenverantwortlich."
+            HelpQuestion(
+                "Wie ziehe ich auf ein neues Handy um?",
+                "1. Altes Handy: „Backup & Export“ → „Komplettes Backup sichern (JSON)“\n" +
+                    "2. Die Datei auf das neue Handy kopieren\n" +
+                    "3. Neues Handy: Datei mit „Backup wiederherstellen (JSON)“ öffnen\n\n" +
+                    "Einstellungen, Gemini Key und Bankzugang richtest du neu ein."
+            ),
+            HelpQuestion(
+                "Wo liegen meine Daten?",
+                "Nur auf deinem Handy, ohne Anmeldung und ohne Cloud. " +
+                    "Etwas verlässt das Handy erst, wenn du die KI oder den Bankabruf einrichtest."
+            ),
+            HelpQuestion(
+                "Wie lösche ich alles?",
+                "Öffne in den Einstellungen „Daten bereinigen & löschen“. " +
+                    "„Alles vollständig löschen“ entfernt deine Finanzdaten und lässt sich direkt danach rückgängig machen. " +
+                    "„App komplett zurücksetzen“ löscht auch Einstellungen und Zugänge, und zwar endgültig."
+            )
         )
     )
 )
 
+private const val PRIVACY_URL = "https://github.com/ThePluffy/fintrack-app/blob/main/PRIVACY.md"
+
 @Composable
 internal fun HelpAndPrivacySubscreen(modifier: Modifier, onRestartOnboarding: () -> Unit) {
+    val context = LocalContext.current
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .testTag("help_privacy_subscreen"),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        item {
+        helpTopics.forEach { topic ->
+            item(key = "topic_${topic.title}") {
+                Text(
+                    topic.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+            // The key keeps an opened answer open when it is scrolled out of view
+            items(topic.questions, key = { it.question }) { entry ->
+                ExpandableSectionCard(title = entry.question) {
+                    Text(
+                        entry.answer,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        item(key = "privacy_policy") {
+            OutlinedButton(
+                onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_URL)))
+                    }.onFailure {
+                        Toast.makeText(context, "Kein Browser gefunden: $PRIVACY_URL", Toast.LENGTH_LONG).show()
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp)
+                    .testTag("help_open_privacy_policy")
+            ) { Text("Datenschutzerklärung öffnen") }
+        }
+        item(key = "restart_onboarding") {
             OutlinedButton(
                 onClick = onRestartOnboarding,
                 modifier = Modifier
@@ -199,20 +249,12 @@ internal fun HelpAndPrivacySubscreen(modifier: Modifier, onRestartOnboarding: ()
                     .testTag("help_restart_onboarding")
             ) { Text("Einrichtungs-Assistent erneut starten") }
         }
-
-        helpSections.forEachIndexed { index, section ->
-            item {
-                FinanceCard {
-                    Text("${index + 1}. ${section.title}", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = section.bullets.singleOrNull()
-                            ?: section.bullets.joinToString("\n") { "• $it" },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+        item(key = "disclaimer") {
+            Text(
+                "FinTrack rechnet ohne Gewähr und ersetzt keine Finanz-, Steuer-, Rechts- oder Versicherungsberatung.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
