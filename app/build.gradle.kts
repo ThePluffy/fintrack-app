@@ -84,8 +84,8 @@ android {
     applicationId = fintrackApplicationId
     minSdk = 24
     targetSdk = 37
-    versionCode = 3
-    versionName = "1.2.0"
+    versionCode = 4
+    versionName = "1.3.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     // Return address after the consent at the bank; must be registered in the Enable Banking Control Panel
