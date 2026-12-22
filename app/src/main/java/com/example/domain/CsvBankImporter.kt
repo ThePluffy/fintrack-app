@@ -112,12 +112,12 @@ private class RowTexts(
 )
 
 /** What kind of booking a row is. */
-private class RowKind(
+private data class RowKind(
     val isInterest: Boolean,
     /** Merchant before rules and placeholders: "Zinsen" for interest, else the recognised name. */
     val merchant: String,
     val isRefund: Boolean,
-    /** The earlier purchase an automatically detected refund belongs to. */
+    /** The earlier purchase a refund belongs to. */
     val refundedExpense: TransactionEntity?,
     val isCashWithdrawal: Boolean,
     val isCashDeposit: Boolean,
@@ -274,7 +274,6 @@ private class CsvImportRun(
 
         val duplicate = checkDuplicate(index, hash, texts, kind, dateKey, absCents, row.signedCents, displayMerchant)
         if (duplicate.isDuplicate) dupCount++
-        if (kind.isRefund && !duplicate.isDuplicate) refundCount++
 
         // Automatic Fixposten matching (both fixed incomes & fixed expenses) via rule or title/provider
         val fixedItem = if (!kind.isInterest && (kind.type == TransactionType.EXPENSE || kind.type == TransactionType.INCOME)) {
@@ -289,18 +288,20 @@ private class CsvImportRun(
         }
         // A generic name ("Kartenzahlung") would pair with any manual booking; cash rows pair by their own rules
         val manualMatch = if (!duplicate.isDuplicate && (!hasGenericMerchantName || kind.isCashDeposit || kind.isCashWithdrawal)) {
-            reconcileWithManualBooking(displayMerchant, texts, absCents, kind, dateKey)
+            reconcileWithManualBooking(displayMerchant, texts, absCents, kind, dateKey, isFixedItem = fixedItem != null)
         } else {
             null
         }
-        val categoryId = resolveCategory(kind, manualMatch, ruleMatch.rule, fixedItem, displayMerchant, texts)
+        val confirmedKind = asTyped(kind, manualMatch)
+        if (confirmedKind.isRefund && !duplicate.isDuplicate) refundCount++
+        val categoryId = resolveCategory(confirmedKind, manualMatch, ruleMatch.rule, fixedItem, displayMerchant, texts)
 
         return ImportPreviewItem(
             id = "${index}_$hash",
             merchantName = displayMerchant,
             rawPurpose = texts.fullRawPurpose,
             amountCents = absCents,
-            type = kind.type,
+            type = confirmedKind.type,
             yearMonth = row.yearMonth,
             dayOfMonth = row.dayOfMonth,
             dateKey = dateKey,
@@ -308,14 +309,14 @@ private class CsvImportRun(
             categoryId = categoryId,
             externalHash = hash,
             isDuplicate = duplicate.isDuplicate,
-            isRefundDetected = kind.isRefund,
+            isRefundDetected = confirmedKind.isRefund,
             needsCategoryReview = kind.type != TransactionType.TRANSFER && categoryId == null,
             reconcileTargetTxId = manualMatch?.id,
             reconcilePreviousAmountCents = manualMatch?.let { CashDepositMatcher.originalBankAmountCents(it) ?: it.amountCents },
             reconcilePreviousMerchant = manualMatch?.merchantName,
             rawCsvDetails = reader.rawDetails(row.cols),
             hasGenericMerchantName = hasGenericMerchantName,
-            linkedRefundTxId = kind.refundedExpense?.id,
+            linkedRefundTxId = confirmedKind.refundedExpense?.id,
             linkedFixedItemId = fixedItem?.id,
             linkedFixedItemTitle = fixedItem?.title,
             replacesAutoFixedTxId = replacedPlaceholder?.id,
@@ -546,7 +547,8 @@ private class CsvImportRun(
         texts: RowTexts,
         absCents: Long,
         kind: RowKind,
-        dateKey: Int
+        dateKey: Int,
+        isFixedItem: Boolean
     ): TransactionEntity? {
         val match = CsvCashAndManualMatching.findBestManualReconciliationMatch(
             candidates = manualCandidates,
@@ -559,11 +561,24 @@ private class CsvImportRun(
             accountId = targetAccount.id,
             accountById = accountById,
             isCashDeposit = kind.isCashDeposit,
-            isCashWithdrawal = kind.isCashWithdrawal
+            isCashWithdrawal = kind.isCashWithdrawal,
+            incomeMayBeRefund = !kind.isInterest && !kind.isCashDeposit && !isFixedItem
         ) ?: return null
         matchedManualIds.add(match.id)
         reconciledCount++
         return match
+    }
+
+    /** Whether incoming money is an income or a refund, and of which purchase, the user already said in [manual]. */
+    private fun asTyped(kind: RowKind, manual: TransactionEntity?): RowKind {
+        if (manual == null || !CsvCashAndManualMatching.isIncomeOrRefund(kind.type) ||
+            !CsvCashAndManualMatching.isIncomeOrRefund(manual.type)
+        ) {
+            return kind
+        }
+        val isRefund = manual.type == TransactionType.REFUND
+        val refundedExpense = existingTransactions.firstOrNull { it.id == manual.linkedRefundTxId } ?: kind.refundedExpense
+        return kind.copy(type = manual.type, isRefund = isRefund, refundedExpense = refundedExpense.takeIf { isRefund })
     }
 
     /** Category in priority order; transfers have none. Without any source it is guessed from the merchant. */
