@@ -122,11 +122,16 @@ object CsvCashAndManualMatching {
             combined.contains("cash_deposit")
     }
 
+    internal fun isIncomeOrRefund(type: String): Boolean =
+        type == TransactionType.INCOME || type == TransactionType.REFUND
+
     /**
      * Matches an imported bank transaction to an earlier manual (often rounded whole-euro) booking
      * so users can skip typing cents and let CSV import automatically clean up the exact bank amount.
      * Also reconciles incoming bank cash deposits ("Bargeldeinzahlung") with manual deposits or manual
      * Bargeld -> Konto transfers, and outgoing ATM withdrawals with manual Konto -> Bargeld transfers.
+     * With [incomeMayBeRefund] an incoming row also finds a typed refund, and a recognised refund a typed income: the
+     * bank only sees incoming money, what it was for is what the user typed.
      */
     internal fun findBestManualReconciliationMatch(
         candidates: List<TransactionEntity>,
@@ -139,7 +144,8 @@ object CsvCashAndManualMatching {
         accountId: Long,
         accountById: Map<Long, AccountEntity> = emptyMap(),
         isCashDeposit: Boolean = false,
-        isCashWithdrawal: Boolean = false
+        isCashWithdrawal: Boolean = false,
+        incomeMayBeRefund: Boolean = false
     ): TransactionEntity? {
         val mLower = merchantName.trim().lowercase()
         val purposeLower = rawPurpose.lowercase()
@@ -158,6 +164,9 @@ object CsvCashAndManualMatching {
                 (cand.transferAccountId == CashDepositMatcher.AUTO_CREATE_CASH_ACCOUNT_ID ||
                     cand.transferAccountId?.let { accountById[it]?.let(CashDepositMatcher::isCashAccount) } == true)
 
+        fun isOtherKindOfIncomingMoney(cand: TransactionEntity): Boolean =
+            incomeMayBeRefund && cand.type != txType && isIncomeOrRefund(cand.type) && isIncomeOrRefund(txType)
+
         return candidates
             .asSequence()
             .filter { cand ->
@@ -170,6 +179,7 @@ object CsvCashAndManualMatching {
                 !onOtherCashAccount &&
                 cand.id !in alreadyMatchedIds && (
                     cand.type == txType ||
+                        isOtherKindOfIncomingMoney(cand) ||
                         (isCashDeposit && cand.type == TransactionType.TRANSFER && cand.transferAccountId == null && isManualCashDepositCandidate(cand)) ||
                         isDirectCashDepositTransfer(cand) ||
                         isManualCashWithdrawalTransfer(cand)
@@ -195,11 +205,20 @@ object CsvCashAndManualMatching {
                     (mLower.length >= 3 && cLower.contains(mLower)) ||
                     (mTokens.isNotEmpty() && cTokens.any { it in mTokens })
 
+                val otherKind = isOtherKindOfIncomingMoney(cand)
+                // Without a common name a typed refund needs the exact amount; a recognised refund names its shop, so it
+                // never confirms an income with another name
+                val unnamedTolerance = when {
+                    !otherKind -> 150L
+                    txType == TransactionType.INCOME -> 0L
+                    else -> null
+                }
                 val isValidMatch = when {
                     isCashPair && amountDiff == 0L -> true
                     isCashPair && amountDiff <= 500L -> true
                     merchantOverlap && amountDiff <= 500L -> true // Up to ±5,00 € rounding tolerance for same merchant
-                    cand.accountId == accountId && daysDiff <= 2 && amountDiff <= 150L -> true // Same account & date ±1,50 € rounding
+                    cand.accountId == accountId && daysDiff <= 2 &&
+                        unnamedTolerance != null && amountDiff <= unnamedTolerance -> true // Same account & date ±1,50 € rounding
                     else -> false
                 }
                 if (!isValidMatch) return@mapNotNull null
@@ -212,7 +231,9 @@ object CsvCashAndManualMatching {
                     merchantOverlap -> 500
                     else -> 2000
                 }
-                val score = accountPenalty + matchScore + daysDiff * 100 + amountDiff.toInt()
+                // Of two bookings that fit alike, the one of the row's own kind is meant
+                val kindPenalty = if (otherKind) 50 else 0
+                val score = accountPenalty + matchScore + daysDiff * 100 + amountDiff.toInt() + kindPenalty
                 cand to score
             }
             .minByOrNull { it.second }

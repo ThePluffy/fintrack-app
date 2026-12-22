@@ -10,6 +10,8 @@ import com.example.data.db.AppDatabase
 import com.example.data.model.AccountEntity
 import com.example.data.model.AccountType
 import com.example.data.model.ExpenseAllocationMode
+import com.example.data.model.FixedItemEntity
+import com.example.data.model.FixedItemType
 import com.example.data.model.IncomeAllocationScope
 import com.example.data.model.SavingsGoalEntity
 import com.example.data.model.TransactionEntity
@@ -353,5 +355,118 @@ class ReviewFindingsImportTest {
         ).items.single()
         assertEquals(TransactionType.REFUND, refund.type)
         assertEquals(bought.id, refund.linkedRefundTxId)
+    }
+
+    // --- A refund typed by hand and the bank's row, which arrives as an income ---
+
+    private val shoes = tx(1, 20261201, 8_000, bank, TransactionType.EXPENSE, "Zalando")
+    private val typedRefund = tx(2, 20261210, 3_000, bank, TransactionType.REFUND, "Zalando")
+        .copy(externalHash = null, linkedRefundTxId = shoes.id, categoryId = 5, isCategoryManual = true)
+
+    private fun preview(existing: List<TransactionEntity>, vararg rows: String, fixedItems: List<FixedItemEntity> = emptyList()) =
+        CsvBankImporter.parseCsv(
+            "Buchungstag;Buchungstext;Betrag\n" + rows.joinToString("\n"), bank, listOf(bank, broker, cash), emptyList(), emptyList(),
+            existing, emptySet(), fixedItems
+        ).items
+
+    private suspend fun Env.importRows(vararg rows: String) =
+        ImportCommitter(repo).commit(preview(all(), *rows), rememberCategoriesAsRules = false)
+
+    @Test
+    fun `a typed refund and the bank row of any shop become one refund`() {
+        for (row in listOf("12.12.2026;Zalando;30,00", "12.12.2026;Zalando SE Berlin;29,99")) {
+            withData(listOf(bank), shoes, typedRefund.copy(refundTargetYearMonth = "2026-11")) {
+                importRows(row)
+                assertEquals(row, 2, all().size)
+                val refund = row(2)
+                assertEquals(TransactionType.REFUND, refund.type)
+                assertEquals(shoes.id, refund.linkedRefundTxId)
+                assertEquals("2026-11", refund.refundTargetYearMonth)
+                assertEquals(5L, refund.categoryId)
+                assertFalse(refund.externalHash.isNullOrBlank())
+                // The same statement once more adds nothing
+                importRows(row)
+                assertEquals(row, 2, all().size)
+            }
+        }
+    }
+
+    @Test
+    fun `the preview shows the matched refund as a refund`() {
+        val item = preview(listOf(shoes, typedRefund), "12.12.2026;Zalando;30,00").single()
+        assertEquals(typedRefund.id, item.reconcileTargetTxId)
+        assertEquals(TransactionType.REFUND, item.type)
+        assertTrue(item.isRefundDetected)
+        assertEquals(shoes.id, item.linkedRefundTxId)
+    }
+
+    @Test
+    fun `a typed refund with a name of its own is found by the exact amount`() {
+        val named = typedRefund.copy(merchantName = "Schuhe")
+        assertEquals(named.id, preview(listOf(named), "11.12.2026;Zalando;30,00").single().reconcileTargetTxId)
+        // Without a common name a different amount or a later day may be someone else's money
+        for (row in listOf("11.12.2026;Lena;30,50", "14.12.2026;Lena;30,00")) {
+            val item = preview(listOf(named), row).single()
+            assertNull(row, item.reconcileTargetTxId)
+            assertEquals(row, TransactionType.INCOME, item.type)
+        }
+    }
+
+    @Test
+    fun `a push notification about a refund confirms the typed one`() =
+        withData(listOf(bank, broker), typedRefund.copy(accountId = broker.id, linkedRefundTxId = null)) {
+            notify("Du hast eine Erstattung von Zalando über 30,00 € erhalten", title = "Erstattung")
+            assertEquals(1, all().size)
+            assertEquals(TransactionType.REFUND, row(2).type)
+        }
+
+    @Test
+    fun `the purchase chosen for a typed refund stays when the bank row suggests another`() {
+        val chosen = tx(1, 20261201, 5_000, bank, TransactionType.EXPENSE, "Amazon")
+        val latest = tx(3, 20261208, 5_000, bank, TransactionType.EXPENSE, "Amazon")
+        val own = typedRefund.copy(merchantName = "Amazon", linkedRefundTxId = chosen.id)
+        withData(listOf(bank), chosen, latest, own) {
+            importRows("12.12.2026;Amazon;30,00")
+            assertEquals(3, all().size)
+            assertEquals(chosen.id, row(2).linkedRefundTxId)
+        }
+    }
+
+    @Test
+    fun `an income the user typed stays one when the bank row looks like a refund`() {
+        val own = tx(2, 20261210, 3_000, bank, TransactionType.INCOME, "Amazon").copy(externalHash = null)
+        withData(listOf(bank), own) {
+            importRows("12.12.2026;Amazon;30,00")
+            assertEquals(TransactionType.INCOME, all().single().type)
+            assertNull(all().single().linkedRefundTxId)
+        }
+        // A refund of the shop is not the money of someone else, even with the same amount
+        assertNull(preview(listOf(own.copy(merchantName = "Lena")), "11.12.2026;Amazon;30,00").single().reconcileTargetTxId)
+    }
+
+    @Test
+    fun `other incoming money is not taken for a typed refund`() {
+        // Cash, interest and a fixed income are never the refund of a shop
+        for (text in listOf("Bargeldeinzahlung", "Zinsen")) {
+            val own = typedRefund.copy(merchantName = text)
+            assertNull(text, preview(listOf(own), "11.12.2026;$text;30,00").single().reconcileTargetTxId)
+        }
+        val share = FixedItemEntity(id = 9, title = "Mitbewohner", amountCents = 3_000, type = FixedItemType.INCOME, categoryId = 5)
+        val fromFlatmate = typedRefund.copy(merchantName = "Mitbewohner")
+        val fixed = preview(listOf(fromFlatmate), "11.12.2026;Mitbewohner;30,00", fixedItems = listOf(share)).single()
+        assertEquals(share.id, fixed.linkedFixedItemId)
+        assertNull(fixed.reconcileTargetTxId)
+        // Another account, a hidden refund and money going out
+        assertNull(preview(listOf(typedRefund.copy(isHidden = true)), "11.12.2026;Zalando;30,00").single().reconcileTargetTxId)
+        assertNull(preview(listOf(typedRefund.copy(accountId = cash.id)), "11.12.2026;Zalando;30,00").single().reconcileTargetTxId)
+        assertNull(preview(listOf(typedRefund), "11.12.2026;Zalando;-30,00").single().reconcileTargetTxId)
+    }
+
+    @Test
+    fun `a typed income goes before a typed refund of the same shop`() {
+        val income = typedRefund.copy(id = 3, type = TransactionType.INCOME, linkedRefundTxId = null)
+        val items = preview(listOf(typedRefund, income), "10.12.2026;Zalando;30,00", "10.12.2026;Zalando;30,00")
+        assertEquals(listOf(income.id, typedRefund.id), items.map { it.reconcileTargetTxId })
+        assertEquals(listOf(TransactionType.INCOME, TransactionType.REFUND), items.map { it.type })
     }
 }
