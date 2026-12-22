@@ -106,7 +106,7 @@ private val helpSections = listOf(
     HelpSection(
         "CSV-Import",
         listOf(
-            "Über „CSV-Import“ (Übersicht) oder + → „CSV importieren“ (Buchungen) wählst du Zielkonto und Datei. Erkannt werden Commerzbank, PayPal, Trade Republic und allgemeine CSV-Dateien; PDF-Auszüge nicht.",
+            "Im Tab „Buchungen“ wählst du über + → „CSV importieren“ Zielkonto und Datei. Erkannt werden Commerzbank, PayPal, Trade Republic und allgemeine CSV-Dateien; PDF-Auszüge nicht.",
             "Doppelte, bereits importierte oder versteckte Buchungen werden übersprungen. Live-Buchungen werden erkannt und mit der Bankbuchung zusammengeführt.",
             "Unbekannte Händler sucht FinTrack mit KI online (überspringbar). Kategorien und Fixposten-Zuordnungen kannst du als Regeln merken."
         )
