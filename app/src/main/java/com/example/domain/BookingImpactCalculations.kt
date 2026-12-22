@@ -90,6 +90,13 @@ object BookingImpactCalculations {
             allocationSpread(tx)
         } else null
 
+    /** Whether [tx] counts in several months: a spread expense or income, or a refund of a spread expense. */
+    internal fun isSpread(tx: TransactionEntity, refundShares: Map<Long, RefundShare>): Boolean = when (tx.type) {
+        TransactionType.EXPENSE -> allocationSpread(tx) != null
+        TransactionType.REFUND -> refundShareOf(tx, refundShares).spreadExpense != null
+        else -> incomeSpread(tx) != null
+    }
+
     /** All months covered by a spread (first month, count). */
     fun spreadMonths(spread: Pair<String, Int>): List<String> =
         (0 until spread.second).map { DateUtils.addMonths(spread.first, it) }
@@ -179,7 +186,7 @@ object BookingImpactCalculations {
     fun effectiveOwnExpenseCents(tx: TransactionEntity, frontedCents: Long = 0L): Long =
         (tx.amountCents - frontedCents.coerceAtLeast(0L)).coerceAtLeast(0L)
 
-    private fun effectiveOwnIncomeCents(tx: TransactionEntity, repaidCents: Long = 0L): Long =
+    internal fun effectiveOwnIncomeCents(tx: TransactionEntity, repaidCents: Long = 0L): Long =
         (tx.amountCents - repaidCents.coerceAtLeast(0L)).coerceAtLeast(0L)
 
     /**
