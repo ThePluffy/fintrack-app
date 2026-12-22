@@ -79,10 +79,10 @@ fun FixedCostsScreen(
         .sumOf { it.monthlyEquivalentCents() }
     // Real payments can differ from the plan (e.g. an expensive inspection or bonus salary) – this is what Overview counts
     val actualIncome = MonthlyTotalCalculations.computeMonthlyFixedIncomeCents(
-        activeYm, state.fixedIncomeItems, allTxWithHidden
+        activeYm, state.fixedIncomeItems, allTxWithHidden, state.iouShares
     )
     val actualExpense = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents(
-        activeYm, state.fixedExpenseItems, allTxWithHidden
+        activeYm, state.fixedExpenseItems, allTxWithHidden, state.iouShares
     )
     val monthlyFree = (monthlyIncome - monthlyExpense).coerceAtLeast(0L)
 

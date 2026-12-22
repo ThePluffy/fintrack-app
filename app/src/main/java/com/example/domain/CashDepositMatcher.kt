@@ -4,7 +4,6 @@ import com.example.data.model.AccountEntity
 import com.example.data.model.AccountType
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
-import com.example.data.model.isProratedFixedShare
 import com.example.data.model.isTransferCounterpart
 import kotlin.math.min
 
@@ -276,6 +275,10 @@ object CashDepositMatcher {
         return if (cleaned.isBlank()) note else "$cleaned · $note"
     }
 
+    /**
+     * The deposits to offset. The cash available is the live balance of the cash account: a real balance typed in
+     * counts instead of the starting balance, and a deposit made before that day leaves the counted cash alone.
+     */
     fun analyze(
         accounts: List<AccountEntity>,
         transactions: List<TransactionEntity>
@@ -290,47 +293,19 @@ object CashDepositMatcher {
         if (cashAccounts.isEmpty()) return emptyList()
 
         val accountById = accounts.associateBy { it.id }
-        val visibleTransactions = transactions.filter { !it.isHidden }
-        val coverageKeys = FixedItemCalculations.realFixedCoverageKeys(visibleTransactions)
-        val balanceTransactions = visibleTransactions.filter {
-            !it.isProratedFixedShare && !FixedItemCalculations.isSupersededAutoPlaceholder(it, coverageKeys)
-        }
-
-        val candidates = visibleTransactions
+        val candidates = transactions
             .filter { isCashDepositCandidate(it, accountById) }
             .sortedWith(compareBy<TransactionEntity> { it.dateKey }.thenBy { it.id })
         if (candidates.isEmpty()) return emptyList()
 
-        // Track transfers we plan during this pass so multiple chronological deposits share running balances
-        val plannedCashOutflows = mutableMapOf<Long, MutableList<Pair<Int, Long>>>()
-
-        fun cashBalanceFor(cashAcc: AccountEntity, upToDateKey: Int?): Long {
-            var balance = cashAcc.initialBalanceCents
-            for (tx in balanceTransactions) {
-                if (upToDateKey != null && tx.dateKey > upToDateKey) continue
-                when (tx.type) {
-                    TransactionType.INCOME, TransactionType.REFUND -> {
-                        if (tx.accountId == cashAcc.id) balance += tx.amountCents
-                    }
-                    TransactionType.EXPENSE -> {
-                        if (tx.accountId == cashAcc.id) balance -= tx.amountCents
-                    }
-                    TransactionType.TRANSFER -> {
-                        val target = tx.transferAccountId
-                        if (target != null) {
-                            if (tx.accountId == cashAcc.id) balance -= tx.amountCents
-                            if (target == cashAcc.id) balance += tx.amountCents
-                        }
-                    }
-                }
-            }
-            plannedCashOutflows[cashAcc.id]?.forEach { (dateKey, cents) ->
-                if (upToDateKey == null || dateKey <= upToDateKey) {
-                    balance -= cents
-                }
-            }
-            return balance
+        // Transfers planned during this pass are added, so multiple chronological deposits share running balances
+        val movements = cashAccounts.associate {
+            it.id to AccountBalanceCalculations.movementsOf(it, transactions).toMutableList()
         }
+
+        fun cashBalanceFor(cashAcc: AccountEntity, upToDateKey: Int?): Long =
+            (cashAcc.balanceAnchorCents ?: cashAcc.initialBalanceCents) +
+                movements.getValue(cashAcc.id).filter { upToDateKey == null || it.dateKey <= upToDateKey }.sumOf { it.cents }
 
         val offsets = mutableListOf<DepositOffset>()
         for (deposit in candidates) {
@@ -340,6 +315,7 @@ object CashDepositMatcher {
 
             for (cashAcc in cashAccounts) {
                 if (remaining <= 0L) break
+                if (!AccountBalanceCalculations.leftAfterCounting(deposit, cashAcc)) continue
                 val balanceAtDeposit = cashBalanceFor(cashAcc, upToDateKey = deposit.dateKey)
                 val currentTotalBalance = cashBalanceFor(cashAcc, upToDateKey = null)
                 val available = min(balanceAtDeposit, currentTotalBalance).coerceAtLeast(0L)
@@ -347,7 +323,7 @@ object CashDepositMatcher {
 
                 val take = min(remaining, available)
                 remaining -= take
-                plannedCashOutflows.getOrPut(cashAcc.id) { mutableListOf() }.add(deposit.dateKey to take)
+                movements.getValue(cashAcc.id).add(AccountBalanceCalculations.AccountMovement(deposit.dateKey, -take))
                 transfers.add(
                     TransactionEntity(
                         merchantName = "Bargeldeinzahlung",
@@ -360,7 +336,8 @@ object CashDepositMatcher {
                         accountId = cashAcc.id,
                         categoryId = null,
                         transferAccountId = bankAcc.id,
-                        isTransferReviewed = true
+                        isTransferReviewed = true,
+                        createdAt = AccountBalanceCalculations.storedAtForPartOf(deposit, bankAcc)
                     )
                 )
             }

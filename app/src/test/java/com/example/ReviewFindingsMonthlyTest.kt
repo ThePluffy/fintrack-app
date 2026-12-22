@@ -1,0 +1,192 @@
+package com.example
+
+import com.example.data.model.BudgetEntity
+import com.example.data.model.CategoryEntity
+import com.example.data.model.ExpenseAllocationMode
+import com.example.data.model.FixedItemEntity
+import com.example.data.model.FixedItemType
+import com.example.data.model.IncomeAllocationScope
+import com.example.data.model.IouShareEntity
+import com.example.data.model.TransactionEntity
+import com.example.data.model.TransactionType
+import com.example.domain.AnnualPoolCalculations
+import com.example.domain.NextMonthForecast
+import com.example.domain.OverviewCalculations
+import com.example.domain.OverviewSummary
+import com.example.domain.TrendAndForecastCalculations
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Month totals that disagreed with each other: lent money on Fixposten bookings (month against year) and spread
+ * incomes and refunds in the forecast (forecast against the overview of that month).
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ReviewFindingsMonthlyTest {
+
+    private val housing = CategoryEntity(id = 1L, name = "Wohnen")
+    private val tech = CategoryEntity(id = 2L, name = "Technik")
+    private val job = CategoryEntity(id = 3L, name = "Nebenjob", isIncome = true)
+    private val categories = listOf(housing, tech, job)
+    private val rent = FixedItemEntity(id = 7L, title = "Miete", amountCents = 100_000L, categoryId = housing.id)
+
+    private fun tx(
+        id: Long, dateKey: Int, cents: Long, type: String = TransactionType.EXPENSE, categoryId: Long? = tech.id, fixedId: Long? = null
+    ) = TransactionEntity(
+        id = id, merchantName = "Buchung $id", amountCents = cents, type = type,
+        yearMonth = "%04d-%02d".format(dateKey / 10_000, dateKey / 100 % 100), dayOfMonth = dateKey % 100, dateKey = dateKey,
+        accountId = 1L, categoryId = categoryId, fixedItemId = fixedId
+    )
+
+    private fun TransactionEntity.spread(start: String, months: Int) =
+        copy(allocationMode = ExpenseAllocationMode.CUSTOM_RANGE, spreadStartYearMonth = start, spreadMonthsCount = months)
+
+    private fun lent(cents: Long, expenseId: Long = 10L, paidBy: Long? = null) = IouShareEntity(
+        id = 1L, expenseTransactionId = expenseId, personName = "Max", amountCents = cents,
+        isSettled = paidBy != null, settledByTransactionId = paidBy
+    )
+
+    private fun overview(
+        ym: String, items: List<FixedItemEntity>, txs: List<TransactionEntity>, shares: List<IouShareEntity> = emptyList(),
+        budgets: List<BudgetEntity> = emptyList()
+    ): OverviewSummary = OverviewCalculations.computeOverviewSummary(
+        selectedYearMonth = ym, financialMonthStartDay = 1, fixedItems = items, budgets = budgets, categories = categories,
+        transactions = txs, allocations = emptyList(), todayDateKey = 20261115, iouShares = shares
+    )
+
+    private fun forecast(
+        ym: String, items: List<FixedItemEntity>, txs: List<TransactionEntity>, shares: List<IouShareEntity> = emptyList(),
+        budgets: List<BudgetEntity> = emptyList()
+    ): NextMonthForecast =
+        TrendAndForecastCalculations.computeNextMonthForecast(ym, items, budgets, txs, categories, emptyList(), shares)
+
+    // --- Lent money on a Fixposten booking ---
+
+    private val rentPayment = tx(10L, 20261103, 100_000L, categoryId = housing.id, fixedId = rent.id)
+
+    @Test
+    fun `lent part of a fixed cost counts in no month total, like in the year`() {
+        val items = listOf(rent)
+        val txs = listOf(rentPayment)
+        val shares = listOf(lent(40_000L))
+
+        assertEquals(60_000L, TrendAndForecastCalculations.computeYearToDateSummary(2026, txs, shares).fixedCostsCents)
+        val november = overview("2026-11", items, txs, shares)
+        assertEquals(60_000L, november.fixedExpensesCents)
+        assertEquals(-60_000L, november.availableCents)
+        assertEquals(60_000L, TrendAndForecastCalculations.computeTrends("2026-11", items, txs, categories, iouShares = shares).last().expenseCents)
+        assertEquals(60_000L, forecast("2026-10", items, txs, shares).expectedFixedExpensesCents)
+        val pool = AnnualPoolCalculations.computeAnnualPoolBreakdown(
+            2026, items, txs, emptyList(), emptyList(), categories, currentYearMonth = "2026-11", iouShares = shares
+        )
+        assertEquals(-60_000L, pool.freeYearMoneyCents)
+    }
+
+    @Test
+    fun `fully lent fixed cost counts nothing and does not fall back to the plan`() {
+        val shares = listOf(lent(100_000L))
+        assertEquals(0L, overview("2026-11", listOf(rent), listOf(rentPayment), shares).fixedExpensesCents)
+        // Nor to the automatic booking of the same month, which the real one replaces
+        val auto = tx(11L, 20261101, 100_000L, categoryId = housing.id, fixedId = rent.id).copy(isAutoGeneratedFixed = true)
+        assertEquals(0L, overview("2026-11", listOf(rent), listOf(rentPayment, auto), shares).fixedExpensesCents)
+        // The next month has no booking yet: the plan counts
+        assertEquals(100_000L, overview("2026-12", listOf(rent), listOf(rentPayment), shares).fixedExpensesCents)
+    }
+
+    @Test
+    fun `lent part of a spread fixed cost counts in none of its months`() {
+        val insurance = rent.copy(id = 8L, title = "Versicherung", amountCents = 10_000L)
+        val payment = tx(10L, 20260901, 120_000L, categoryId = housing.id, fixedId = 8L).spread("2026-09", 12)
+        assertEquals(5_000L, overview("2026-11", listOf(insurance), listOf(payment), listOf(lent(60_000L))).fixedExpensesCents)
+        assertEquals(0L, overview("2026-11", listOf(insurance), listOf(payment), listOf(lent(120_000L))).fixedExpensesCents)
+        // Also when the Fixposten is no longer there
+        assertEquals(5_000L, overview("2026-11", emptyList(), listOf(payment), listOf(lent(60_000L))).fixedExpensesCents)
+    }
+
+    @Test
+    fun `repaid part of a fixed cost is neutral, also when the repayment is a fixed income`() {
+        val shares = listOf(lent(40_000L, paidBy = 12L))
+        val repayment = tx(12L, 20261105, 40_000L, TransactionType.INCOME, categoryId = null)
+        assertEquals(-60_000L, overview("2026-11", listOf(rent), listOf(rentPayment, repayment), shares).availableCents)
+
+        val flatmate = FixedItemEntity(id = 9L, title = "Mitbewohner", amountCents = 40_000L, type = FixedItemType.INCOME)
+        val txs = listOf(rentPayment, repayment.copy(fixedItemId = flatmate.id))
+        assertEquals(-60_000L, TrendAndForecastCalculations.computeYearToDateSummary(2026, txs, shares).netBalanceCents)
+        assertEquals(-60_000L, overview("2026-11", listOf(rent, flatmate), txs, shares).availableCents)
+        assertEquals(-60_000L, forecast("2026-10", listOf(rent, flatmate), txs, shares).expectedFreeCents)
+    }
+
+    // --- Spread incomes and refunds in the forecast ---
+
+    /** With nothing but spread bookings the forecast has to be exactly the overview of the next month. */
+    private fun assertForecastIsOverview(
+        txs: List<TransactionEntity>, shares: List<IouShareEntity> = emptyList(), budgets: List<BudgetEntity> = emptyList()
+    ): NextMonthForecast {
+        val next = forecast("2026-11", emptyList(), txs, shares, budgets)
+        val december = overview("2026-12", emptyList(), txs, shares, budgets)
+        assertEquals(december.totalMonthlyIncomeCents, next.expectedIncomeCents)
+        assertEquals(december.availableCents, next.expectedFreeCents)
+        return next
+    }
+
+    private val laptop = tx(20L, 20261005, 120_000L).spread("2026-10", 12)
+
+    @Test
+    fun `forecast contains the running share of a spread income`() {
+        val backPayment = tx(21L, 20261005, 60_000L, TransactionType.INCOME, job.id).spread("2026-10", 6)
+        val next = assertForecastIsOverview(listOf(backPayment))
+        assertEquals(10_000L, next.expectedIncomeCents)
+        assertEquals(10_000L, next.expectedFreeCents)
+        // After its last month it is over
+        assertEquals(0L, forecast("2027-03", emptyList(), listOf(backPayment)).expectedIncomeCents)
+    }
+
+    @Test
+    fun `forecast deducts the refund of a spread expense`() {
+        val refund = tx(22L, 20261020, 60_000L, TransactionType.REFUND).copy(linkedRefundTxId = laptop.id)
+        val next = assertForecastIsOverview(listOf(laptop, refund))
+        assertEquals(5_000L, next.expectedSpreadCents)
+        assertEquals(-5_000L, next.expectedFreeCents)
+    }
+
+    @Test
+    fun `forecast nets spread bookings of a category like the overview`() {
+        val sale = tx(23L, 20261005, 180_000L, TransactionType.INCOME).spread("2026-10", 12)
+        val next = assertForecastIsOverview(listOf(laptop, sale))
+        assertEquals(5_000L, next.expectedIncomeCents)
+        assertEquals(0L, next.expectedSpreadCents)
+        // The refund is larger than the own part of a shared purchase
+        val refund = tx(22L, 20261020, 120_000L, TransactionType.REFUND).copy(linkedRefundTxId = laptop.id)
+        assertEquals(5_000L, assertForecastIsOverview(listOf(laptop, refund), listOf(lent(60_000L, laptop.id))).expectedFreeCents)
+    }
+
+    @Test
+    fun `forecast keeps the budget reserved and only the refund lowers spread costs above it`() {
+        val budget = BudgetEntity(id = 1L, name = "Technik", categoryId = tech.id, limitCents = 7_000L)
+        val refund = tx(22L, 20261020, 12_000L, TransactionType.REFUND).copy(linkedRefundTxId = laptop.id)
+        assertEquals(9_000L, assertForecastIsOverview(listOf(laptop, refund), budgets = listOf(budget)).expectedBudgetsCents)
+        val halfBack = refund.copy(amountCents = 60_000L)
+        val next = forecast("2026-11", emptyList(), listOf(laptop, halfBack), budgets = listOf(budget))
+        assertEquals(7_000L, next.expectedBudgetsCents)
+        assertEquals(-7_000L, next.expectedFreeCents)
+    }
+
+    @Test
+    fun `forecast leaves out what is no income of the month`() {
+        val income = tx(21L, 20261005, 60_000L, TransactionType.INCOME, job.id).spread("2026-10", 6)
+        val next = assertForecastIsOverview(
+            listOf(
+                income.copy(id = 31L, incomeAllocationScope = IncomeAllocationScope.ANNUAL),
+                income.copy(id = 32L, savingsGoalId = 1L),
+                income.copy(id = 33L, isHidden = true)
+            )
+        )
+        assertEquals(0L, next.expectedIncomeCents)
+        // A single booking already dated in the next month is not part of the forecast, as before
+        assertEquals(0L, forecast("2026-11", emptyList(), listOf(tx(34L, 20261205, 5_000L, TransactionType.INCOME, job.id))).expectedIncomeCents)
+    }
+}

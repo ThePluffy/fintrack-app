@@ -91,7 +91,8 @@ class ImportCommitter(private val repository: FinanceRepository) {
 
     // --- Transfers between own accounts ---
 
-    suspend fun markCertainTransfers(): List<UndoStep> =
+    /** All steps together or none: a transfer marked on one account only would move the balances. */
+    suspend fun markCertainTransfers(): List<UndoStep> = repository.atomically {
         listOfNotNull(
             reconcilePrebookedLiveTransfers(),
             markCertainOwnTransfers(),
@@ -103,6 +104,7 @@ class ImportCommitter(private val repository: FinanceRepository) {
             hidePayPalReleases(),
             offsetCashDeposits()
         )
+    }
 
     /** PayPal top-ups and payouts delivered by the bank connection without text become one transfer (undoable). */
     private suspend fun markPayPalBankMovements(): UndoStep? {

@@ -178,7 +178,7 @@ data class NextMonthForecast(
     val expectedFixedExpensesCents: Long,
     val expectedBudgetsCents: Long,
     val expectedFreeCents: Long,
-    /** Known share of costs that were spread over several months without a Fixposten. */
+    /** Known share of costs that were spread over several months without a Fixposten, minus their refunds. */
     val expectedSpreadCents: Long = 0L
 )
 

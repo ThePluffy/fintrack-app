@@ -29,7 +29,8 @@ class BankSyncJobService : JobService() {
         AppErrorLogger.init(applicationContext)
         scope.launch {
             try {
-                val repository = FinanceRepository(AppDatabase.getInstance(applicationContext).dao())
+                val database = AppDatabase.getInstance(applicationContext)
+                val repository = FinanceRepository(database.dao(), database)
                 val committer = ImportCommitter(repository)
                 val summary = BankSyncManager(repository, committer, BankStore(applicationContext)).sync(SyncTrigger.BACKGROUND)
                 if (summary.importedCount > 0) {

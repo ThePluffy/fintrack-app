@@ -238,8 +238,8 @@ object DateUtils {
         return unquoted.substringBefore(" ").substringBefore("T").trim()
     }
 
-    /** "yyyy-MM-ddTHH:mm[:ss[.SSS]]" with "Z" or an offset, as local "yyyy-MM-dd"; null for anything else. */
-    internal fun isoInstantToLocalDate(value: String, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): String? {
+    /** "yyyy-MM-ddTHH:mm[:ss[.SSS]]" with "Z" or an offset, as "yyyy-MM-dd" in German time; null for anything else. */
+    internal fun isoInstantToLocalDate(value: String, zone: TimeZone = berlinTimeZone): String? {
         val m = Regex("""^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$""")
             .matchEntire(value.trim()) ?: return null
         val (y, mo, d, h, mi) = m.destructured

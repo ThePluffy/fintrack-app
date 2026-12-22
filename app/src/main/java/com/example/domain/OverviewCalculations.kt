@@ -155,7 +155,7 @@ object OverviewCalculations {
         val totalIncome = MonthlyTotalCalculations.computeMonthlyIncomeCents(
             selectedYearMonth, fixedItems, transactions, categories, budgets, iouShares
         )
-        val fixedExp = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents(selectedYearMonth, fixedItems, transactions)
+        val fixedExp = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents(selectedYearMonth, fixedItems, transactions, iouShares)
         val monthlyProgress = BudgetCalculations.computeBudgetProgressList(
             budgets = budgets.filter { it.period == BudgetPeriod.MONTHLY },
             categories = categories,

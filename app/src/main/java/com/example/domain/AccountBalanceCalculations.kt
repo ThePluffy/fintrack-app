@@ -176,6 +176,68 @@ object AccountBalanceCalculations {
         return (ledgerCents(after) - ledgerCents(before)).coerceIn(0L, limitCents)
     }
 
+    /** What one booking adds to or takes from the balance of an account. */
+    data class AccountMovement(val dateKey: Int, val cents: Long)
+
+    /**
+     * The movements that make up the balance of [account]: on top of its real balance only the later ones
+     * ([countsAfterAnchor]), else all of them on top of its starting balance.
+     */
+    fun movementsOf(
+        account: AccountEntity,
+        transactions: List<TransactionEntity>,
+        todayKey: Int = DateUtils.currentDateKey()
+    ): List<AccountMovement> = movementsOf(account.id, transactions, todayKey) { tx, isReceivingSide ->
+        account.balanceAnchorCents == null || countsOn(account, tx, isReceivingSide)
+    }
+
+    private fun countsOn(anchored: AccountEntity, tx: TransactionEntity, isReceivingSide: Boolean = false): Boolean =
+        countsAfterAnchor(
+            tx, anchored.balanceAnchorDateKey, anchored.balanceAnchorMillis, anchored.balanceAnchorSource, isReceivingSide
+        )
+
+    private fun movementsOf(
+        accountId: Long,
+        transactions: List<TransactionEntity>,
+        todayKey: Int,
+        counts: (tx: TransactionEntity, isReceivingSide: Boolean) -> Boolean
+    ): List<AccountMovement> {
+        val relevant = balanceRelevantTransactions(transactions, todayKey)
+        val receivingRows = OwnTransferMatcher.receivingRowsOf(relevant)
+        return relevant.mapNotNull { tx ->
+            val isReceivingSide = tx.type == TransactionType.TRANSFER && tx.transferAccountId == accountId && tx.accountId != accountId
+            val cents = when {
+                isReceivingSide -> tx.amountCents
+                tx.accountId != accountId -> return@mapNotNull null
+                tx.type == TransactionType.INCOME || tx.type == TransactionType.REFUND -> tx.amountCents
+                tx.type == TransactionType.EXPENSE -> -tx.amountCents
+                tx.type == TransactionType.TRANSFER && tx.transferAccountId != null -> -tx.amountCents
+                else -> return@mapNotNull null
+            }
+            val receivingRow = if (isReceivingSide) receivingRows[tx] else null
+            val isCounted = if (receivingRow != null) counts(receivingRow, false) else counts(tx, isReceivingSide)
+            if (isCounted) AccountMovement(tx.dateKey, cents) else null
+        }
+    }
+
+    /**
+     * [TransactionEntity.createdAt] for a booking that takes over a part of [booking] on [account] (its account): the
+     * part then counts on top of the real balance exactly when [booking] does, also as the receiving side of a transfer.
+     */
+    fun storedAtForPartOf(booking: TransactionEntity, account: AccountEntity?): Long = when {
+        account?.balanceAnchorCents == null -> booking.createdAt
+        countsOn(account, booking) -> maxOf(booking.createdAt, account.balanceAnchorMillis + 1)
+        else -> minOf(booking.createdAt, account.balanceAnchorMillis)
+    }
+
+    /**
+     * Whether a cash deposit [deposit] took its money out of the cash [account] after its real balance was counted.
+     * Cash paid in on an earlier day, or known to be paid in by then, was no longer among the counted cash.
+     */
+    fun leftAfterCounting(deposit: TransactionEntity, account: AccountEntity): Boolean =
+        account.balanceAnchorCents == null ||
+            (deposit.dateKey >= account.balanceAnchorDateKey && countsOn(account, deposit))
+
     fun bookingsSinceAnchor(
         accountId: Long,
         anchorDateKey: Int,
@@ -184,30 +246,10 @@ object AccountBalanceCalculations {
         transactions: List<TransactionEntity>,
         todayKey: Int = DateUtils.currentDateKey()
     ): BookingsSinceAnchor {
-        var count = 0
-        var sum = 0L
-        val relevant = balanceRelevantTransactions(transactions, todayKey)
-        val receivingRows = OwnTransferMatcher.receivingRowsOf(relevant)
-        for (tx in relevant) {
-            val cents = when {
-                tx.accountId == accountId && tx.type in setOf(TransactionType.INCOME, TransactionType.REFUND) -> tx.amountCents
-                tx.accountId == accountId && tx.type == TransactionType.EXPENSE -> -tx.amountCents
-                tx.accountId == accountId && tx.type == TransactionType.TRANSFER && tx.transferAccountId != null -> -tx.amountCents
-                tx.type == TransactionType.TRANSFER && tx.transferAccountId == accountId && tx.accountId != accountId -> tx.amountCents
-                else -> continue
-            }
-            val receivingRow = if (tx.accountId != accountId) receivingRows[tx] else null
-            val counts = if (receivingRow != null) {
-                countsAfterAnchor(receivingRow, anchorDateKey, anchorMillis, anchorSource)
-            } else {
-                countsAfterAnchor(tx, anchorDateKey, anchorMillis, anchorSource, isReceivingSide = tx.accountId != accountId)
-            }
-            if (counts) {
-                count++
-                sum += cents
-            }
+        val movements = movementsOf(accountId, transactions, todayKey) { tx, isReceivingSide ->
+            countsAfterAnchor(tx, anchorDateKey, anchorMillis, anchorSource, isReceivingSide)
         }
-        return BookingsSinceAnchor(count, sum)
+        return BookingsSinceAnchor(movements.size, movements.sumOf { it.cents })
     }
 
     /**

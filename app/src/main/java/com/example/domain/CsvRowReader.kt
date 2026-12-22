@@ -26,7 +26,7 @@ internal sealed interface CsvRow {
 internal class CsvRowReader(val columns: CsvColumns, val format: BankCsvFormat, dataRows: List<List<String>>) {
 
     // Decimal point or comma: decided once for the whole file ("1,500" is 1500 in an English export)
-    private val dotDecimal = CurrencyUtils.usesDecimalPoint(
+    val decimalPoint = CurrencyUtils.usesDecimalPoint(
         dataRows.take(200).flatMap { r -> listOf(columns.amount, columns.debit, columns.credit).mapNotNull { r.getOrNull(it) } }
     )
 
@@ -66,7 +66,7 @@ internal class CsvRowReader(val columns: CsvColumns, val format: BankCsvFormat, 
 
     /** Amount as written, from the amount column or else from the debit/credit columns. */
     fun amountCents(cols: List<String>): Long? =
-        CsvAmountParsing.extractSignedCents(cols, columns.amount, columns.debit, columns.credit, dotDecimal)
+        CsvAmountParsing.extractSignedCents(cols, columns.amount, columns.debit, columns.credit, decimalPoint)
 
     /** Applies an explicit Soll/Haben or direction column, if the file has one. */
     fun applySignColumn(cols: List<String>, cents: Long): Long {

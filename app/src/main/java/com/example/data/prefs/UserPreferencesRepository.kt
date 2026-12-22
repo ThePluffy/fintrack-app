@@ -352,25 +352,20 @@ class UserPreferencesRepository(
         }
     }
 
-    /**
-     * Atomically checks and records a notification fingerprint in a bounded FIFO ring buffer (max 150 entries)
-     * so Android notification updates / group re-posts are never booked twice.
-     */
-    suspend fun claimLiveCaptureNotificationKey(key: String): Boolean {
-        var claimed = false
+    /** Whether the notification was handled already: Android posts updates and groups of the same one again. */
+    suspend fun isLiveCaptureNotificationHandled(key: String): Boolean =
+        key in handledNotificationKeys(context.dataStore.data.first())
+
+    /** Remembers a handled notification in a bounded FIFO ring buffer (max 150 entries). */
+    suspend fun markLiveCaptureNotificationHandled(key: String) {
         context.dataStore.edit { prefs ->
-            val currentList = prefs[Keys.TR_RECENT_NOTIFICATION_KEYS]
-                .orEmpty()
-                .split('\n')
-                .filter { it.isNotBlank() }
-            if (key !in currentList) {
-                claimed = true
-                val updated = (currentList + key).takeLast(150)
-                prefs[Keys.TR_RECENT_NOTIFICATION_KEYS] = updated.joinToString("\n")
-            }
+            val handled = handledNotificationKeys(prefs)
+            if (key !in handled) prefs[Keys.TR_RECENT_NOTIFICATION_KEYS] = (handled + key).takeLast(150).joinToString("\n")
         }
-        return claimed
     }
+
+    private fun handledNotificationKeys(prefs: Preferences): List<String> =
+        prefs[Keys.TR_RECENT_NOTIFICATION_KEYS].orEmpty().split('\n').filter { it.isNotBlank() }
 
     /** Version of the merchant recognition that was already applied to the stored bookings. */
     suspend fun getLiveCaptureRepairVersion(): Int = context.dataStore.data.first()[Keys.LIVE_CAPTURE_REPAIR_VERSION] ?: 0
