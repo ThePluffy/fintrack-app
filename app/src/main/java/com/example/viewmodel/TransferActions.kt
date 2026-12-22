@@ -39,13 +39,25 @@ class TransferActions(private val core: ViewModelCore) {
      */
     suspend fun releaseTransferPartner(tx: TransactionEntity): TransactionEntity? {
         val transactions = repository.getAllTransactionsOnce()
-        OwnTransferMatcher.partnerOf(tx, transactions)?.takeIf { OwnTransferMatcher.isAddedSide(it) }?.let { added ->
-            repository.deleteTransactionById(added.id)
-            return added
+        val partner = OwnTransferMatcher.partnerLeftAlone(tx, transactions) ?: return null
+        if (OwnTransferMatcher.isAddedSide(partner)) {
+            repository.deleteTransactionById(partner.id)
+        } else {
+            OwnTransferMatcher.releasedPartner(tx, transactions)?.let { repository.upsertTransaction(it) }
         }
-        val released = OwnTransferMatcher.releasedPartner(tx, transactions) ?: return null
-        repository.upsertTransaction(released)
-        return transactions.firstOrNull { it.id == released.id }
+        return partner
+    }
+
+    /**
+     * Gives the hidden transfer [tx], which is about to come back, its released other side again. Returns the previous
+     * state of that booking for undo, null when the other side is still there or none fits for certain.
+     */
+    suspend fun reconnectTransferPartner(tx: TransactionEntity): TransactionEntity? {
+        val transactions = repository.getAllTransactionsOnce()
+        if (OwnTransferMatcher.partnerOf(tx.copy(isHidden = false), transactions) != null) return null
+        val reconnected = OwnTransferMatcher.reconnectedPartner(tx, transactions) ?: return null
+        repository.upsertTransaction(reconnected)
+        return transactions.first { it.id == reconnected.id }
     }
 
     /** Gives the other side of the transfer [tx] the new amount and returns its previous state for undo. */

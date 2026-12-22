@@ -14,6 +14,7 @@ import com.example.data.model.TransactionType
 import com.example.data.repository.ImportCommitter
 import com.example.data.model.isProratedFixedShare
 import com.example.data.model.isTransferCounterpart
+import com.example.domain.AccountBalanceCalculations
 import com.example.domain.BookingImpactCalculations
 import com.example.domain.CashDepositMatcher
 import com.example.domain.CsvFixedItemMatching
@@ -570,7 +571,11 @@ class TransactionSaveActions(
                 isCategoryManual = split.splitCategoryId != null
             )
         }
-        undo.createdSplitTxId = repository.upsertTransaction(part.copy(splitParentTxId = savedId))
+        // The part belongs to the money of the booking: splitting an old one must not move the balance
+        val account = repository.getAccountsOnce().firstOrNull { it.id == main.accountId }
+        undo.createdSplitTxId = repository.upsertTransaction(
+            part.copy(splitParentTxId = savedId, createdAt = AccountBalanceCalculations.storedAtForPartOf(main, account))
+        )
     }
 
     /** Costs linked to the income (only a variable income keeps them). Returns the changed expenses. */

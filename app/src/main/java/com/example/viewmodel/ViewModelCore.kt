@@ -7,6 +7,7 @@ import com.example.bank.BankSyncManager
 import com.example.bank.PayPalNotificationPurposes
 import com.example.bank.PsuHeaders
 import com.example.data.db.AppDatabase
+import com.example.data.model.TransactionEntity
 import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.repository.FinanceRepository
 import com.example.data.repository.ImportCommitter
@@ -82,6 +83,16 @@ class ViewModelCore(
 
     fun emitMessage(message: String) {
         snackbarEvents.tryEmit(SnackbarEvent(message, canUndo = false))
+    }
+
+    /**
+     * The booking [shown] on the screen as it is stored now: a sync or the duplicate check may have changed it
+     * meanwhile. Null, with a message, once it was deleted – it must not be brought back.
+     */
+    suspend fun storedBooking(shown: TransactionEntity): TransactionEntity? {
+        val stored = repository.getAllTransactionsOnce().firstOrNull { it.id == shown.id }
+        if (stored == null) emitMessage("Die Buchung wurde inzwischen gelöscht – nichts geändert.")
+        return stored
     }
 
     fun undoLastAction() {
