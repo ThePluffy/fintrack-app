@@ -98,8 +98,10 @@ fun CsvImportDialog(
     onDismiss: () -> Unit
 ) {
     val ext = LocalFinanceColors.current
-    var selectedAccountId by rememberSaveable { mutableStateOf(accounts.firstOrNull()?.id) }
-    val selectedAccount = accounts.firstOrNull { it.id == selectedAccountId } ?: accounts.firstOrNull()
+    // Bank statements never go to cash by default: only when it is picked on purpose
+    val defaultAccount = CashDepositMatcher.firstNonCashAccount(accounts)
+    var selectedAccountId by rememberSaveable { mutableStateOf(defaultAccount?.id) }
+    val selectedAccount = accounts.firstOrNull { it.id == selectedAccountId } ?: defaultAccount
     var rememberRules by remember { mutableStateOf(true) }
     var pickingItemForCategory by remember { mutableStateOf<ImportPreviewItem?>(null) }
     var inspectingItem by remember { mutableStateOf<ImportPreviewItem?>(null) }
@@ -158,7 +160,7 @@ fun CsvImportDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text("Zielkonto:", style = MaterialTheme.typography.labelLarge)
-                        if (accounts.isEmpty()) {
+                        if (defaultAccount == null) {
                             Text(
                                 "Lege zuerst im Tab „Prognose“ ein Konto an.",
                                 style = MaterialTheme.typography.bodySmall,

@@ -8,6 +8,7 @@ import com.example.data.model.InsuranceCheckEntity
 import com.example.data.model.InsuranceStatus
 import com.example.data.model.TariffAlertEntity
 import com.example.data.model.UserLifeProfileEntity
+import com.example.domain.CashDepositMatcher
 import com.example.domain.CsvFixedItemMatching
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
@@ -80,7 +81,7 @@ class ContractActions(
     fun adoptInsuranceAsFixedItem(insurance: InsuranceCheckEntity, amountCents: Long, interval: String, provider: String) {
         core.launchIo {
             val insCategory = repository.getCategoriesOnce().firstOrNull { it.name.contains("Versicherung", true) }
-            val defaultAcc = repository.getAccountsOnce().firstOrNull()
+            val defaultAcc = CashDepositMatcher.firstNonCashAccount(repository.getAccountsOnce())
             val fixed = FixedItemEntity(
                 title = insurance.insuranceType,
                 type = FixedItemType.EXPENSE,

@@ -48,6 +48,7 @@ import com.example.data.model.CategoryEntity
 import com.example.data.model.FixedItemEntity
 import com.example.data.model.FixedItemType
 import com.example.data.model.InsuranceCheckEntity
+import com.example.domain.CashDepositMatcher
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.IndividualTariff
@@ -113,7 +114,9 @@ fun FixedItemEditDialog(
         mutableStateOf((existing?.dayOfMonth ?: prefillFromContract?.dayOfMonth ?: 1).toString())
     }
     var categoryId by remember(initialCatId) { mutableStateOf(initialCatId) }
-    var accountId by remember(existing, accounts) { mutableStateOf(existing?.accountId ?: accounts.firstOrNull()?.id) }
+    var accountId by remember(existing, accounts) {
+        mutableStateOf(existing?.accountId ?: CashDepositMatcher.firstNonCashAccount(accounts)?.id)
+    }
     var isContract by remember(existing, prefillFromContract) {
         mutableStateOf(existing?.isContract ?: (prefillFromContract != null || initialType == FixedItemType.EXPENSE))
     }

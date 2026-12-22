@@ -462,6 +462,8 @@ internal fun ColumnScope.SplitBookingSection(
     splitTransferTargetId: Long?,
     splitCategoryId: Long?,
     splitMerchant: String,
+    /** Only cash there: a transferred part has no possible other account and can't be saved. */
+    secondAccountMissing: Boolean,
     isCashOption: (Long?) -> Boolean,
     onToggleSplitSection: () -> Unit,
     onCashWithdrawalPreset: () -> Unit,
@@ -562,7 +564,13 @@ internal fun ColumnScope.SplitBookingSection(
                     fieldTestTag = "tx_split_type_dropdown"
                 )
 
-                if (splitType == TransactionType.TRANSFER) {
+                if (secondAccountMissing) {
+                    Text(
+                        text = SECOND_ACCOUNT_MISSING_TEXT,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                } else if (splitType == TransactionType.TRANSFER) {
                     val splitAccountOptions = buildList {
                         accounts.filter { it.id != accountId }.forEach { add(it.id to it.name) }
                         if (existingCashAccount == null && accountId != CashDepositMatcher.AUTO_CREATE_CASH_ACCOUNT_ID) {

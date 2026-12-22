@@ -1,11 +1,13 @@
 package com.example.viewmodel
 
 import com.example.data.model.AccountEntity
+import com.example.data.model.AccountType
 import com.example.data.model.BalanceAnchorSource
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.prefs.UserSettings
 import com.example.domain.AccountBalanceCalculations
+import com.example.domain.CashDepositMatcher
 import com.example.domain.PayPalTransferMatcher
 import kotlinx.coroutines.flow.StateFlow
 
@@ -29,55 +31,102 @@ class AccountActions(
         targetCurrentBalanceCents: Long?,
         iconKey: String,
         colorHex: String,
-        anchorNewBalance: Boolean,
         fundingAccountId: Long?
     ) {
         core.launchIo {
-            val storedAccounts = repository.getAccountsOnce()
-            // Work with the stored account: a bank sync may have changed its balance while the dialog was open
-            val before = existing?.let { e -> storedAccounts.firstOrNull { it.id == e.id } ?: e }
-            val base = before ?: AccountEntity(
-                name = name.trim(),
-                initialBalanceCents = targetCurrentBalanceCents ?: 0L,
-                sortOrder = uiState.value.accounts.size
+            saveAccountNow(
+                existing, name, accountType, targetCurrentBalanceCents, iconKey, colorHex,
+                anchorNewBalance = false, fundingAccountId = fundingAccountId
             )
-            // A typed balance of an existing account becomes its real balance from now on: later bookings are added
-            // to it, older ones imported afterwards no longer shift it.
-            val anchored = if (targetCurrentBalanceCents != null && (existing != null || anchorNewBalance)) {
-                base.copy(
-                    balanceAnchorCents = targetCurrentBalanceCents,
-                    balanceAnchorDateKey = core.todayDateKey.value,
-                    balanceAnchorMillis = System.currentTimeMillis(),
-                    balanceAnchorSource = BalanceAnchorSource.MANUAL
-                )
-            } else {
-                base
-            }
-            val edited = anchored.copy(
-                name = name.trim(),
-                accountType = accountType,
-                iconKey = iconKey,
-                colorHex = colorHex,
-                fundingAccountId = fundingAccountId
-            )
-            val entity = edited.copy(
-                openFundingCents = when {
-                    fundingAccountId == null -> 0L
-                    before != null && targetCurrentBalanceCents != null -> AccountBalanceCalculations.openFundingAtNewBalance(
-                        edited, storedAccounts, repository.getAllTransactionsOnce(), core.todayDateKey.value
-                    )
-                    // Also when switching to another bank account: the open amount is still to be collected
-                    else -> edited.openFundingCents
-                }
-            )
-            val id = repository.upsertAccount(entity)
-            core.pushUndo(if (before == null) "Konto „${entity.name}“ erstellt" else "Konto „${entity.name}“ geändert") {
-                if (before == null) repository.deleteAccount(entity.copy(id = id))
-                else repository.upsertAccount(before)
-            }
-            // Debits of the newly linked account no longer need a decision
-            if (fundingAccountId != null && fundingAccountId != before?.fundingAccountId) transferActions.markCertainTransfers()
         }
+    }
+
+    /**
+     * Account of the setup wizard. The typed balance is its real balance of today: Fixposten placeholders due up to
+     * today, e.g. salary and rent on the 1st, are already part of it and don't shift it again.
+     *
+     * "Bargeld" fills in the untouched cash account every install starts with instead of adding a second one. A cash
+     * account already in use stays as it is: the wizard can be restarted, and an empty amount would set it to 0 €.
+     */
+    fun addOnboardingAccount(name: String, accountType: String, balanceCents: Long, iconKey: String, colorHex: String) {
+        core.launchIo {
+            val untouchedCash = if (accountType == AccountType.CASH) {
+                CashDepositMatcher.findUntouchedCashAccount(repository.getAccountsOnce(), repository.getAllTransactionsOnce())
+            } else {
+                null
+            }
+            saveAccountNow(
+                untouchedCash, name, accountType, balanceCents, iconKey, colorHex, anchorNewBalance = true, fundingAccountId = null
+            )
+        }
+    }
+
+    /**
+     * One-time startup step for installs from before every install started with "Bargeld". Runs only once, so that a
+     * cash account deleted later stays deleted.
+     */
+    suspend fun addDefaultCashAccountOnce() {
+        if (preferences.isDefaultCashAccountChecked()) return
+        if (CashDepositMatcher.findCashAccount(repository.getAccountsOnce()) == null) {
+            repository.upsertAccount(CashDepositMatcher.newDefaultCashAccount())
+        }
+        preferences.setDefaultCashAccountChecked()
+    }
+
+    private suspend fun saveAccountNow(
+        existing: AccountEntity?,
+        name: String,
+        accountType: String,
+        targetCurrentBalanceCents: Long?,
+        iconKey: String,
+        colorHex: String,
+        anchorNewBalance: Boolean,
+        fundingAccountId: Long?
+    ) {
+        val storedAccounts = repository.getAccountsOnce()
+        // Work with the stored account: a bank sync may have changed its balance while the dialog was open
+        val before = existing?.let { e -> storedAccounts.firstOrNull { it.id == e.id } ?: e }
+        val base = before ?: AccountEntity(
+            name = name.trim(),
+            initialBalanceCents = targetCurrentBalanceCents ?: 0L,
+            sortOrder = uiState.value.accounts.size
+        )
+        // A typed balance of an existing account becomes its real balance from now on: later bookings are added
+        // to it, older ones imported afterwards no longer shift it.
+        val anchored = if (targetCurrentBalanceCents != null && (existing != null || anchorNewBalance)) {
+            base.copy(
+                balanceAnchorCents = targetCurrentBalanceCents,
+                balanceAnchorDateKey = core.todayDateKey.value,
+                balanceAnchorMillis = System.currentTimeMillis(),
+                balanceAnchorSource = BalanceAnchorSource.MANUAL
+            )
+        } else {
+            base
+        }
+        val edited = anchored.copy(
+            name = name.trim(),
+            accountType = accountType,
+            iconKey = iconKey,
+            colorHex = colorHex,
+            fundingAccountId = fundingAccountId
+        )
+        val entity = edited.copy(
+            openFundingCents = when {
+                fundingAccountId == null -> 0L
+                before != null && targetCurrentBalanceCents != null -> AccountBalanceCalculations.openFundingAtNewBalance(
+                    edited, storedAccounts, repository.getAllTransactionsOnce(), core.todayDateKey.value
+                )
+                // Also when switching to another bank account: the open amount is still to be collected
+                else -> edited.openFundingCents
+            }
+        )
+        val id = repository.upsertAccount(entity)
+        core.pushUndo(if (before == null) "Konto „${entity.name}“ erstellt" else "Konto „${entity.name}“ geändert") {
+            if (before == null) repository.deleteAccount(entity.copy(id = id))
+            else repository.upsertAccount(before)
+        }
+        // Debits of the newly linked account no longer need a decision
+        if (fundingAccountId != null && fundingAccountId != before?.fundingAccountId) transferActions.markCertainTransfers()
     }
 
     /**

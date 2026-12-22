@@ -524,6 +524,9 @@ internal fun TransactionCategorySection(
     }
 }
 
+/** Shown instead of saving a transfer while there is only one (cash) account. */
+internal const val SECOND_ACCOUNT_MISSING_TEXT = "Lege zuerst im Tab „Prognose“ ein weiteres Konto an."
+
 /** Account selection: source and target account for a transfer, otherwise the booking account (+ cash deposit option). */
 @Composable
 internal fun TransactionAccountSection(
@@ -537,6 +540,8 @@ internal fun TransactionAccountSection(
     isManualCashDeposit: Boolean,
     /** No account chosen yet and saving was tried: the choice is marked red. */
     accountMissing: Boolean,
+    /** Only cash there: this transfer has no possible target and can't be saved. */
+    secondAccountMissing: Boolean,
     isCashOption: (Long?) -> Boolean,
     onSourceAccountSelect: (Long) -> Unit,
     onTargetAccountSelect: (Long) -> Unit,
@@ -574,7 +579,7 @@ internal fun TransactionAccountSection(
             useChips = useChips,
             optionTagPrefix = "tx_target_account_",
             dropdownTag = "tx_target_account_dropdown",
-            errorText = null,
+            errorText = if (secondAccountMissing) SECOND_ACCOUNT_MISSING_TEXT else null,
             onSelect = onTargetAccountSelect
         )
         if (existing?.isTransferCounterpart == true && transferAccountId == null) {

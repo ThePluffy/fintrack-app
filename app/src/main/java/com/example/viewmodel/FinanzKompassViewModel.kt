@@ -397,8 +397,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             viewModelScope.launch(Dispatchers.IO) {
                 // Each step on its own: one failing repair must not keep the others (or the bank sync) from running
                 startupStep("Gemini-Key") { preferences.prepareGeminiApiKey() }
-                startupStep("Grunddaten") { repository.initializeDefaults() }
-                startupStep("Einrichtung") { settingsActions.markOnboardingDoneForExistingData() }
+                prepareStoredDefaults()
                 startupStep("Fixposten") { repository.ensureAutoFixedTransactionsForMonth(DateUtils.currentYearMonth()) }
                 startupStep("Händlernamen") { refreshStoredMerchantNames() }
                 startupStep("Live-Duplikate") { mergeStoredLiveCaptureDuplicates() }
@@ -521,6 +520,13 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         if (nextIdx != currentIdx) {
             selectYearMonth(months[nextIdx])
         }
+    }
+
+    /** First startup steps, in this order: the setup check must already see the default cash account. Also for tests. */
+    internal suspend fun prepareStoredDefaults() {
+        startupStep("Grunddaten") { repository.initializeDefaults() }
+        startupStep("Bargeld-Konto") { accountActions.addDefaultCashAccountOnce() }
+        startupStep("Einrichtung") { settingsActions.markOnboardingDoneForExistingData() }
     }
 
     private suspend fun startupStep(name: String, step: suspend () -> Unit) {
@@ -784,17 +790,17 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         targetCurrentBalanceCents: Long?,
         iconKey: String,
         colorHex: String,
-        /**
-         * The typed balance of a new account is its real balance of today (setup wizard): Fixposten placeholders due
-         * up to today, e.g. salary and rent on the 1st, are already part of it and don't shift it again.
-         */
-        anchorNewBalance: Boolean = false,
         /** PayPal account: the bank account it collects from, null for no link. */
         fundingAccountId: Long? = existing?.fundingAccountId
     ) =
         accountActions.saveAccount(
-            existing, name, accountType, targetCurrentBalanceCents, iconKey, colorHex, anchorNewBalance, fundingAccountId
+            existing, name, accountType, targetCurrentBalanceCents, iconKey, colorHex, fundingAccountId
         )
+
+    /** Account added in the setup wizard, see [AccountActions.addOnboardingAccount]. */
+    fun addOnboardingAccount(name: String, accountType: String, balanceCents: Long, iconKey: String, colorHex: String) =
+        accountActions.addOnboardingAccount(name, accountType, balanceCents, iconKey, colorHex)
+
     fun deleteAccount(account: AccountEntity, moveBookingsToAccountId: Long? = null) =
         accountActions.deleteAccount(account, moveBookingsToAccountId)
 

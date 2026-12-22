@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import com.example.domain.BackupSerializer
+import com.example.domain.CashDepositMatcher
 import com.example.domain.FullBackupPayload
 import com.example.system.AppErrorLogger
 import com.example.system.BudgetAlerts
@@ -33,10 +34,10 @@ class SettingsActions(
 
     fun setOnboardingDone(done: Boolean) = core.scope.launch { preferences.setOnboardingDone(done) }
 
-    /** Installs that already hold accounts or bookings never see the setup wizard. */
+    /** Installs that already hold own accounts or bookings never see the setup wizard. */
     suspend fun markOnboardingDoneForExistingData() {
         if (preferences.getSettingsOnce().onboardingDone) return
-        if (repository.getAccountsOnce().isNotEmpty() || repository.getAllTransactionsOnce().isNotEmpty()) {
+        if (CashDepositMatcher.hasOwnData(repository.getAccountsOnce(), repository.getAllTransactionsOnce())) {
             preferences.setOnboardingDone(true)
         }
     }

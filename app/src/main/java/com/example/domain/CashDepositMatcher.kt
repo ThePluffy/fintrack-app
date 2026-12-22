@@ -5,6 +5,7 @@ import com.example.data.model.AccountType
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
 import com.example.data.model.isProratedFixedShare
+import com.example.data.model.isTransferCounterpart
 import kotlin.math.min
 
 /**
@@ -57,7 +58,55 @@ object CashDepositMatcher {
             )
             .firstOrNull()
 
-    fun newDefaultCashAccount(sortOrder: Int = 3): AccountEntity = AccountEntity(
+    /** Sort order of the cash account every install starts with: below the bank accounts added later. */
+    private const val DEFAULT_CASH_SORT_ORDER = 1_000
+
+    /** The account to use when none is chosen: the first one that isn't cash, null while there is only cash. */
+    fun firstNonCashAccount(accounts: List<AccountEntity>): AccountEntity? = accounts.firstOrNull { !isCashAccount(it) }
+
+    /**
+     * The cash account every install starts with, never used so far: no bookings ([transactions] must include the
+     * hidden ones), no starting balance and no balance typed in the setup wizard (that is only stored as anchor).
+     */
+    fun isUntouchedCashAccount(account: AccountEntity, transactions: List<TransactionEntity>): Boolean =
+        isCashAccount(account) &&
+            account.initialBalanceCents == 0L &&
+            account.balanceAnchorCents == null &&
+            transactions.none { it.accountId == account.id || it.transferAccountId == account.id }
+
+    fun findUntouchedCashAccount(accounts: List<AccountEntity>, transactions: List<TransactionEntity>): AccountEntity? =
+        findCashAccount(accounts.filter { isUntouchedCashAccount(it, transactions) })
+
+    /** Whether the user already entered something: a booking or an account besides the untouched cash account. */
+    fun hasOwnData(accounts: List<AccountEntity>, transactions: List<TransactionEntity>): Boolean =
+        transactions.isNotEmpty() || accounts.any { !isUntouchedCashAccount(it, transactions) }
+
+    /**
+     * True when the only account is cash: a transfer has no second account then. With a bank account as the only one
+     * there is always a second one, because "Bargeld" is created on demand ([AUTO_CREATE_CASH_ACCOUNT_ID]).
+     */
+    fun hasOnlyOneCashAccount(accounts: List<AccountEntity>): Boolean =
+        accounts.size == 1 && isCashAccount(accounts.single())
+
+    /**
+     * True when a booking of [type] is a transfer that can't be saved because there is no second account: it would
+     * silently become an expense. The unchanged receiving side of a transfer never has a target and stays allowed.
+     */
+    fun isTransferWithoutSecondAccount(
+        type: String,
+        existing: TransactionEntity?,
+        accountId: Long?,
+        transferAccountId: Long?,
+        accounts: List<AccountEntity>
+    ): Boolean {
+        if (type != TransactionType.TRANSFER) return false
+        val isUnchangedCounterpart = existing?.isTransferCounterpart == true &&
+            existing.accountId == accountId &&
+            transferAccountId == null
+        return !isUnchangedCounterpart && hasOnlyOneCashAccount(accounts)
+    }
+
+    fun newDefaultCashAccount(sortOrder: Int = DEFAULT_CASH_SORT_ORDER): AccountEntity = AccountEntity(
         name = "Bargeld",
         accountType = AccountType.CASH,
         initialBalanceCents = 0L,

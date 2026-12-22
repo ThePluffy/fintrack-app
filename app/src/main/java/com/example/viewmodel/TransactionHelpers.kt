@@ -44,7 +44,7 @@ class TransactionHelpers(private val core: ViewModelCore) {
      */
     suspend fun syncAutoPlaceholders(fixed: FixedItemEntity, exceptTxId: Long? = null): List<TransactionEntity> {
         val currentYm = DateUtils.currentYearMonth()
-        val defaultAccountId = repository.getAccountsOnce().firstOrNull()?.id
+        val defaultAccountId = CashDepositMatcher.firstNonCashAccount(repository.getAccountsOnce())?.id
         val previous = mutableListOf<TransactionEntity>()
         repository.getAllTransactionsOnce()
             .filter {

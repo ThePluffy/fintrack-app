@@ -43,6 +43,7 @@ import com.example.data.model.AccountEntity
 import com.example.viewmodel.BalanceTakeoverState
 import com.example.data.model.BalanceAnchorSource
 import com.example.data.model.AccountType
+import com.example.domain.CashDepositMatcher
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.PayPalTransferMatcher
@@ -264,7 +265,8 @@ private fun DeleteAccountWithBookingsDialog(
     onConfirm: (targetAccountId: Long) -> Unit
 ) {
     val ext = LocalFinanceColors.current
-    var targetId by remember { mutableStateOf(otherAccounts.firstOrNull()?.id) }
+    // Cash is never preselected: all bookings of a bank account would move there with one tap
+    var targetId by remember { mutableStateOf(CashDepositMatcher.firstNonCashAccount(otherAccounts)?.id) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Konto „${account.name}“ löschen") },

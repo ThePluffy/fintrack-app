@@ -44,10 +44,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.ChoiceDropdown
 import com.example.ui.components.DropdownOption
+import com.example.data.model.AccountEntity
 import com.example.data.model.AccountType
 import com.example.data.model.CategoryEntity
 import com.example.data.model.FixedItemType
+import com.example.data.model.TransactionEntity
 import com.example.domain.AccountBalanceSummary
+import com.example.domain.CashDepositMatcher
 import com.example.domain.CurrencyUtils
 import com.example.ui.components.FinanceCard
 
@@ -60,11 +63,19 @@ fun defaultAccountStyle(accountType: String): Pair<String, String> = when (accou
 }
 
 /**
- * Whether the setup wizard should open: a new install without accounts and bookings whose wizard was
- * neither finished nor skipped. Installs with data are marked done silently by the ViewModel.
+ * Whether the setup wizard should open: a new install without own accounts and bookings (the untouched cash account
+ * every install starts with doesn't count) whose wizard was neither finished nor skipped. Installs with data are marked
+ * done silently by the ViewModel. [transactions] must include the hidden ones.
  */
-fun shouldStartOnboarding(onboardingDone: Boolean, accountCount: Int, transactionCount: Int): Boolean =
-    !onboardingDone && accountCount == 0 && transactionCount == 0
+fun shouldStartOnboarding(
+    onboardingDone: Boolean,
+    accounts: List<AccountEntity>,
+    transactions: List<TransactionEntity>
+): Boolean = !onboardingDone && !CashDepositMatcher.hasOwnData(accounts, transactions)
+
+/** The wizard still asks for the first account: nothing but cash is there yet. */
+private fun isFirstAccountMissing(accounts: List<AccountBalanceSummary>): Boolean =
+    CashDepositMatcher.firstNonCashAccount(accounts.map { it.account }) == null
 
 private const val STEP_WELCOME = 0
 private const val STEP_ACCOUNTS = 1
@@ -201,7 +212,7 @@ fun OnboardingScreen(
                     Text(
                         when (step) {
                             STEP_WELCOME -> "Einrichtung starten"
-                            STEP_ACCOUNTS -> if (accounts.isEmpty()) "Später anlegen" else "Weiter"
+                            STEP_ACCOUNTS -> if (isFirstAccountMissing(accounts)) "Später anlegen" else "Weiter"
                             STEP_FIXED, STEP_AI -> "Weiter"
                             else -> "Los geht's"
                         }
@@ -266,7 +277,7 @@ private fun AccountsStep(
     }
 
     FinanceCard {
-        Text(if (accounts.isEmpty()) "Erstes Konto" else "Weiteres Konto", style = MaterialTheme.typography.titleSmall)
+        Text(if (isFirstAccountMissing(accounts)) "Erstes Konto" else "Weiteres Konto", style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(8.dp))
         ChoiceDropdown(
             label = "Kontoart",
@@ -523,7 +534,7 @@ private fun DoneStep(aiEnabled: Boolean, onFinish: (openSettings: SettingsSubRou
         TextButton(onClick = { onFinish(SettingsSubRoute.BANK_CONNECTION) }) { Text("Bankverbindung einrichten") }
     }
     Text(
-        "Erneut starten: Einstellungen → Hilfe, Anleitung & Datenschutz",
+        "Erneut starten: Einstellungen → Hilfe & Datenschutz",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
