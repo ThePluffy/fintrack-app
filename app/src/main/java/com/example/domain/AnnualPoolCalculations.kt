@@ -54,7 +54,7 @@ object AnnualPoolCalculations {
             val income = MonthlyTotalCalculations.computeMonthlyIncomeCents(
                 ym, fixedItems, transactions, categories, budgets, iouShares
             )
-            val fixedExp = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents(ym, fixedItems, transactions)
+            val fixedExp = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents(ym, fixedItems, transactions, iouShares)
             val monthlyNets = MonthlyTotalCalculations.computeMonthlyVariableCategoryNets(
                 ym, visibleTransactions, categories, budgets, iouShares
             )

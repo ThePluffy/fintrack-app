@@ -4,7 +4,6 @@ import com.example.data.model.BudgetAllocationEntity
 import com.example.data.model.BudgetEntity
 import com.example.data.model.BudgetPeriod
 import com.example.data.model.CategoryEntity
-import com.example.data.model.ExpenseAllocationMode
 import com.example.data.model.FixedItemEntity
 import com.example.data.model.IouShareEntity
 import com.example.data.model.TransactionEntity
@@ -30,7 +29,7 @@ object TrendAndForecastCalculations {
         return (-5..0).map { offset ->
             val ym = DateUtils.addMonths(selectedYearMonth, offset)
             val income = MonthlyTotalCalculations.computeMonthlyIncomeCents(ym, fixedItems, transactions, categories, budgets, iouShares)
-            val fixedExp = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents(ym, fixedItems, transactions)
+            val fixedExp = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents(ym, fixedItems, transactions, iouShares)
             val monthlyNets = MonthlyTotalCalculations.computeMonthlyVariableCategoryNets(ym, transactions, categories, budgets, iouShares)
             val varNetExp = monthlyNets.values.sumOf { it.netExpenseCents }
             val excessRefunds = monthlyNets.values.sumOf { it.excessRefundCents }
@@ -46,6 +45,7 @@ object TrendAndForecastCalculations {
     /**
      * Forecast for the month after [selectedYearMonth]. Payments already known for that month replace the plan, exactly
      * like the Overview will count them: an inspection that cost 600 instead of 240 EUR stays at 50 EUR per month.
+     * The same goes for incomes spread over several months and for refunds of spread expenses.
      */
     fun computeNextMonthForecast(
         selectedYearMonth: String,
@@ -57,18 +57,14 @@ object TrendAndForecastCalculations {
         iouShares: List<IouShareEntity> = emptyList()
     ): NextMonthForecast {
         val nextYm = DateUtils.addMonths(selectedYearMonth, 1)
-        val (frontedByExp, _) = IouAndLinkedCostCalculations.buildExclusionMaps(iouShares, transactions)
-        val expectedIncome = MonthlyTotalCalculations.computeMonthlyFixedIncomeCents(nextYm, fixedItems, transactions)
-        val expectedFixed = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents(nextYm, fixedItems, transactions)
+        val fixedIncome = MonthlyTotalCalculations.computeMonthlyFixedIncomeCents(nextYm, fixedItems, transactions, iouShares)
+        val expectedFixed = MonthlyTotalCalculations.computeMonthlyFixedExpensesCents(nextYm, fixedItems, transactions, iouShares)
 
-        val annualCatIds = MonthlyTotalCalculations.annualScopedCategoryIds(categories, budgets)
-        val spreadByCategory = transactions
-            .filter {
-                !it.isHidden && it.fixedItemId == null &&
-                    it.allocationMode != ExpenseAllocationMode.SINGLE_MONTH && it.categoryId !in annualCatIds
-            }
-            .groupBy { it.categoryId }
-            .mapValues { (_, txs) -> txs.sumOf { BookingImpactCalculations.expenseImpactForMonth(it, nextYm, frontedByExp[it.id] ?: 0L) } }
+        // Shares of spread bookings are already known, netted per category like the Overview will do it
+        val spreadNets = MonthlyTotalCalculations.computeMonthlyVariableCategoryNets(
+            nextYm, transactions, categories, budgets, iouShares, spreadOnly = true
+        )
+        val expectedIncome = fixedIncome + spreadNets.values.sumOf { it.netIncomeCents }
         val monthlyBudgets = budgets.filter { it.period == BudgetPeriod.MONTHLY }
         val budgetedCategoryIds = monthlyBudgets.map { it.categoryId }.toSet()
         // Budgets cover variable spending only (Fixposten are already counted in expectedFixed)
@@ -76,17 +72,20 @@ object TrendAndForecastCalculations {
             val extraAllocated = allocations
                 .filter { BudgetCalculations.allocationAppliesTo(it, budget, nextYm) }
                 .sumOf { it.amountCents }
-            max(budget.limitCents + extraAllocated, spreadByCategory[budget.categoryId] ?: 0L)
+            max(budget.limitCents + extraAllocated, spreadNets[budget.categoryId]?.netExpenseCents ?: 0L)
         }
         // Spread costs in a budgeted category are part of that budget
-        val expectedSpread = spreadByCategory.filterKeys { it == null || it !in budgetedCategoryIds }.values.sum()
+        val (budgetedNets, unbudgetedNets) = spreadNets.values.partition { it.categoryId in budgetedCategoryIds }
+        val expectedSpread = MonthlyTotalCalculations.signedNetExpenseCents(unbudgetedNets)
+        val expectedFree = expectedIncome - expectedFixed - expectedBudgets - expectedSpread +
+            budgetedNets.sumOf { it.excessRefundCents }
         return NextMonthForecast(
             nextYearMonth = nextYm,
             expectedIncomeCents = expectedIncome,
             expectedFixedExpensesCents = expectedFixed,
             expectedBudgetsCents = expectedBudgets,
-            expectedFreeCents = expectedIncome - expectedFixed - expectedBudgets - expectedSpread,
-            expectedSpreadCents = expectedSpread
+            expectedFreeCents = expectedFree,
+            expectedSpreadCents = expectedSpread.coerceAtLeast(0L)
         )
     }
 
