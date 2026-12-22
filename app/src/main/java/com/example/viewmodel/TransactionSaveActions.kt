@@ -112,6 +112,11 @@ class TransactionSaveActions(
     }
 
     suspend fun saveTransactionNow(request: TransactionSaveRequest) {
+        // The dialog refuses this already; without the check the transfer would silently be stored as an expense
+        if (lacksSecondAccount(request)) {
+            core.emitMessage("Umbuchung nicht gespeichert: Es gibt kein zweites Konto.")
+            return
+        }
         // An edit saved without any change writes nothing and announces nothing: the dialog just closes
         if (changesNothing(request)) return
         // All writes of one save (booking, split part, rule, fixed item, placeholders) land together or not at all.
@@ -149,6 +154,14 @@ class TransactionSaveActions(
         }
         outcome.undoSteps.forEach { core.pushUndo(it.label, it.revert) }
         outcome.affectedMonths.forEach { ym -> core.checkAndNotifyBudgets(ym) }
+    }
+
+    /** True when [r] or its split part is a transfer although the only account is cash. */
+    private suspend fun lacksSecondAccount(r: TransactionSaveRequest): Boolean {
+        val accounts = repository.getAccountsOnce()
+        val splitType = r.splitSpec?.takeIf { it.splitAmountCents in 1L until r.amountCents }?.splitType
+        return CashDepositMatcher.isTransferWithoutSecondAccount(r.type, r.existing, r.accountId, r.transferAccountId, accounts) ||
+            (splitType != null && CashDepositMatcher.isTransferWithoutSecondAccount(splitType, null, r.accountId, null, accounts))
     }
 
     /**

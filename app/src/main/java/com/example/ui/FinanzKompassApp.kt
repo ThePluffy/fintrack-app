@@ -369,8 +369,8 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
     LaunchedEffect(state.isInitialized, state.settings.onboardingDone) {
         if (state.isInitialized && shouldStartOnboarding(
                 onboardingDone = state.settings.onboardingDone,
-                accountCount = state.accounts.size,
-                transactionCount = state.allTransactions.size + state.hiddenTransactions.size
+                accounts = state.accounts.map { it.account },
+                transactions = state.allTransactions + state.hiddenTransactions
             )
         ) {
             onboardingActive = true

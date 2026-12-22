@@ -163,7 +163,7 @@ class AuditSuggestionsTest {
 
     @Test
     fun `account from the wizard gets todays balance as anchor`() = withVm { vm, repo, _ ->
-        vm.saveAccount(null, "Giro", "CHECKING", 123_45L, "account_balance", "#F59E0B", anchorNewBalance = true)
+        vm.addOnboardingAccount("Giro", "CHECKING", 123_45L, "account_balance", "#F59E0B")
         waitUntil("account stored") { repo.getAccountsOnce().isNotEmpty() }
         val acc = repo.getAccountsOnce().single()
         assertEquals(123_45L, acc.balanceAnchorCents)

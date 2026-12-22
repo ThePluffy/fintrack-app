@@ -22,6 +22,7 @@ import com.example.data.model.TransactionType
 import com.example.data.model.UserLifeProfileEntity
 import com.example.data.model.autoFixedPurpose
 import com.example.domain.BookingImpactCalculations
+import com.example.domain.CashDepositMatcher
 import com.example.domain.DateUtils
 import com.example.domain.FixedItemCalculations
 import androidx.room.withTransaction
@@ -188,13 +189,16 @@ class FinanceRepository(private val dao: FinanzKompassDao, private val database:
         if (fixedList.isEmpty()) return 0
 
         val accounts = dao.getAccountsOnce()
-        val defaultAccountId = accounts.firstOrNull()?.id ?: return 0
+        if (accounts.isEmpty()) return 0
+        // Salary and rent never land on cash by default: without a bank account only Fixposten with an own account are booked
+        val defaultAccountId = CashDepositMatcher.firstNonCashAccount(accounts)?.id
         val existingHashes = dao.getAllExternalHashes().toSet()
         val existingTx = dao.getAllTransactionsOnce()
 
         val toInsert = mutableListOf<TransactionEntity>()
 
         for (fixed in fixedList) {
+            val accountId = fixed.accountId ?: defaultAccountId ?: continue
             val hash = "auto_fixed_${fixed.id}_$yearMonth"
             if (existingHashes.contains(hash)) continue
 
@@ -232,7 +236,7 @@ class FinanceRepository(private val dao: FinanzKompassDao, private val database:
                     yearMonth = yearMonth,
                     dayOfMonth = safeDay,
                     dateKey = DateUtils.makeDateKey(yearMonth, safeDay),
-                    accountId = fixed.accountId ?: defaultAccountId,
+                    accountId = accountId,
                     categoryId = fixed.categoryId,
                     fixedItemId = fixed.id,
                     allocationMode = ExpenseAllocationMode.SINGLE_MONTH,

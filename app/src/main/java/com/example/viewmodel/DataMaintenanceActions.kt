@@ -242,6 +242,8 @@ class DataMaintenanceActions(
                     // Data first, access data last: an abort never leaves bank access without the app's data reset
                     repository.clearAllAndReseed()
                     preferences.clearAll()
+                    // The reset has just created "Bargeld" anew: deleted afterwards, it must not come back
+                    preferences.setDefaultCashAccountChecked()
                     bankStore.clear()
                     bankStatus.resetImports(keepAssignments = false)
                     AppErrorLogger.clearAll()

@@ -25,6 +25,7 @@ import com.example.data.model.SavingsGoalEntity
 import com.example.data.model.TariffAlertEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.UserLifeProfileEntity
+import com.example.domain.CashDepositMatcher
 import com.example.domain.DateUtils
 
 @Database(
@@ -354,10 +355,14 @@ abstract class AppDatabase : RoomDatabase() {
 
         suspend fun seedDefaultsIfEmpty(dao: FinanzKompassDao) {
             // Runs on every app start: single defaults must not come back after the user deleted or renamed them
-            // No accounts, budgets or goals are created: every user sets up their own accounts
-            // (setup wizard on first start). Only neutral templates follow.
+            // No bank accounts, budgets or goals are created: every user sets up their own (setup wizard on first
+            // start). Only "Bargeld" and neutral templates follow.
             val existingCategories = dao.getCategoriesOnce()
             if (existingCategories.isEmpty()) {
+                // Only in an empty database: a deleted cash account must not come back, a restored backup gets none
+                if (dao.getAccountsOnce().isEmpty() && dao.getAllTransactionsOnce().isEmpty()) {
+                    dao.upsertAccount(CashDepositMatcher.newDefaultCashAccount())
+                }
                 val defaultCategories = listOf(
                     CategoryEntity(name = "Lebensmittel", iconKey = "shopping_cart", colorHex = "#10B981", isIncome = false, isDefault = true, sortOrder = 0),
                     CategoryEntity(name = "Wohnen", iconKey = "home", colorHex = "#857AF5", isIncome = false, isDefault = true, sortOrder = 1),

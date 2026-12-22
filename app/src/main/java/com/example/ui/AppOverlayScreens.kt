@@ -34,6 +34,7 @@ import com.example.R
 import com.example.ai.AiBudgetSuggestion
 import com.example.data.model.BillingInterval
 import com.example.bank.SyncTrigger
+import com.example.domain.CashDepositMatcher
 import com.example.domain.DateUtils
 import com.example.ui.screens.OnboardingAiChoices
 import com.example.ui.screens.OnboardingScreen
@@ -111,8 +112,7 @@ internal fun AppOnboarding(
         categories = state.categories,
         onAddAccount = { name, accountType, balanceCents ->
             val (iconKey, colorHex) = defaultAccountStyle(accountType)
-            // The typed balance is today's real balance: auto-bookings of Fixposten due up to today are part of it
-            viewModel.saveAccount(null, name, accountType, balanceCents, iconKey, colorHex, anchorNewBalance = true)
+            viewModel.addOnboardingAccount(name, accountType, balanceCents, iconKey, colorHex)
         },
         initialAiChoices = if (state.settings.onboardingDone) {
             OnboardingAiChoices(
@@ -135,7 +135,7 @@ internal fun AppOnboarding(
                 interval = BillingInterval.MONTHLY,
                 dayOfMonth = dayOfMonth,
                 categoryId = categoryId,
-                accountId = state.accounts.firstOrNull()?.account?.id,
+                accountId = CashDepositMatcher.firstNonCashAccount(state.accounts.map { it.account })?.id,
                 isContract = false,
                 providerName = "",
                 cancellationNoticeDays = 0,

@@ -537,6 +537,22 @@ fun TransactionEditDialog(
 
     val selectedCatObj = categories.firstOrNull { it.id == categoryId }
 
+    // Only cash there: a transfer has no second account, so it is refused instead of being saved as an expense
+    val transferWithoutSecondAccount = CashDepositMatcher.isTransferWithoutSecondAccount(
+        type = txType,
+        existing = existing,
+        accountId = accountId,
+        transferAccountId = transferAccountId,
+        accounts = accounts
+    )
+    val splitWithoutSecondAccount = CashDepositMatcher.isTransferWithoutSecondAccount(
+        type = splitType,
+        existing = null,
+        accountId = accountId,
+        transferAccountId = splitTransferTargetId,
+        accounts = accounts
+    )
+
     SafeAppDialog(
         onDismissRequest = {
             onClearAiSuggestion()
@@ -601,8 +617,7 @@ fun TransactionEditDialog(
 
                     if (txType == TransactionType.TRANSFER) {
                         // Only used when a preset is picked: it fills the bank side when none is chosen yet
-                        val firstNonCashId = accounts.firstOrNull { !CashDepositMatcher.isCashAccount(it) }?.id
-                            ?: accounts.first().id
+                        val firstNonCashId = CashDepositMatcher.firstNonCashAccount(accounts)?.id
                         val isCashWithdrawalPreset = !isCashOption(accountId) && isCashOption(transferAccountId)
                         val isCashToAccountPreset = isCashOption(accountId) && transferAccountId != null && !isCashOption(transferAccountId)
                         ChoiceDropdown(
@@ -794,6 +809,7 @@ fun TransactionEditDialog(
                         transferAccountId = transferAccountId,
                         isManualCashDeposit = isManualCashDeposit,
                         accountMissing = showValidationErrors && accountId == null,
+                        secondAccountMissing = transferWithoutSecondAccount,
                         isCashOption = { isCashOption(it) },
                         onSourceAccountSelect = { optId ->
                             accountId = optId
@@ -1079,6 +1095,7 @@ fun TransactionEditDialog(
                                 splitTransferTargetId = splitTransferTargetId,
                                 splitCategoryId = splitCategoryId,
                                 splitMerchant = splitMerchant,
+                                secondAccountMissing = splitWithoutSecondAccount,
                                 isCashOption = { isCashOption(it) },
                                 onToggleSplitSection = { showSplitSection = !showSplitSection },
                                 onCashWithdrawalPreset = {
@@ -1145,7 +1162,8 @@ fun TransactionEditDialog(
                         onClick = {
                             val cents = CurrencyUtils.parseEuroInputToCents(amountText) ?: 0L
                             val missingMerchant = txType != TransactionType.TRANSFER && merchant.isBlank()
-                            val invalidSplit = hasSplitInput && (parsedSplitCents <= 0L || parsedSplitCents >= cents)
+                            val invalidSplit = hasSplitInput &&
+                                (parsedSplitCents <= 0L || parsedSplitCents >= cents || splitWithoutSecondAccount)
                             // The field is shown red then, so it must not be saved with a made-up number of months
                             val invalidBackPay = txType == TransactionType.INCOME && incomeBackPay &&
                                 !(activeSelectedFixed == null && incomeScope == IncomeAllocationScope.SAVINGS_GOAL) &&
@@ -1154,7 +1172,9 @@ fun TransactionEditDialog(
                                 allocationMode == ExpenseAllocationMode.CUSTOM_RANGE &&
                                 !isValidSpreadMonths(customSpreadMonths)
                             val missingAccount = accountId == null
-                            if (cents <= 0L || missingMerchant || missingAccount || invalidSplit || invalidBackPay || invalidSpread) {
+                            if (cents <= 0L || missingMerchant || missingAccount || transferWithoutSecondAccount ||
+                                invalidSplit || invalidBackPay || invalidSpread
+                            ) {
                                 showValidationErrors = true
                                 // These fields sit under "Weitere Optionen": open it so the error can be seen
                                 if (invalidSplit || invalidBackPay) showMoreOptions = true

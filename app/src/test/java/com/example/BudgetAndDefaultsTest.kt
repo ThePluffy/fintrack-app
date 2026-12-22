@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.ai.AiBudgetSuggestion
 import com.example.data.db.AppDatabase
 import com.example.data.model.AccountEntity
+import com.example.data.model.AccountType
 import com.example.data.model.BillingInterval
 import com.example.data.model.BudgetEntity
 import com.example.data.model.BudgetPeriod
@@ -233,24 +234,29 @@ class BudgetAndDefaultsTest {
     }
 
     @Test
-    fun `a new user starts without accounts, goals or bookings`() = withRepository { repo ->
+    fun `a new user starts with an empty cash account but without goals or bookings`() = withRepository { repo ->
         repo.initializeDefaults()
         repo.initializeDefaults()
-        assertTrue(repo.getAccountsOnce().isEmpty())
+        val cash = repo.getAccountsOnce().single()
+        assertEquals("Bargeld", cash.name)
+        assertEquals(AccountType.CASH, cash.accountType)
+        assertEquals(0L, AccountBalanceCalculations.computeAccountBalances(listOf(cash), emptyList()).single().balanceCents)
         assertTrue(repo.getSavingsGoalsOnce().isEmpty())
         assertTrue(repo.getAllTransactionsOnce().isEmpty())
         assertTrue(repo.getCategoriesOnce().isNotEmpty())
-        // Fixposten without any account are not booked automatically
+        // Fixposten without an account are not booked automatically, neither without a bank account nor on cash
         repo.upsertFixedItem(rent.copy(id = 0, categoryId = null))
         assertEquals(0, repo.ensureAutoFixedTransactionsForMonth(DateUtils.currentYearMonth()))
+        assertTrue(repo.getAllTransactionsOnce().isEmpty())
     }
 
     @Test
     fun `setup wizard only starts for an empty install that has not finished it`() {
-        assertTrue(shouldStartOnboarding(onboardingDone = false, accountCount = 0, transactionCount = 0))
-        assertFalse(shouldStartOnboarding(onboardingDone = true, accountCount = 0, transactionCount = 0))
-        assertFalse(shouldStartOnboarding(onboardingDone = false, accountCount = 2, transactionCount = 0))
-        assertFalse(shouldStartOnboarding(onboardingDone = false, accountCount = 0, transactionCount = 5))
+        val accounts = listOf(AccountEntity(id = 1, name = "Giro"), AccountEntity(id = 2, name = "Depot"))
+        assertTrue(shouldStartOnboarding(onboardingDone = false, accounts = emptyList(), transactions = emptyList()))
+        assertFalse(shouldStartOnboarding(onboardingDone = true, accounts = emptyList(), transactions = emptyList()))
+        assertFalse(shouldStartOnboarding(onboardingDone = false, accounts = accounts, transactions = emptyList()))
+        assertFalse(shouldStartOnboarding(onboardingDone = false, accounts = emptyList(), transactions = listOf(rentBooking)))
     }
 
     @Test

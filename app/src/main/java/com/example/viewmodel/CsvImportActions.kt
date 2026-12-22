@@ -11,6 +11,7 @@ import com.example.data.model.CategoryEntity
 import com.example.data.model.TransactionType
 import com.example.domain.AccountBalanceCalculations
 import com.example.domain.BankCsvFormat
+import com.example.domain.CashDepositMatcher
 import com.example.domain.CsvBankImporter
 import com.example.domain.CsvParseResult
 import com.example.domain.CurrencyUtils
@@ -114,7 +115,8 @@ class CsvImportActions(
                     repository.initializeDefaults()
                     accounts = repository.getAccountsOnce()
                 }
-                val targetAccount = accounts.firstOrNull { it.id == targetAccountId } ?: accounts.firstOrNull()
+                val targetAccount = accounts.firstOrNull { it.id == targetAccountId }
+                    ?: CashDepositMatcher.firstNonCashAccount(accounts)
                 if (targetAccount == null) {
                     val msg = "Kein Zielkonto vorhanden. Bitte lege zuerst ein Konto an."
                     AppErrorLogger.logError("CSV-Import", msg)

@@ -92,6 +92,7 @@ class UserPreferencesRepository(
         val AI_WEB_SEARCH_ENABLED = booleanPreferencesKey("ai_web_search_enabled")
         val MERCHANT_NAMES_VERSION = intPreferencesKey("merchant_names_version")
         val LIVE_CAPTURE_REPAIR_VERSION = intPreferencesKey("live_capture_repair_version")
+        val DEFAULT_CASH_ACCOUNT_CHECKED = booleanPreferencesKey("default_cash_account_checked")
         val NOTIFIED_BUDGET_ALERTS = stringSetPreferencesKey("notified_budget_alerts")
         val NOTIFIED_CONTRACT_DEADLINES = stringSetPreferencesKey("notified_contract_deadlines")
         val TR_LIVE_SYNC_ENABLED = booleanPreferencesKey("tr_live_sync_enabled")
@@ -376,6 +377,14 @@ class UserPreferencesRepository(
 
     suspend fun setLiveCaptureRepairVersion(version: Int) {
         context.dataStore.edit { it[Keys.LIVE_CAPTURE_REPAIR_VERSION] = version }
+    }
+
+    /** The one-time check for the default cash account has run: from then on a deleted one stays deleted. */
+    suspend fun isDefaultCashAccountChecked(): Boolean =
+        context.dataStore.data.first()[Keys.DEFAULT_CASH_ACCOUNT_CHECKED] ?: false
+
+    suspend fun setDefaultCashAccountChecked() {
+        context.dataStore.edit { it[Keys.DEFAULT_CASH_ACCOUNT_CHECKED] = true }
     }
 
     suspend fun getMerchantNamesVersion(): Int = context.dataStore.data.first()[Keys.MERCHANT_NAMES_VERSION] ?: 0

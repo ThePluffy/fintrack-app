@@ -49,6 +49,7 @@ import com.example.data.model.AccountType
 import com.example.data.model.InsuranceCheckEntity
 import com.example.data.model.InsuranceStatus
 import com.example.domain.BarSegment
+import com.example.domain.CashDepositMatcher
 import com.example.domain.CurrencyUtils
 import com.example.domain.DateUtils
 import com.example.domain.MonthlyTrendPoint
@@ -112,7 +113,7 @@ fun ForecastScreen(
             )
             FinanceCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (state.accounts.isEmpty()) {
+                    if (CashDepositMatcher.firstNonCashAccount(state.accounts.map { it.account }) == null) {
                         Text(
                             "Mit + ein Konto anlegen, mit heutigem Kontostand",
                             style = MaterialTheme.typography.bodyMedium,
