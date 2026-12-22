@@ -8,11 +8,12 @@ Optionale Zusatzfunktionen wie **KI-Beleg-Scan, Vertrags-PDF-Analyse & Tarif-Che
 
 ## Funktionen im Überblick
 
-- **Übersicht, Tagesbudget & Homescreen-Widget:** Monatsübersicht nach Abzug aller Fixkosten und Budgets inklusive `≈ X €/Tag frei`, Prüfkarten für unklare PayPal-Buchungen und Umbuchungen, Homescreen-Widget und App-Shortcuts.
-- **Monats- & Jahresbudgets, Freies Geld & Sparziele:** Getrennte Steuerung laufender Ausgaben (z. B. Lebensmittel) und jährlicher Rücklagen (z. B. Urlaub), Jahrespool „Freies Geld“ zum Umlegen oder Sparen, Sparziele und Budget-Warnungen.
+- **Übersicht, Tagesbudget & Homescreen-Widget:** Monatsübersicht nach Abzug aller Fixkosten und Budgets inklusive `≈ X €/Tag frei`, Prüfkarten für unklare Umbuchungen und mögliche doppelte Buchungen, Homescreen-Widget und App-Shortcuts.
+- **Monats- & Jahresbudgets, Freies Geld & Sparziele:** Getrennte Steuerung laufender Ausgaben (z. B. Lebensmittel) und jährlicher Rücklagen (z. B. Urlaub), Jahrespool „Freies Geld“ zum Umlegen oder Sparen, Übernahme eines Minus in den nächsten Monat (pro Monat abschaltbar), Sparziele und Budget-Warnungen.
 - **Fixkosten, Vertragsverwaltung & Kündigungswecker:** Monatliche, vierteljährliche, halbjährliche und jährliche Verträge mit Kündigungsfristen in Tagen oder Monaten, automatischer Verlängerung ungekündigter Verträge, Laufzeitende, anteiliger Monatsumrechnung und Erinnerung 7/14/30 Tage sowie 3 Tage vor Kündigungsschluss („Ist gekündigt“ / „Behalten / Verlängert“).
 - **Verliehenes Geld („Wer schuldet mir noch Geld?“):** Eine Ausgabe ganz oder teilweise als verliehen markieren, auf Wunsch mit Namen. Der Betrag zählt nicht als eigene Ausgabe, Rückzahlungen werden damit verknüpft und zählen nicht als Einnahme. Eine Liste zeigt, wie viel noch offen ist und bei wem.
-- **Buchungen im Detail:** Rückzahlungen mit der Original-Ausgabe verrechnen, Bargeld-Konto (Abheben, Einzahlen, Bargeld beim Einkauf), Buchungen aufteilen, Kosten aufs Jahr verteilen, Nachzahlungen auf mehrere Monate verteilen, gelernte Kategorien und Händler-Regeln.
+- **Buchungen im Detail:** Rückzahlungen mit der Original-Ausgabe verrechnen, Bargeld-Konto (Abheben, Einzahlen, Bargeld beim Einkauf), Buchungen aufteilen, Kosten und Nachzahlungen auf mehrere Monate verteilen, Ausgaben als Kosten einer Einnahme abziehen, gelernte Kategorien und Händler-Regeln.
+- **Umbuchungen & PayPal:** Überweisungen zwischen eigenen Konten sowie Abbuchungen und Gutschriften von PayPal werden automatisch als Umbuchung erkannt und zählen nicht doppelt.
 - **Live-Erfassung per Benachrichtigung (Optional):** Push-Benachrichtigungen von 33 Bank-Apps (u. a. Sparkasse, VR Banking, N26, ING, DKB, comdirect, Commerzbank, Trade Republic) werden lokal ausgewertet und sofort gebucht; spätere CSV- oder Bankimporte erkennen diese Buchungen und führen sie zusammen.
 - **CSV-Import:** Commerzbank, PayPal, Trade Republic und allgemeine CSV-Dateien, mit Duplikatschutz. Vorgemerkte und unlesbare Zeilen werden übersprungen und im Import-Dialog gezählt. Sicher doppelte Buchungen (dieselbe Bankzeile) werden gestrichen; bei nur gleich aussehenden Buchungen (gleicher Tag, Händler, Betrag) fragt die Übersicht unter „Mögliche doppelte Buchungen“ nach.
 - **Automatischer Bankabruf (Optional):** Direkter Lesezugriff auf unterstützte Bankkonten über [Enable Banking](https://enablebanking.com/) (für private Nutzung mit eigenen Konten kostenlos), inklusive Kontostand-Abgleich.
@@ -21,7 +22,7 @@ Optionale Zusatzfunktionen wie **KI-Beleg-Scan, Vertrags-PDF-Analyse & Tarif-Che
   - Versicherungs- & Vertragsdokumente (PDF/Foto) automatisch auslesen
   - Individueller Versicherungs- & Tarif-Check passend zur Lebenssituation (auf Wunsch monatlich automatisch)
   - KI-Händlererkennung & anpassbare Budget- und Sparvorschläge
-- **Vermögen, Prognose & Was-wäre-wenn-Planer:** Konten mit echtem Kontostand als Anker, Trends, Jahresübersicht und risikofreie Simulation neuer Einnahmen, Verträge oder Budgets über bis zu 24 Monate.
+- **Vermögen, Prognose & Was-wäre-wenn-Planer:** Konten mit echtem Kontostand als Anker, Trends, Jahresübersicht und risikofreie Simulation neuer Einnahmen, Verträge oder Budgets über bis zu 24 Monate, mit speicherbaren Szenarien zum Vergleichen.
 - **Sicherheit & Portabilität:** Optionale Biometrie-/PIN-Sperre (auch für Widget-Beträge), vollständiges lokales JSON-Backup und CSV-Export.
 
 ---
@@ -47,15 +48,15 @@ FinTrack startet komplett leer – ohne vorgegebene Konten oder Beispieldaten. B
 4. **Budgets festlegen:** Im Tab **Budgets** steuerst du laufende Ausgaben (Monatsbudgets) und größere Posten (Jahresbudgets). Was übrig bleibt, landet im Jahrespool **Freies Geld**.
 
 ### 2. Die Tabs im Überblick
-- **Übersicht:** verfügbarer Betrag und `≈ X / Tag frei`, Kündigungswecker, verliehenes Geld, Monatsverteilung, Prüfkarten für PayPal und Umbuchungen, Vertrags- & Sparhinweise und Schnellaktionen.
+- **Übersicht:** verfügbarer Betrag und `≈ X / Tag frei`, Kündigungswecker, verliehenes Geld, Monatsverteilung, Prüfkarten für Umbuchungen und mögliche doppelte Buchungen sowie Vertrags- & Sparhinweise.
 - **Budgets:** Monats- und Jahresbudgets, **Freies Geld** mit **Teil umlegen**, **Monat sparen** und **Jahresausgaben ansehen**, Sparziele (in den Einstellungen einschaltbar).
 - **Fixkosten:** feste Einnahmen, **Ausgaben & Verträge** mit Kündigungsfrist, Laufzeit und individuellen Tarifdaten.
-- **Buchungen:** Filter (u. a. **Ungeprüft**), Suche, ausstehende Fixposten und das ⋮-Menü mit **Bekomme ich zurück (verliehen)**, **Als Rückzahlung markieren**, **Kategorie ändern** und **Verstecken**.
-- **Prognose:** Konten und Gesamtvermögen, Trends, Jahresübersicht, Versicherungscheck & Lebenssituation sowie der **Was-wäre-wenn-Planer** (Verlauf über 3–24 Monate).
+- **Buchungen:** Filter (u. a. **Ungeprüft**), Suche, ausstehende Fixposten und das ⋮-Menü mit **Bekomme ich zurück (verliehen)**, **Als Rückzahlung markieren**, **Kategorie ändern** und **Bearbeiten**. Verstecken und Löschen stehen ganz unten im Bearbeiten-Dialog, der CSV-Import unter + → **CSV importieren**.
+- **Prognose:** Konten und Gesamtvermögen, Trends, Jahresübersicht, Versicherungscheck & Lebenssituation sowie der **Was-wäre-wenn-Planer** (Verlauf über 3–24 Monate). Pläne kannst du speichern und unter **Vergleichen mit** gegenüberstellen.
 
 ### 3. Umbuchungen, PayPal, verliehenes Geld & Rückzahlungen
 - **Eigene Umbuchungen:** Überweisungen zwischen deinen in der App angelegten Konten werden zusammengeführt und zählen nicht als Ausgabe. Liegt erst eine Seite vor (z. B. der Eingang auf dem Girokonto, aber noch kein CSV vom Broker), ergänzt FinTrack die andere, sobald dein Name schon von einer früheren Umbuchung zwischen den beiden Konten bekannt ist.
-- **PayPal-Abgleich:** Wenn du sowohl dein Girokonto als auch dein PayPal-Konto importierst, fragt FinTrack auf der **Übersicht** unter **PayPal-Abbuchungen prüfen** nach, ob der Einkauf schon im PayPal-Konto erfasst ist (**Umbuchung**) oder direkt als **Ausgabe** zählen soll. Wählst du im PayPal-Konto unter **PayPal bucht ab von** dein Bankkonto, geht PayPal nicht mehr ins Minus: Beim Bankkonto steht, was noch abgebucht wird, und Abbuchungen von dort werden ohne Nachfrage zur Umbuchung. Ähnlich klären **PayPal-Rückbuchungen prüfen** und **Versteckte Umbuchungen prüfen** Sonderfälle.
+- **PayPal-Abgleich:** Importierst du Girokonto und PayPal, wird jede Abbuchung von PayPal und jede Gutschrift von PayPal auf einem deiner Konten (außer Bargeld) ohne Nachfrage zur Umbuchung. Der Einkauf zählt nur im PayPal-Konto. Soll eine davon doch als Ausgabe oder Einnahme zählen, änderst du die Buchung. Wählst du im PayPal-Konto unter **PayPal bucht ab von** dein Bankkonto, geht PayPal nicht mehr ins Minus: Beim Bankkonto steht, was noch abgebucht wird. Aufgelöste PayPal-Reservierungen werden automatisch versteckt. Sonderfälle klärst du auf der **Übersicht** unter **Versteckte Umbuchungen prüfen**.
 - **Verliehenes Geld:** Über **Bekomme ich zurück (verliehen)** trägst du ein, wie viel einer Ausgabe du zurückbekommst. Kommt das Geld, markierst du den Eingang als Rückzahlung und wählst das verliehene Geld aus. Ein Rest bleibt offen. Barzahlungen markierst du auf der Übersicht mit **Zurückbekommen**.
 - **Rückzahlungen:** Retouren und Erstattungen markierst du über das ⋮-Menü einer Buchung mit **Als Rückzahlung markieren** und verrechnest sie mit der ursprünglichen Ausgabe.
 - **Bargeld:** **Geld abheben (→ Bargeld)** und **Bargeld → Konto** buchen auf ein Bargeld-Konto, das bei Bedarf automatisch angelegt wird. Mit **Teil einer Buchung ändern / aufteilen** trennst du z. B. beim Einkauf abgehobenes Bargeld ab.
@@ -97,6 +98,8 @@ Da alle Daten ausschließlich auf deinem Smartphone liegen, erstelle regelmäßi
 Bei einer direkten Übertragung von Gerät zu Gerät (ab Android 12) kann das neue Handy den verschlüsselten Gemini Key nicht lesen; du gibst ihn dort neu ein.
 
 **Daten bereinigen & löschen** streicht sicher doppelte Buchungen (mögliche Duplikate entscheidest du auf der Übersicht), löscht nur die Buchungen oder setzt alle Finanzdaten zurück (direkt danach rückgängig machbar; Gemini Key, Einstellungen und Bankzugang bleiben). **App komplett zurücksetzen** entfernt zusätzlich alle Einstellungen, den Gemini Key, den Enable-Banking-Zugang und das Fehler-Protokoll – wie neu installiert und nicht rückgängig zu machen.
+
+**Problem gefunden?** Unter **Einstellungen → Fehler melden** öffnest du eine vorbereitete Fehlermeldung auf GitHub.
 
 ---
 
