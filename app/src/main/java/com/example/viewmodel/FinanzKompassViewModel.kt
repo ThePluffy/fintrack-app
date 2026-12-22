@@ -84,7 +84,7 @@ private const val MERCHANT_NAMES_VERSION = 1
  * feature); the feature classes share [ViewModelCore] and get the other features they need in their constructor:
  *
  * - `UiState.kt`: UI state and event data classes
- * - `ViewModelCore.kt`: shared state, IO launcher, undo engine, budget threshold notifications
+ * - `ViewModelCore.kt`: shared state, IO launcher, undo history, budget threshold notifications
  * - `BankStatus.kt`: bank connection state shown in the UI and the bank action lock
  * - `TransactionHelpers.kt`: sync helpers used when bookings change
  * - `TransferActions.kt`: transfers between own accounts, PayPal debits and releases
@@ -166,15 +166,15 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         repository.activeTariffAlerts,
         preferences.settingsFlow,
         combine(core.selectedYearMonth, core.todayDateKey) { ym, today -> ym to today },
-        core.undoStack
-    ) { profile, alerts, settings, ymAndToday, undoStack ->
+        core.undoHistory.stacks
+    ) { profile, alerts, settings, ymAndToday, undoStacks ->
         MetaDataBundle(
             profile = profile ?: UserLifeProfileEntity(),
             alerts = alerts,
             settings = settings,
             selectedYearMonth = ymAndToday.first,
             todayDateKey = ymAndToday.second,
-            undoStack = undoStack
+            undoStacks = undoStacks
         )
     }
 
@@ -342,8 +342,9 @@ class FinanzKompassViewModel @JvmOverloads constructor(
             trends = trends,
             nextMonthForecast = nextForecast,
             yearToDate = ytd,
-            canUndo = meta.undoStack.isNotEmpty(),
-            lastUndoLabel = meta.undoStack.lastOrNull()?.label
+            canUndo = meta.undoStacks.undo.isNotEmpty(),
+            lastUndoLabel = meta.undoStacks.undo.lastOrNull()?.label,
+            canRedo = meta.undoStacks.redo.isNotEmpty()
         )
     }
         // Heavy aggregation over all transactions must not run on the main thread (UI jank with many bookings)
@@ -356,7 +357,7 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 
     // --- Feature classes (in dependency order) ---
 
-    private val bankStatus = BankStatus(core)
+    private val bankStatus = core.bankStatus
     private val transactionHelpers = TransactionHelpers(core)
     private val transferActions = TransferActions(core)
     private val transactionActions = TransactionActions(core, transactionHelpers, transferActions)
@@ -548,7 +549,12 @@ class FinanzKompassViewModel @JvmOverloads constructor(
 
     fun undoLastAction() = core.undoLastAction()
 
-    suspend fun undoLastActionNow() = core.undoLastActionNow()
+    suspend fun undoLastActionNow() = core.undoHistory.undo()
+
+    /** Brings back what the last undo took away. */
+    fun redoLastAction() = core.redoLastAction()
+
+    suspend fun redoLastActionNow() = core.undoHistory.redo()
 
     // --- TransferActions ---
     fun resolveHiddenTransfers(pairs: List<OwnTransferMatcher.TransferPair>, asTransfer: Boolean) =
@@ -1020,6 +1026,6 @@ class FinanzKompassViewModel @JvmOverloads constructor(
         val settings: UserSettings,
         val selectedYearMonth: String,
         val todayDateKey: Int,
-        val undoStack: List<UndoEntry>
+        val undoStacks: UndoStacks
     )
 }

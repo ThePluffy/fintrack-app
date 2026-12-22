@@ -401,7 +401,7 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
         }
     }
 
-    // Global Undo Snackbar listener.
+    // Global undo / redo snackbar listener.
     // collectLatest: a new event replaces the visible snackbar immediately. With plain collect, events queued up
     // and an older "Rückgängig" snackbar shown later would undo a DIFFERENT (the latest) action.
     LaunchedEffect(Unit) {
@@ -409,11 +409,15 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
             snackbarHostState.currentSnackbarData?.dismiss()
             val result = snackbarHostState.showSnackbar(
                 message = evt.message,
-                actionLabel = if (evt.canUndo) "Rückgängig" else null,
+                actionLabel = when {
+                    evt.canUndo -> "Rückgängig"
+                    evt.canRedo -> "Wiederholen"
+                    else -> null
+                },
                 duration = SnackbarDuration.Short
             )
-            if (result == SnackbarResult.ActionPerformed && evt.canUndo) {
-                viewModel.undoLastAction()
+            if (result == SnackbarResult.ActionPerformed) {
+                if (evt.canUndo) viewModel.undoLastAction() else if (evt.canRedo) viewModel.redoLastAction()
             }
         }
     }
@@ -642,6 +646,8 @@ fun FinanzKompassApp(viewModel: FinanzKompassViewModel) {
                                     lastTxTopBarActions = lastTxTopBarActions,
                                     canUndo = state.canUndo,
                                     onUndo = { viewModel.undoLastAction() },
+                                    canRedo = state.canRedo,
+                                    onRedo = { viewModel.redoLastAction() },
                                     onOpenSettings = {
                                         settingsInitialSubRoute = SettingsSubRoute.MAIN
                                         overlayScreen = ActiveOverlayScreen.SETTINGS

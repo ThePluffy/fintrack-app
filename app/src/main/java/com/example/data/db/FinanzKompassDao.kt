@@ -228,6 +228,9 @@ interface FinanzKompassDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMonthSetting(entry: MonthSettingEntity)
 
+    @Delete
+    suspend fun deleteMonthSetting(entry: MonthSettingEntity)
+
     @Query("DELETE FROM month_settings")
     suspend fun clearMonthSettings()
 
@@ -273,6 +276,9 @@ interface FinanzKompassDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertInsuranceCheck(check: InsuranceCheckEntity): Long
 
+    @Delete
+    suspend fun deleteInsuranceCheck(check: InsuranceCheckEntity)
+
     @Query("DELETE FROM insurance_checks")
     suspend fun clearInsuranceChecks()
 
@@ -301,6 +307,9 @@ interface FinanzKompassDao {
 
     @Query("UPDATE tariff_alerts SET isDismissed = 1 WHERE id = :id")
     suspend fun dismissTariffAlert(id: Long)
+
+    @Delete
+    suspend fun deleteTariffAlert(alert: TariffAlertEntity)
 
     @Query("DELETE FROM tariff_alerts")
     suspend fun clearTariffAlerts()

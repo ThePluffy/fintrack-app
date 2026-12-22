@@ -248,13 +248,11 @@ class SettingsActions(
                 restoreFullSnapshot(payload)
                 bankStatus.resetImports(keepAssignments = true)
                 preferences.clearNotifiedBudgetKeys()
-                core.pushUndo("Backup wiederhergestellt (${payload.transactions.size} Buchungen)") {
-                    bankStatus.withoutBankActivity {
-                        restoreFullSnapshot(previousData)
-                        bankStatus.restore(bankSnapshot)
-                        // The old data is back, so are its warnings already sent – otherwise they would all come again
-                        preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
-                    }
+                core.pushUndo("Backup wiederhergestellt (${payload.transactions.size} Buchungen)", touchesSettings = true) {
+                    restoreFullSnapshot(previousData)
+                    bankStatus.restore(bankSnapshot)
+                    // The old data is back, so are its warnings already sent – otherwise they would all come again
+                    preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
                 }
             }
         } catch (e: CancellationException) {

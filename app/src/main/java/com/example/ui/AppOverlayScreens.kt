@@ -180,6 +180,8 @@ internal fun AppSettingsOverlay(
         snackbarHostState = snackbarHostState,
         canUndo = state.canUndo,
         onUndo = viewModel::undoLastAction,
+        canRedo = state.canRedo,
+        onRedo = viewModel::redoLastAction,
         onBack = onClose,
         onSetThemeMode = viewModel::setThemeMode,
         onSetBudgetAlertsEnabled = { enabled ->

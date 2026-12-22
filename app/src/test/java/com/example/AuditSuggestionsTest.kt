@@ -33,8 +33,10 @@ import com.example.viewmodel.MAX_CSV_BYTES
 import com.example.viewmodel.TransactionSplitSpec
 import com.example.viewmodel.readNBytesCompat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -68,6 +70,10 @@ class AuditSuggestionsTest {
         }
         throw AssertionError("Timed out waiting for: $what")
     }
+
+    /** The undo step follows only once the change is stored, so the changed data alone does not mean it is there. */
+    private suspend fun FinanzKompassViewModel.awaitUndoStep(labelEnd: String) =
+        withTimeout(10_000) { uiState.first { it.lastUndoLabel?.endsWith(labelEnd) == true } }
 
     // --- Phase 1: AI switches, data sent to Google, setup wizard -------------------------------------------------
 
@@ -593,12 +599,14 @@ class AuditSuggestionsTest {
         vm.deleteTransaction(main)
         waitUntil("main deleted") { repo.getAllTransactionsOnce().size == 1 }
         assertEquals(null, repo.getAllTransactionsOnce().single().splitParentTxId)
+        vm.awaitUndoStep("“ gelöscht")
         vm.undoLastActionNow()
         assertEquals(main.id, repo.getAllTransactionsOnce().single { it.id == part.id }.splitParentTxId)
 
         // With its parts: both go
         vm.deleteTransactionWithSplitParts(repo.getAllTransactionsOnce().single { it.id == main.id })
         waitUntil("both deleted") { repo.getAllTransactionsOnce().isEmpty() }
+        vm.awaitUndoStep("mit 1 Teilbuchung(en) gelöscht")
 
         // One Undo brings both back, still linked: the booking alone would miss the split-off amount
         vm.undoLastActionNow()

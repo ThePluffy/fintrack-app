@@ -80,7 +80,9 @@ class DataMaintenanceActions(
         } else {
             val keys = pairs.map { it.key }
             preferences.addKeptDuplicatePairs(keys)
-            core.pushUndo("${pairs.size} Buchung(en) als echt behalten") { preferences.removeKeptDuplicatePairs(keys) }
+            core.pushUndo("${pairs.size} Buchung(en) als echt behalten", touchesSettings = true) {
+                preferences.removeKeptDuplicatePairs(keys)
+            }
         }
     }
 
@@ -170,14 +172,12 @@ class DataMaintenanceActions(
         repository.clearTransactionsOnly()
         bankStatus.resetImports(keepAssignments = true)
         preferences.clearNotifiedBudgetKeys()
-        core.pushUndo("Alle Buchungen (${backup.size}) gelöscht") {
-            // Also the undo writes the old bank state back
-            bankStatus.withoutBankActivity {
-                if (backup.isNotEmpty()) repository.insertTransactions(backup)
-                if (iouBackup.isNotEmpty()) repository.upsertIouShares(iouBackup)
-                bankStatus.restore(bankSnapshot)
-                preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
-            }
+        // Also the undo writes the old bank state back
+        core.pushUndo("Alle Buchungen (${backup.size}) gelöscht", touchesSettings = true) {
+            if (backup.isNotEmpty()) repository.insertTransactions(backup)
+            if (iouBackup.isNotEmpty()) repository.upsertIouShares(iouBackup)
+            bankStatus.restore(bankSnapshot)
+            preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
         }
     }
 
@@ -201,18 +201,16 @@ class DataMaintenanceActions(
         preferences.setLiveCaptureBankAccounts(emptyMap())
         preferences.setPayPalNotifications("")
         core.selectedYearMonth.value = DateUtils.currentYearMonth()
-        core.pushUndo("Alle Daten zurückgesetzt") {
-            // Also the undo writes the old bank state back
-            bankStatus.withoutBankActivity {
-                settingsActions.restoreFullSnapshot(snapshot)
-                bankStatus.restore(bankSnapshot)
-                preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
-                // The accounts are back with their old ids, so the old assignments fit again
-                preferences.setTradeRepublicAccountId(previousSettings.tradeRepublicAccountId)
-                preferences.setTradeRepublicReferenceAccountId(previousSettings.tradeRepublicReferenceAccountId)
-                preferences.setLiveCaptureBankAccounts(previousSettings.liveCaptureBankAccounts)
-                preferences.setPayPalNotifications(previousPayPalNotifications)
-            }
+        // Also the undo writes the old bank state back
+        core.pushUndo("Alle Daten zurückgesetzt", touchesSettings = true) {
+            settingsActions.restoreFullSnapshot(snapshot)
+            bankStatus.restore(bankSnapshot)
+            preferences.restoreNotifiedBudgetKeys(previousBudgetKeys)
+            // The accounts are back with their old ids, so the old assignments fit again
+            preferences.setTradeRepublicAccountId(previousSettings.tradeRepublicAccountId)
+            preferences.setTradeRepublicReferenceAccountId(previousSettings.tradeRepublicReferenceAccountId)
+            preferences.setLiveCaptureBankAccounts(previousSettings.liveCaptureBankAccounts)
+            preferences.setPayPalNotifications(previousPayPalNotifications)
         }
     }
 
@@ -267,8 +265,8 @@ class DataMaintenanceActions(
                     balanceTakeoverActions.dismissBalanceTakeover()
                     plannerActions.reset()
                     core.selectedYearMonth.value = DateUtils.currentYearMonth()
-                    // Last, so that no undo step pushed meanwhile could write old data back
-                    core.undoStack.value = emptyList()
+                    // Last, so that no undo or redo step added meanwhile could write old data back
+                    core.undoHistory.clear()
                 }
             }
             NotificationManagerCompat.from(core.app).cancelAll()

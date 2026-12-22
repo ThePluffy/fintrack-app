@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.EventRepeat
 import androidx.compose.material.icons.outlined.Home
@@ -46,8 +45,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ui.components.UndoRedoButtons
 import com.example.ui.screens.TxTopBarActions
 
 internal data class NavTab(
@@ -69,7 +70,7 @@ internal val mainTabs = listOf(
 
 /**
  * Top bar of the main tabs: logo + title, the Buchungen filter/search shortcuts (while that tab's own header
- * row is scrolled away; [lastTxTopBarActions] keeps them rendered while they fade out), undo and settings.
+ * row is scrolled away; [lastTxTopBarActions] keeps them rendered while they fade out), undo, redo and settings.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,6 +81,8 @@ internal fun AppTopBar(
     lastTxTopBarActions: TxTopBarActions?,
     canUndo: Boolean,
     onUndo: () -> Unit,
+    canRedo: Boolean,
+    onRedo: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     TopAppBar(
@@ -95,7 +98,9 @@ internal fun AppTopBar(
                 }
                 Text(
                     text = title,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         },
@@ -139,17 +144,7 @@ internal fun AppTopBar(
                     }
                 }
             }
-            if (canUndo) {
-                IconButton(
-                    onClick = onUndo,
-                    modifier = Modifier.testTag("top_undo_btn")
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.Undo,
-                        contentDescription = "Rückgängig"
-                    )
-                }
-            }
+            UndoRedoButtons(canUndo, onUndo, canRedo, onRedo, testTagPrefix = "top")
             IconButton(
                 onClick = onOpenSettings,
                 modifier = Modifier.testTag("top_settings_btn")

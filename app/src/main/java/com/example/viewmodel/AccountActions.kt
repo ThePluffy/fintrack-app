@@ -189,18 +189,16 @@ class AccountActions(
         } else {
             "Konto „${account.name}“ gelöscht"
         }
-        core.pushUndo(label) {
-            bankStatus.withoutBankActivity {
-                repository.upsertAccount(account)
-                targetAccount?.let { repository.upsertAccount(it) }
-                linkedPayPal.forEach { repository.upsertAccount(it) }
-                linkedTxs.forEach { repository.upsertTransaction(it) }
-                linkedFixed.forEach { repository.upsertFixedItem(it) }
-                restoreAccountSettings(settingsBefore, account.id)
-                if (bankSnapshot != null) {
-                    bankSync.restoreStateSnapshot(bankSnapshot)
-                    bankStatus.refresh()
-                }
+        core.pushUndo(label, touchesSettings = true) {
+            repository.upsertAccount(account)
+            targetAccount?.let { repository.upsertAccount(it) }
+            linkedPayPal.forEach { repository.upsertAccount(it) }
+            linkedTxs.forEach { repository.upsertTransaction(it) }
+            linkedFixed.forEach { repository.upsertFixedItem(it) }
+            restoreAccountSettings(settingsBefore, account.id)
+            if (bankSnapshot != null) {
+                bankSync.restoreStateSnapshot(bankSnapshot)
+                bankStatus.refresh()
             }
         }
     }

@@ -119,6 +119,7 @@ class FinanceRepository(private val dao: FinanzKompassDao, private val database:
     suspend fun deleteMonthlySavings(yearMonth: String) = dao.deleteMonthlySavings(yearMonth)
 
     suspend fun upsertMonthSetting(entry: MonthSettingEntity) = dao.upsertMonthSetting(entry)
+    suspend fun deleteMonthSetting(entry: MonthSettingEntity) = dao.deleteMonthSetting(entry)
 
     suspend fun upsertPlannerScenario(scenario: PlannerScenarioEntity): Long = dao.upsertPlannerScenario(scenario)
     suspend fun deletePlannerScenario(id: Long) = dao.deletePlannerScenario(id)
@@ -127,9 +128,11 @@ class FinanceRepository(private val dao: FinanzKompassDao, private val database:
     suspend fun deleteSavingsGoal(goal: SavingsGoalEntity) = dao.deleteSavingsGoal(goal)
 
     suspend fun upsertInsuranceCheck(check: InsuranceCheckEntity): Long = dao.upsertInsuranceCheck(check)
+    suspend fun deleteInsuranceCheck(check: InsuranceCheckEntity) = dao.deleteInsuranceCheck(check)
     suspend fun upsertLifeProfile(profile: UserLifeProfileEntity) = dao.upsertLifeProfile(profile)
 
     suspend fun upsertTariffAlert(alert: TariffAlertEntity): Long = dao.upsertTariffAlert(alert)
+    suspend fun deleteTariffAlert(alert: TariffAlertEntity) = dao.deleteTariffAlert(alert)
     suspend fun dismissTariffAlert(id: Long) = dao.dismissTariffAlert(id)
 
     suspend fun dismissTariffAlertsOf(fixedItemId: Long) {

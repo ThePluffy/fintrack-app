@@ -26,7 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Rule
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BugReport
@@ -74,6 +73,7 @@ import com.example.domain.CsvDuplicateDetection
 import com.example.system.ErrorLogEntry
 import com.example.ui.components.FinanceCard
 import com.example.ui.components.KeyboardAwareBackHandler
+import com.example.ui.components.UndoRedoButtons
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.ThemeMode
 import com.example.viewmodel.AiAuxiliaryState
@@ -103,6 +103,8 @@ fun SettingsScreen(
     snackbarHostState: SnackbarHostState? = null,
     canUndo: Boolean = false,
     onUndo: () -> Unit = {},
+    canRedo: Boolean = false,
+    onRedo: () -> Unit = {},
     onBack: () -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetBudgetAlertsEnabled: (Boolean) -> Unit,
@@ -188,14 +190,7 @@ fun SettingsScreen(
                     }
                 },
                 actions = {
-                    if (canUndo) {
-                        IconButton(
-                            onClick = onUndo,
-                            modifier = Modifier.testTag("settings_undo_btn")
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Rückgängig")
-                        }
-                    }
+                    UndoRedoButtons(canUndo, onUndo, canRedo, onRedo, testTagPrefix = "settings")
                 }
             )
         }

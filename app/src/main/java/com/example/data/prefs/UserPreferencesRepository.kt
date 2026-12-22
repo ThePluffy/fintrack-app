@@ -414,6 +414,36 @@ class UserPreferencesRepository(
     suspend fun getNotifiedBudgetKeys(): Set<String> =
         context.dataStore.data.first()[Keys.NOTIFIED_BUDGET_ALERTS].orEmpty()
 
+    /** All settings as stored, for [revertChange]. */
+    suspend fun snapshot(): Preferences = context.dataStore.data.first()
+
+    /**
+     * Puts the settings that differ between [before] and [after] back to [before]; all others stay as they are now.
+     * In sets (e.g. warnings already sent) entries added meanwhile stay.
+     */
+    suspend fun revertChange(before: Preferences, after: Preferences) {
+        val old = before.asMap()
+        val new = after.asMap()
+        val changedKeys = (old.keys + new.keys).filter { old[it] != new[it] }
+        if (changedKeys.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            changedKeys.forEach { changedKey ->
+                @Suppress("UNCHECKED_CAST")
+                val key = changedKey as Preferences.Key<Any>
+                val oldValue = old[key]
+                val newValue = new[key]
+                val value = if (oldValue is Set<*> || newValue is Set<*>) {
+                    val oldSet = (oldValue as? Set<*>).orEmpty()
+                    val newSet = (newValue as? Set<*>).orEmpty()
+                    ((prefs[key] as? Set<*>).orEmpty() - (newSet - oldSet) + (oldSet - newSet)).ifEmpty { null }
+                } else {
+                    oldValue
+                }
+                if (value == null) prefs.remove(key) else prefs[key] = value
+            }
+        }
+    }
+
     /** Adds [keys] back (undo of a delete); keys claimed meanwhile stay. */
     suspend fun restoreNotifiedBudgetKeys(keys: Set<String>) {
         if (keys.isEmpty()) return

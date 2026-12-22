@@ -554,7 +554,7 @@ class CsvImportActions(
                     core.emitMessage(result.label)
                     return@launchIo
                 }
-                core.pushUndo(result.label) {
+                core.pushUndo(result.label, touchesSettings = bankSnapshot != null) {
                     result.revert()
                     bankSnapshot?.let { bankStatus.restore(it) }
                     accountBeforeStatement?.let { before ->

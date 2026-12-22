@@ -40,7 +40,7 @@ Grundgerüst der Oberfläche mit den Tabs.
 |---|---|
 | `data/model` | Die Tabellen der Datenbank (`Entities.kt`): Konten, Kategorien, Budgets, Fixkosten, Buchungen, Händler-Regeln, Sparziele, verliehenes Geld … sowie die erlaubten Werte als Konstanten (`TransactionType`, `BudgetPeriod`, …). |
 | `data/db` | `AppDatabase` (Datenbank-Version und Migrationen) und `FinanzKompassDao` (alle SQL-Abfragen). |
-| `data/repository` | `FinanceRepository` (Lesen/Schreiben, Transaktionen), `ImportCommitter` (Einstieg für importierte Buchungen, auch ohne Oberfläche: Sperre und Transaktion, Push-Buchungen bestätigen, Umbuchungen erkennen), `NewRowsCommit` (speichert die neuen Zeilen eines Imports als Folge benannter Schritte: Duplikatprüfung, Bargeld-Konto, Abgleich mit manuellen Buchungen, Einfügen, Fixposten, Händler-Regeln, Sparziele; `NewRowsUndo` sammelt den Rückgängig-Schritt) und `SavingsGoalSync` (hält Sparziele mit Buchungen synchron). |
+| `data/repository` | `FinanceRepository` (Lesen/Schreiben, Transaktionen), `ImportCommitter` (Einstieg für importierte Buchungen, auch ohne Oberfläche: Sperre und Transaktion, Push-Buchungen bestätigen, Umbuchungen erkennen), `NewRowsCommit` (speichert die neuen Zeilen eines Imports als Folge benannter Schritte: Duplikatprüfung, Bargeld-Konto, Abgleich mit manuellen Buchungen, Einfügen, Fixposten, Händler-Regeln, Sparziele; `NewRowsUndo` sammelt den Rückgängig-Schritt), `SavingsGoalSync` (hält Sparziele mit Buchungen synchron) und `DatabaseChange` (hält fest, welche Zeilen ein Rückgängig geändert hat, für „Wiederholen“). |
 | `data/prefs` | `UserPreferencesRepository`: Einstellungen und Schalter der App (DataStore). |
 | `domain` | Rechen- und Erkennungslogik ohne Android: Übersicht, Budgets, Prognosen (`*Calculations`), CSV-Import (`CsvBankImporter` und `Csv*`), Datums-/Geldhilfen (`DateUtils`, `CurrencyUtils`), Erkennung von Umbuchungen, PayPal-Aufladungen, Bargeld-Einzahlungen und verliehenem Geld (`*Matcher`), Händlernamen (`MerchantName*`), Backup (`BackupSerializer`), Kündigungsfristen (`ContractDeadlines`). |
 | `viewmodel` | `FinanzKompassViewModel` und der Zustand der Oberfläche. Hier wird alles zusammengeführt. |
@@ -71,7 +71,8 @@ Abhängigkeiten der Features: `TransactionHelpers`, `TransferActions` ← `Trans
 | Datei | Inhalt |
 |---|---|
 | `UiState.kt` | Alle Zustandsklassen der Oberfläche (`FinanzKompassUiState`, `BankUiState`, …) |
-| `ViewModelCore.kt` | Gemeinsamer Zustand (Repository, Einstellungen, gewählter Monat …), IO-Start, Rückgängig-Funktion, Budget-Warnungen |
+| `ViewModelCore.kt` | Gemeinsamer Zustand (Repository, Einstellungen, gewählter Monat …), IO-Start, Budget-Warnungen |
+| `UndoHistory.kt` | „Rückgängig“ und „Wiederholen“ für alle Features: Eine Aktion beschreibt nur ihr Rückgängig (`pushUndo`), Wiederholen ergibt sich aus den dabei geänderten Zeilen. Ändert das Rückgängig auch Einstellungen oder den Bankzugang, braucht es `touchesSettings = true` |
 | `BankStatus.kt` | Zustand der Bankverbindung für die Oberfläche und die Sperre gegen gleichzeitige Bank-Aktionen |
 | `TransactionSaveActions.kt` | Buchung speichern: `TransactionSaveRequest` → `resolveBooking` → speichern → Folgeänderungen (Teilbuchung, Sparziele, Fixposten, Händler-Regel, Rückzahlungen, Platzhalter) → ein Rückgängig-Schritt (`SaveUndoLog`) |
 | `TransactionActions.kt` | Buchung löschen, verstecken, als Rückzahlung markieren, Kategorie ändern |

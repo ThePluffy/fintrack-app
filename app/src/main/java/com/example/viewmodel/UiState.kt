@@ -40,14 +40,11 @@ import com.example.domain.YearToDateSummary
 // UI state and event types that FinanzKompassViewModel exposes to the screens.
 // Plain data classes; the ViewModel and its feature files (`*Actions.kt`) produce them.
 
-data class UndoEntry(
-    val label: String,
-    val revert: suspend () -> Unit
-)
-
+/** [canUndo] / [canRedo]: offers "Rückgängig" / "Wiederholen" next to the message. */
 data class SnackbarEvent(
     val message: String,
-    val canUndo: Boolean = false
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false
 )
 
 data class TransactionSplitSpec(
@@ -122,7 +119,8 @@ data class FinanzKompassUiState(
         ongoingIncomeCents = 0L
     ),
     val canUndo: Boolean = false,
-    val lastUndoLabel: String? = null
+    val lastUndoLabel: String? = null,
+    val canRedo: Boolean = false
 )
 
 data class AiAuxiliaryState(
