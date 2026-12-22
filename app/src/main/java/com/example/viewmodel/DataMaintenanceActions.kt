@@ -88,9 +88,16 @@ class DataMaintenanceActions(
 
     /**
      * Deletes the repeated booking of each pair. Refunds, split bookings and IOU shares that pointed to it are moved
-     * to the kept twin first, so no link points into the void; undo restores all of it.
+     * to the kept twin first, so no link points into the void; undo restores all of it. All of it is stored together or
+     * not at all.
      */
     private suspend fun deleteDuplicatePairsNow(pairs: List<CsvDuplicateDetection.DuplicatePair>, label: String) {
+        val revert = repository.atomically { deleteDuplicatePairSteps(pairs) }
+        core.pushUndo(label) { repository.atomically(revert) }
+    }
+
+    /** Returns how to undo the deletion. */
+    private suspend fun deleteDuplicatePairSteps(pairs: List<CsvDuplicateDetection.DuplicatePair>): suspend () -> Unit {
         val removedToKeeper = pairs.associate { it.duplicate.id to it.keeper.id }
         fun moved(id: Long?): Long? = id?.let { removedToKeeper[it] ?: it }
         val allBefore = repository.getAllTransactionsOnce()
@@ -102,6 +109,8 @@ class DataMaintenanceActions(
         for (pair in pairs) {
             val dup = currentById[pair.duplicate.id] ?: pair.duplicate
             val keeper = currentById[pair.keeper.id] ?: continue
+            // What was set on a hidden booking never counted
+            if (dup.isHidden && !keeper.isHidden) continue
             dup.costOfIncomeTxId?.takeIf {
                 keeper.costOfIncomeTxId == null && keeper.type == TransactionType.EXPENSE && keeper.fixedItemId == null
             }?.let { inheritedCostLink[keeper.id] = it }
@@ -139,7 +148,7 @@ class DataMaintenanceActions(
         val goalSnapshots = transactionHelpers.syncSavingsGoalsForChanges(
             linkedBefore.zip(linkedAfter) + removed.map { (currentById[it.id] ?: it) to null }
         )
-        core.pushUndo(label) {
+        return {
             repository.insertTransactions(removed)
             linkedBefore.forEach { repository.upsertTransaction(it) }
             if (sharesBefore.isNotEmpty()) repository.upsertIouShares(sharesBefore)

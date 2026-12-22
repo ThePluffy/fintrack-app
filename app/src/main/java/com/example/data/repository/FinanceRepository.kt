@@ -30,13 +30,12 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * [database]: when given, [atomically] runs several writes as one database transaction (all or nothing).
- * Without it (tests, background services that write one row) the block simply runs.
+ * Without it (tests, background services that only read or write single rows) the block simply runs.
  */
 class FinanceRepository(private val dao: FinanzKompassDao, private val database: AppDatabase? = null) {
 
     suspend fun <T> atomically(block: suspend () -> T): T =
-        database?.withTransaction { block() } ?: block()
-
+        if (database == null) block() else database.withTransaction { block() }
 
     val accounts: Flow<List<AccountEntity>> = dao.observeAccounts()
     val categories: Flow<List<CategoryEntity>> = dao.observeCategories()

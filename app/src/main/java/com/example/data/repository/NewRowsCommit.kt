@@ -266,9 +266,11 @@ internal class NewRowsCommit(
                 spreadMonthsCount = spreadCount,
                 incomeAllocationScope = reconciledIncomeScope(row, fixedId, categoryId?.let { lookups.categoryById[it] }, manual),
                 externalHash = row.externalHash,
-                linkedRefundTxId = if (amount.type == TransactionType.REFUND) row.linkedRefundTxId else null,
+                // The bank knows neither the purchase nor the month: what the user chose stays
+                linkedRefundTxId = (row.linkedRefundTxId ?: manual.linkedRefundTxId).takeIf { amount.type == TransactionType.REFUND },
                 costOfIncomeTxId = manual.costOfIncomeTxId?.takeIf { amount.type == TransactionType.EXPENSE && fixedId == null },
-                refundTargetYearMonth = refundTargetOf(row),
+                refundTargetYearMonth = refundTargetOf(row) ?: manual.refundTargetYearMonth
+                    ?.takeIf { amount.type == TransactionType.REFUND && it != row.yearMonth },
                 isCategoryManual = keepManualCategory || row.isCategoryManual,
                 transferAccountId = if (amount.hasCashOffset) null else manual.transferAccountId,
                 isTransferReviewed = amount.hasCashOffset || manual.isTransferReviewed
